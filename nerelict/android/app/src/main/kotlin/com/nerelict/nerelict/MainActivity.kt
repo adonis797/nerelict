@@ -25,6 +25,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -47,6 +48,7 @@ class MainActivity : FlutterActivity() {
         private const val MEDIA_CHANNEL = "com.nerelict/media"
         private const val WEBPROBE_CHANNEL = "com.nerelict/webprobe"
         private const val NATIVE_HTTP_CHANNEL = "com.nerelict/nativehttp"
+        private const val NOTIFY_CHANNEL = "com.nerelict/notify"
         private const val REQ_PICK_DIR = 1001
         private const val REQ_PICK_APK = 1002
     }
@@ -54,6 +56,8 @@ class MainActivity : FlutterActivity() {
     private var pendingDirResult: MethodChannel.Result? = null
     private var pendingApkResult: MethodChannel.Result? = null
     private var playerPlatform: PlayerPlatform? = null
+    private var downloadNotifier: DownloadNotifier? = null
+    private var notifyChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -68,6 +72,30 @@ class MainActivity : FlutterActivity() {
         configureMediaChannel(flutterEngine)
         configureWebProbeChannel(flutterEngine)
         configureNativeHttpChannel(flutterEngine)
+        configureNotifyChannel(flutterEngine)
+    }
+
+    /**
+     * 下载完成通知：独立渠道与独立通道。
+     *
+     * 与播放器的媒体通知分开，用户可以在系统设置里单独关掉「下载完成」
+     * 而不影响通知栏播放控制；点击通知的落点由 Dart 侧决定。
+     */
+    private fun configureNotifyChannel(flutterEngine: FlutterEngine) {
+        val channel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFY_CHANNEL)
+        notifyChannel = channel
+        val notifier = DownloadNotifier(this, channel)
+        downloadNotifier = notifier
+        channel.setMethodCallHandler { call, result -> notifier.handle(call, result) }
+        // 冷启动就是从通知点进来的：等 Dart 挂好回调再补发一次
+        notifier.deliverPendingIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        downloadNotifier?.deliverPendingIntent(intent)
     }
 
     /**
@@ -132,9 +160,54 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "share" -> {
+                        // 文件分享：只接受 FileProvider 声明目录内的路径。
+                        // 路径不在声明范围时 getUriForFile 会抛
+                        // IllegalArgumentException，这里返回 false，
+                        // Dart 侧退回复制到 cache/shared 再试一次。
+                        val path = call.argument<String>("path")
+                        val name = call.argument<String>("name")
+                        val mime = call.argument<String>("mime")
+                            ?: "application/octet-stream"
+                        if (path.isNullOrEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        result.success(shareFile(path, name, mime))
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /**
+     * 用 `ACTION_SEND` 把本地文件交给系统分享面板。
+     *
+     * 身份走 `FileProvider`（`content://`），不暴露 `file://`：
+     * 后者在 Android 7+ 直接触发 `FileUriExposedException`，
+     * 也会把真实路径写进对方应用能读到的位置。
+     */
+    private fun shareFile(path: String, name: String?, mime: String): Boolean {
+        return try {
+            val file = File(path)
+            if (!file.exists()) return false
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                file
+            )
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TITLE, name ?: file.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "分享文件"))
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**

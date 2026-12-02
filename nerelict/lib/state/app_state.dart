@@ -13,9 +13,11 @@ import '../models/sniffed_media.dart';
 import '../services/app_log.dart';
 import '../services/click_sniff.dart';
 import '../services/conversion_policy.dart';
+import '../services/download_notify.dart';
 import '../services/download_store.dart';
 import '../services/favorites.dart';
 import '../services/file_manager.dart';
+import '../services/file_share.dart';
 import '../services/hls_downloader.dart';
 import '../services/file_trash.dart';
 import '../services/native_http.dart';
@@ -62,8 +64,17 @@ class AppState extends ChangeNotifier {
     );
     // 切后台 / 被系统回收前再落盘一次，尽量不丢最后几秒的进度
     _lifecycle = AppLifecycleListener(
-      onPause: _persistNow,
-      onDetach: _persistNow,
+      onResume: () => _foreground = true,
+      onPause: () {
+        _foreground = false;
+        _persistNow();
+      },
+      onDetach: () {
+        _foreground = false;
+        _persistNow();
+      },
+      onHide: () => _foreground = false,
+      onShow: () => _foreground = true,
     );
     _bootstrap();
   }
@@ -106,6 +117,9 @@ class AppState extends ChangeNotifier {
     await refreshLocalFiles();
     // 恢复任务之后再清理：活跃 / 暂停任务的 ss_* 目录要留着供续传
     unawaited(cleanupStaleParts());
+    // 分享临时副本在进程被杀时来不及删，这里补一刀（12 小时内的留着，
+    // 可能还有应用正在读那个 content://）
+    unawaited(FileShare.cleanupStale());
     logD(
         'App',
         'bootstrap done: ${_tasks.length} tasks, '
@@ -209,6 +223,40 @@ class AppState extends ChangeNotifier {
     _persistTimer?.cancel();
     _persistTimer = null;
     unawaited(_store.save(_tasks));
+  }
+
+  // ---- 下载完成通知 ----
+  //
+  // 一批完成 / 失败合并成一条：下载是并发的，几个任务常在几秒内前后脚结束，
+  // 一条一个通知等于把通知栏刷满，还盖住用户真正在看的东西。
+  int _noticeDone = 0;
+  int _noticeFailed = 0;
+  Timer? _noticeTimer;
+  bool _foreground = true;
+
+  void _queueDownloadNotice({required bool ok}) {
+    if (ok) {
+      _noticeDone++;
+    } else {
+      _noticeFailed++;
+    }
+    if (_noticeTimer != null) return;
+    _noticeTimer = Timer(const Duration(milliseconds: 1500), () {
+      _noticeTimer = null;
+      _flushDownloadNotice();
+    });
+  }
+
+  void _flushDownloadNotice() {
+    final done = _noticeDone;
+    final failed = _noticeFailed;
+    _noticeDone = 0;
+    _noticeFailed = 0;
+    if (done == 0 && failed == 0) return;
+    // 全部完成且人就停在应用里：文件页已经在刷新，再弹一条通知只是噪音
+    final busy = _tasks.any((t) => !t.status.isFinished);
+    if (_foreground && !busy) return;
+    unawaited(DownloadNotify.instance.notifyBatch(done: done, failed: failed));
   }
 
   // ---- 下载调度：并发上限 / 仅 Wi-Fi / 失败自动重试 ----
@@ -903,6 +951,9 @@ class AppState extends ChangeNotifier {
 
     _tasks.insert(0, task);
     logD('Download', 'enqueue ${task.id} ${task.url}');
+    // Android 13+ 的通知权限在第一次下载时申请：早于用户真正会用到通知的时刻
+    // 去弹权限框，只会被顺手拒绝。
+    unawaited(DownloadNotify.instance.ensurePermission());
     if (task.requestHeaders.isNotEmpty) {
       logD('Download', 'pass ${task.requestHeaders.length} auth headers');
     }
@@ -963,6 +1014,14 @@ class AppState extends ChangeNotifier {
     } finally {
       _running.remove(task.id);
       _scheduleRetryIfNeeded(task);
+      // 通知只在「终态」发：还在等重试的任务既不算完成也不算失败
+      if (!task.detached) {
+        if (task.status == TaskStatus.done) {
+          _queueDownloadNotice(ok: true);
+        } else if (task.status == TaskStatus.failed) {
+          _queueDownloadNotice(ok: false);
+        }
+      }
       // 任务收尾要立刻落地：把还排着队的进度通知并掉，只发这一次
       _progressTimer?.cancel();
       _progressTimer = null;
@@ -1247,6 +1306,7 @@ class AppState extends ChangeNotifier {
     _disposed = true;
     _persistTimer?.cancel();
     _progressTimer?.cancel();
+    _noticeTimer?.cancel();
     _wifiTimer?.cancel();
     _retryTimer?.cancel();
     _persistNow();

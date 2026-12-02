@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 只共享安装器临时拷贝目录，避免整个私有目录被外部读取 -->
+    <!-- 只暴露两处：安装器临时拷贝目录与默认下载目录。
+         刻意不写 root-path / external-path，也不写指向整棵目录的点号路径——
+         那等于把整个应用私有目录与整张存储卡交给任何拿到 URI 的应用读取。 -->
     <cache-path name="shared" path="shared/" />
+    <!-- 默认下载目录（getExternalFilesDir(null)/Nerelict）：
+         分享刚下好的成品时可以直接给 content://，不必先复制一份 -->
+    <external-files-path name="downloads" path="Nerelict/" />
 </paths>
