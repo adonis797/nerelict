@@ -216,12 +216,35 @@ void main() {
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
-  // 版本历史要把当前版本插在上一版之前：发版最容易漏的一处。
-  // 不断言「全文都是三段号」——早期 v3.x / v0.3.x 条目是历史记录，不该为测试改写。
+  // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
+  // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
   final newEntry = historyText.indexOf('> v0.5.2 ');
   final prevEntry = historyText.indexOf('> v0.5.1 ');
   check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.5.2 插在 0.5.1 之前');
+  final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
+      .allMatches(historyText)
+      .map((m) => m.group(1)!)
+      .toList();
+  check(historyNumbers.length >= 30,
+      'README 版本历史条目完整（${historyNumbers.length} 条）');
+  check(!RegExp(r'^> v\d+\.\d+\.\d+\.', multiLine: true).hasMatch(historyText),
+      '版本历史统一为三段号，不再出现四段');
+  var historyDescending = true;
+  for (var i = 1; i < historyNumbers.length; i++) {
+    final prev = historyNumbers[i - 1].split('.').map(int.parse).toList();
+    final cur = historyNumbers[i].split('.').map(int.parse).toList();
+    if (prev[0] != cur[0]) {
+      if (prev[0] < cur[0]) historyDescending = false;
+      continue;
+    }
+    if (prev[1] != cur[1]) {
+      if (prev[1] < cur[1]) historyDescending = false;
+      continue;
+    }
+    if (prev[2] <= cur[2]) historyDescending = false;
+  }
+  check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
   check(settingsFile.contains("appVersion = '0.5.2'"), '设置页版本为 0.5.2');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
