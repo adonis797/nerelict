@@ -62,6 +62,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 | `verify_windows.dart` | 多窗口：地址归一化、去重键、状态隔离、去重与上限、生命周期与资源释放护栏（纯 Dart） |
 | `verify_storage_scan.dart` | 文件类型 MIME 嗅探（魔数）与全盘递归扫描：深度/系统目录/隐藏项/半成品/缓存与分片过滤、`includeNoise` 开关、用户目录优先、取消、上限截断（纯 Dart） |
 | `verify_mp4_timeline.dart` | 转封装时间轴算法：B 帧重排识别、等间隔网格重建、缺段缺口（纯算法，不依赖设备） |
+| `verify_share.dart` | 分享路径判定（声明目录内/外、300MB 确认门槛、副本命名与 MIME）与存储概览聚合、Top N 排序（纯 Dart） |
 | `verify_download.dart` | 真实公开测试流跑“解析 → 分片 → 解密 → 合并”（依赖公网，可能超时） |
 | `smoke_device.dart` | 真机冒烟：冷启动、三页切换、截图、崩溃日志（需要 adb + 设备，**不进常规回归链**） |
 | `click_js_test.js` | 点击归因脚本的行为验证：登录弹窗不被误判成遮挡层、`window.open` 收窄并降级成同页跳转、`target=_blank` 接管、深链不被劫持（需要 Node，**不进 Dart 回归链**） |
@@ -97,7 +98,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   `verify_v35.dart` 第 23 节会扫描并阻止回归。
 - **状态管理用 `provider` + `ChangeNotifier`**（`lib/state/` 下 `AppState` / `SettingsState` / `HistoryState` / `WebFavoritesState`），不引入其他状态库。
 - **JS 注入脚本与 Dart 通信走 `JavaScriptChannel`**：`SniffChannel`（嗅探）、`PlayerChannel`（可播放视频探测与接管）、`FloatChannel`（网页 `<video>` 长按浮标）。三个脚本各自包一层 `fetch` / `XHR` / `media src`，链式调用必须互不干扰。
-- **原生能力走 `MethodChannel`，两端名字必须同步改**：`com.nerelict/mp4`、`com.nerelict/storage`、`com.nerelict/player`、`com.nerelict/screen`、`com.nerelict/install`、`com.nerelict/network`、`com.nerelict/cookie`、`com.nerelict/external`、`com.nerelict/media`。Dart 端在 `lib/services/*.dart`，Kotlin 端在 `MainActivity.kt` 注册。
+- **原生能力走 `MethodChannel`，两端名字必须同步改**：`com.nerelict/mp4`、`com.nerelict/storage`、`com.nerelict/player`、`com.nerelict/screen`、`com.nerelict/install`、`com.nerelict/network`、`com.nerelict/cookie`、`com.nerelict/external`（含 `open` / `share`）、`com.nerelict/media`、`com.nerelict/notify`。Dart 端在 `lib/services/*.dart`，Kotlin 端在 `MainActivity.kt` 注册。
 - **回源请求的身份要一致**：UA 统一读 `UserAgent.current`（WebView 建好后采纳真实 UA），
   浏览器等效头统一走 `lib/services/browser_headers.dart`。下载器与播放代理必须用同一份，
   否则同一个地址在站点眼里是两个客户端——这就是 0.4.4 之前「能播不能下」的根因。
@@ -202,6 +203,23 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - 注释与文档用简体中文，全角标点，引号用“”，不用直角引号；代码标识符用反引号。
 - 换行符按 `.gitattributes`：文本 LF，`*.bat` CRLF。`gradlew` 必须保持 LF，否则 Linux/CI 无法执行。
 
+### 0.5.2 起要守住的四条
+
+- **定时关闭按截止时刻计时**（`lib/services/sleep_timer.dart` + `player_page.dart`）：分钟档存 `DateTime`
+  截止时刻，不累加播放时间——切后台、悬浮小窗接手时本机内核会 `pause`，按播放时间累加等于定时器也停了。
+  `Timer` 必须在 `dispose` 里 `cancel`，否则会在别的页面把播放暂停掉；「播完当前」只看播放位置与时长
+  （`sleepReachedTail`，容差 900ms），不要用起播时记下的时长硬算。到点时若悬浮窗在播，
+  先 `hideFloating()` 把画面收回来再 `pause()`。
+- **分享只走 FileProvider 声明目录**：`file_paths.xml` 只有 `cache/shared` 与 `external-files-path Nerelict/`，
+  **不许改成 `root-path` / `external-path` 指向整棵目录**；声明之外的文件先复制到 `cache/shared`
+  （`share_policy.dart` 判定，复制前达到 300MB 要确认体积），分享完在回到前台时清理副本。
+- **存储概览只读 `FileIndex`**：`storage_overview_page.dart` 不许调 `scanAllStorage` / `ensureFresh`，
+  入口只有文件页筛选行右侧一个（不要再往设置页加第二个）；删除走 `AppState.deleteDownloadedFile`
+  （→ `FileTrash`，保留 Android 11+ 跨挂载点的「复制 + 删源」退路）。
+- **下载完成通知要合并**：`AppState` 把一批完成 / 失败在 1.5 秒窗口里合并成一次
+  `DownloadNotify.notifyBatch`（渠道 `nerelict_downloads`、ID 8802，与播放器媒体通知分开）；
+  全部完成且应用在前台时不发；文案只给数量，不写路径与地址。
+
 ## 文档同步
 
 改动用户可见行为时，同步更新：
@@ -209,6 +227,9 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - `nerelict/README.md`：功能与开关表、结构树、分层说明、版本历史段落；
 - 根 `README.md`：环境要求、构建参数、路径与环境变量；
 - 两者都不写本机路径与镜像配置，镜像只作为“本机可选配置”说明。
+
+版本规格统一放 `nerelict/docs/SPECS/`，命名、状态与章节结构见该目录的 `README.md`；
+新版本开工前先加索引行再写规格文件，发版后回填 tag 与 commit。
 
 ## Git
 
@@ -220,6 +241,15 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 ## 用途边界（不可协商）
 
 本项目仅用于个人学习与技术研究，只对自己拥有合法访问权限的内容使用；**不提供、也不打算提供绕过付费、账号鉴权或 DRM 保护的能力**。`INSTALL_PACKAGES` 属系统级权限，普通安装包不会获得，只能自动回退到系统安装器。
+
+## 暂缓与不做（用户已定，不要自行开工）
+
+以下事项用户已明确决定不做或暂缓，**不要在没有再次确认的情况下动手**，也不要在计划文档里把它们排进版本。
+
+- **直播追片 / 边播边录**（2026-12-03 决定暂缓）：实现要改三处相互牵连的链路——进度口径（无法按字节百分比，得改成「已录 N 分钟」）、录制期间保活、停止后立即转封装，风险与本版收益不匹配。现状保持「直播流只保存当前 playlist 窗口的分片，下载完成时给出提示」。要重启必须先问用户。
+- **播放器内切音轨**（同上）：`video_player` 不暴露轨道选择，要切轨就得接原生 media3 `TrackSelector` 或自换播放内核，回归面覆盖后台保活、悬浮窗、截帧、进度记忆。下载侧选音轨（`preferredAudioFor`）已满足需求；若只是「记住上次选的音轨语言」，属于可单列的小改动，不与切轨混谈。
+- **字幕闭环**（0.5.0 时决定不做）：字幕只做识别与展示，不随视频下载、不做同名自动匹配。
+- **文档内置预览**：不做。将来若要补，只走系统 `ACTION_VIEW` 把文件外派给别的 App，不自研渲染。
 
 ## 已知限制与踩坑记录
 

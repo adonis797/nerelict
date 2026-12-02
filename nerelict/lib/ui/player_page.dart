@@ -15,8 +15,11 @@ import '../services/media_source.dart';
 import '../services/playback_memory.dart';
 import '../services/app_log.dart';
 import '../services/playback_error.dart';
+import '../services/file_share.dart';
 import '../services/player_core.dart';
 import '../services/player_platform.dart';
+import '../services/share_policy.dart' show shareSizeText;
+import '../services/sleep_timer.dart';
 import '../services/streaming_proxy.dart';
 import '../state/app_state.dart';
 import '../state/settings_state.dart';
@@ -111,6 +114,15 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   Timer? _hideTimer;
   Timer? _hintTimer;
   final TextEditingController _subtitleCtrl = TextEditingController();
+
+  // ---- 定时关闭 ----
+  //
+  // 按「截止时刻」而不是「累计秒数」计时：切到后台、悬浮小窗接手播放时，
+  // 本机内核会 pause，若按播放时间累加就等于定时器也跟着停了；
+  // 用户设置了 30 分钟，30 分钟之后就一定该关。
+  SleepTimerMode _sleepMode = SleepTimerMode.off;
+  DateTime? _sleepDeadline;
+  Timer? _sleepTick;
 
   /// 浮层内嵌面板（倍速 / 画质 / 音轨 / 字幕 / 截图 / 收藏）。
   /// 不用 Navigator 弹窗，避免被「始终置顶」的播放器自己盖住。
@@ -423,6 +435,13 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return;
     }
     final v = core.values.value;
+    // 「播完当前」只看播放位置与总时长：起播时记下的时长在直播、
+    // 变码率与分段流上都不可靠，拿它硬算会提前把播放停掉。
+    if (_sleepMode == SleepTimerMode.endOfCurrent &&
+        sleepReachedTail(v.position, v.duration)) {
+      unawaited(_fireSleepTimer());
+      return;
+    }
     if (v.duration > Duration.zero &&
         v.position >= v.duration - const Duration(milliseconds: 300) &&
         !_completedSaved) {
@@ -539,6 +558,130 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     _showControls();
   }
 
+  // ---- 定时关闭 ----
+
+  /// 菜单项上的回显：定时器开着时把剩余时间挂上去。
+  String get _sleepMenuLabel =>
+      sleepTimerMenuLabel(_sleepMode, remaining: _sleepRemaining);
+
+  Duration? get _sleepRemaining {
+    final deadline = _sleepDeadline;
+    if (deadline == null) return null;
+    final left = deadline.difference(DateTime.now());
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  void _setSleepTimer(SleepTimerMode mode) {
+    _sleepTick?.cancel();
+    _sleepTick = null;
+    final minutes = mode.minutes;
+    setState(() {
+      _sleepMode = mode;
+      _sleepDeadline = minutes == null ? null : DateTime.now().add(minutes);
+    });
+    logD('Player', 'sleep timer -> ${mode.name}');
+    if (mode == SleepTimerMode.off) {
+      _toast('已取消定时关闭');
+      return;
+    }
+    if (minutes == null) {
+      // 「播完当前」交给位置监听，不需要计时器
+      _toast('当前视频播完后关闭');
+      return;
+    }
+    _toast('${mode.label}后关闭播放');
+    _sleepTick = Timer.periodic(const Duration(seconds: 1), (_) => _tickSleep());
+  }
+
+  void _tickSleep() {
+    if (_disposed) return;
+    final deadline = _sleepDeadline;
+    if (deadline == null) return;
+    if (DateTime.now().isBefore(deadline)) {
+      // 只在面板打开时刷新剩余时间：每秒重建整块播放面板没有意义，
+      // 玩家在看的画面上也没有任何地方显示倒计时。
+      if (mounted && _inlinePanel != null) setState(() {});
+      return;
+    }
+    unawaited(_fireSleepTimer());
+  }
+
+  /// 关掉播放并清空档位。
+  ///
+  /// 悬浮窗在播时本机内核是「暂停待命」的，直接 `core.pause()` 只会停掉
+  /// 一个已经在待命的播放器，原生小窗那边还在出声——所以先把画面收回来。
+  Future<void> _fireSleepTimer() async {
+    logD('Player', 'sleep timer fired (mode=${_sleepMode.name}, '
+        'floating=$_floating)');
+    _sleepTick?.cancel();
+    _sleepTick = null;
+    if (mounted) {
+      setState(() {
+        _sleepMode = SleepTimerMode.off;
+        _sleepDeadline = null;
+      });
+    }
+    final core = _core;
+    if (_floating && core != null) {
+      _floating = false;
+      final result = await PlayerPlatform.instance.hideFloating();
+      if (result != null && !_disposed) {
+        await core.seekTo(Duration(milliseconds: result.positionMs));
+      }
+    }
+    await core?.pause();
+    if (mounted) _toast('定时关闭：已暂停播放');
+  }
+
+  void _showSleepSheet() {
+    final p = paletteOf(context);
+    final active = _sleepMode != SleepTimerMode.off;
+    _openMenu('定时关闭', <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+        child: Text(
+          active
+              ? (_sleepMode == SleepTimerMode.endOfCurrent
+                  ? '当前视频播完后自动暂停'
+                  : '${sleepRemainingText(_sleepRemaining ?? Duration.zero)}'
+                      '（切到后台也照常计时）')
+              : '到点自动暂停播放，适合睡前看片',
+          style: TextStyle(fontSize: 11.5, color: p.textFaint),
+        ),
+      ),
+      for (final mode in kSleepTimerChoices)
+        ListTile(
+          dense: true,
+          title: Text(
+            mode == SleepTimerMode.endOfCurrent
+                ? '播完当前'
+                : '${mode.label}后关闭',
+            style: TextStyle(fontSize: 13, color: p.text),
+          ),
+          trailing: _sleepMode == mode
+              ? const Icon(Icons.check, color: kAccent, size: 18)
+              : null,
+          onTap: () {
+            _closeInline();
+            _setSleepTimer(mode);
+          },
+        ),
+      if (active) ...[
+        Divider(height: 1, color: p.border),
+        ListTile(
+          dense: true,
+          leading: Icon(Icons.timer_off_outlined, size: 18, color: p.textSub),
+          title: Text('关闭定时',
+              style: TextStyle(fontSize: 13, color: p.text)),
+          onTap: () {
+            _closeInline();
+            _setSleepTimer(SleepTimerMode.off);
+          },
+        ),
+      ],
+    ]);
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -546,6 +689,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     _tick?.cancel();
     _hideTimer?.cancel();
     _hintTimer?.cancel();
+    // 定时器必须在这里取消：播放器关掉之后它还活着，
+    // 到点就会在别的页面把（另一个）播放暂停掉。
+    _sleepTick?.cancel();
+    _sleepTick = null;
     _subtitleCtrl.dispose();
     _core?.values.removeListener(_onValue);
     _saveMemory();
@@ -707,8 +854,13 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   }
 
   /// 统一的内嵌选择面板：限高 + 可滚动，且始终在置顶浮层之内。
+  ///
+  /// 每次给面板一个按标题区分的 key：内嵌面板是同一个位置上的同类型组件，
+  /// 不给 key 的话 Element 会被复用，上一个面板滚到哪、新的就接着从哪开始——
+  /// 从滚到底的「更多」点进「定时关闭」，标题会被顶出可视区。
   void _openMenu(String title, List<Widget> rows) {
     _openInline(_InlineCard(
+      key: ValueKey<String>('menu-$title'),
       title: title,
       onClose: _closeInline,
       children: rows,
@@ -820,6 +972,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   void _showSubtitleDialog() {
     final p = paletteOf(context);
     _openInline(_InlineCard(
+      key: const ValueKey<String>('menu-subtitle'),
       title: '外挂字幕',
       onClose: _closeInline,
       children: <Widget>[
@@ -932,6 +1085,11 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         row('截取当前画面', Icons.photo_camera_outlined,
             () => _onMore(_MoreAction.snapshot)),
         row('分享', Icons.share_outlined, () => _onMore(_MoreAction.share)),
+        row(
+            _sleepMenuLabel,
+            Icons.bedtime_outlined,
+            _showSleepSheet,
+            color: _sleepMode == SleepTimerMode.off ? null : kAccent),
         Divider(height: 1, color: p.border),
         row('锁定控件', Icons.lock_outline, () => _onMore(_MoreAction.lock)),
         row('清除播放进度', Icons.restart_alt,
@@ -955,10 +1113,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         await _snapshot();
         break;
       case _MoreAction.share:
-        final text = _source.local
-            ? '${_source.displayTitle} · 来自 Nerelict 播放器'
-            : '${_source.displayTitle}\n${widget.request.url}';
-        await PlayerPlatform.instance.shareText(text);
+        // 本地文件走 ACTION_SEND 分享文件本身；网络流没有可交付的文件，
+        // 只把标题与地址当文本分享（对方点开仍能在应用内打开）。
+        if (_source.local) {
+          await _shareLocalFile();
+        } else {
+          final text = '${_source.displayTitle}\n${widget.request.url}';
+          await PlayerPlatform.instance.shareText(text);
+        }
         break;
       case _MoreAction.favorite:
         await _favorites.toggle(FavoriteItem(
@@ -1009,6 +1171,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return;
     }
     _openInline(_InlineCard(
+      key: const ValueKey<String>('menu-snapshot'),
       title: '画面截图',
       onClose: _closeInline,
       children: <Widget>[
@@ -1027,6 +1190,67 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         ),
       ],
     ));
+  }
+
+  /// 分享本地文件：声明目录内直接给 `content://`，目录外先复制临时副本。
+  ///
+  /// 确认框用内嵌面板而不是 `showDialog`：播放器是置顶浮层，
+  /// Navigator 上的对话框会被它自己盖住。
+  Future<void> _shareLocalFile() async {
+    final plan = await FileShare.plan(_source.raw);
+    if (!mounted) return;
+    if (plan == null) {
+      _toast('找不到本地文件，无法分享');
+      return;
+    }
+    if (plan.needsConfirm && !await _confirmBigShare(plan)) return;
+    if (!mounted) return;
+    final result = await FileShare.share(plan);
+    if (!mounted) return;
+    _toast(result.message);
+  }
+
+  Future<bool> _confirmBigShare(FileSharePlan plan) {
+    final done = Completer<bool>();
+    void finish(bool value) {
+      if (!done.isCompleted) done.complete(value);
+      _closeInline();
+    }
+
+    final p = paletteOf(context);
+    _openInline(_InlineCard(
+      key: const ValueKey<String>('menu-share-confirm'),
+      title: '分享大文件',
+      onClose: () => finish(false),
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          child: Text(
+            '「${plan.name}」${shareSizeText(plan.bytes)}，不在共享目录内，'
+            '需要先复制一份临时副本才能分享，可能要多等一会儿。',
+            style: TextStyle(fontSize: 11.5, color: p.textSub),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              TextButton(
+                onPressed: () => finish(false),
+                child: Text('取消',
+                    style: TextStyle(fontSize: 12, color: p.textFaint)),
+              ),
+              FilledButton(
+                onPressed: () => finish(true),
+                child: const Text('继续分享', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ));
+    return done.future;
   }
 
   Future<void> _showFavorites() async {
@@ -1933,6 +2157,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 /// 浮层内的通用选择面板：限高、可滚动，不受 Navigator 层级影响。
 class _InlineCard extends StatelessWidget {
   const _InlineCard({
+    super.key,
     required this.title,
     required this.onClose,
     required this.children,

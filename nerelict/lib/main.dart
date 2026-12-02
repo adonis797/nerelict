@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/player_request.dart' show PlayerMode;
 import 'services/app_log.dart';
+import 'services/download_notify.dart';
 import 'services/screen_awake.dart';
 import 'state/app_state.dart';
 import 'state/history_state.dart';
@@ -15,6 +16,7 @@ import 'state/web_favorites_state.dart';
 import 'ui/app_theme.dart';
 import 'ui/browser_tab.dart';
 import 'ui/cyber_backdrop.dart';
+import 'ui/download_tasks_page.dart';
 import 'ui/files_tab.dart';
 import 'ui/player_page.dart';
 import 'ui/settings_tab.dart';
@@ -542,6 +544,30 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   DateTime? _lastBackAt;
+
+  @override
+  void initState() {
+    super.initState();
+    // 点「下载完成」通知要落在下载页：原生侧发 `openDownloads`，
+    // 由这里拿到 Navigator 之后切页 + 打开下载任务页。
+    DownloadNotify.instance.onOpenDownloads = _openDownloadsFromNotice;
+  }
+
+  @override
+  void dispose() {
+    DownloadNotify.instance.onOpenDownloads = null;
+    super.dispose();
+  }
+
+  Future<void> _openDownloadsFromNotice() async {
+    if (!mounted) return;
+    final state = context.read<AppState>();
+    // 先切到「文件」页：下载任务页是它上面的一层路由，返回时不该回到浏览器
+    state.setTab(1);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const DownloadTasksPage()),
+    );
+  }
 
   Future<void> _handleBack(AppState state) async {
     if (state.player != null) {

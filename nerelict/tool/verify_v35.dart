@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:nerelict/models/installer_status.dart';
 import 'package:nerelict/services/app_paths.dart';
+import 'package:nerelict/services/sleep_timer.dart';
 
 int passed = 0;
 final List<String> failures = <String>[];
@@ -111,6 +112,9 @@ void main() {
   final filePaths = read('android/app/src/main/res/xml/file_paths.xml');
   check(filePaths.contains('cache-path') && filePaths.contains('shared/'),
       'file_paths 只暴露 cache/shared 目录');
+  check(filePaths.contains('external-files-path') &&
+          filePaths.contains('path="Nerelict/"'),
+      'file_paths 补上默认下载目录，分享成品不必先复制');
 
   final activity =
       read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
@@ -208,13 +212,18 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.5.1+36'), 'pubspec 基础版本为 0.5.1 / code 36');
+  check(pubspec.contains('version: 0.5.2+37'), 'pubspec 基础版本为 0.5.2 / code 37');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
-  check(!gradle.contains('versionName = "0.3.9.0"'), '不再覆盖第四段展示版本');
+  // 版本历史要把当前版本插在上一版之前：发版最容易漏的一处。
+  // 不断言「全文都是三段号」——早期 v3.x / v0.3.x 条目是历史记录，不该为测试改写。
+  final historyText = read('README.md');
+  final newEntry = historyText.indexOf('> v0.5.2 ');
+  final prevEntry = historyText.indexOf('> v0.5.1 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.5.2 插在 0.5.1 之前');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.5.1'"), '设置页版本为 0.5.1');
+  check(settingsFile.contains("appVersion = '0.5.2'"), '设置页版本为 0.5.2');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -481,7 +490,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 35;
+  const int publishedVersionCode = 36;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -492,7 +501,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.5.1', '当前展示版本为 0.5.1');
+  check(semver == '0.5.2', '当前展示版本为 0.5.2');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1441,6 +1450,117 @@ void main() {
   check(proxyDart.contains('HttpClient _upstreamClient()') &&
       proxyDart.contains('idleTimeout'),
       '播放代理复用连接池，不再每个分片握一次 TLS');
+
+  stdout.writeln('=== 40. 0.5.2 定时关闭 / 分享 / 存储概览 / 下载通知 ===');
+
+  // ---- 定时关闭：纯逻辑先钉住口径 ----
+  check(sleepRemainingText(const Duration(minutes: 12, seconds: 5)) ==
+          '13 分钟后关闭',
+      '剩余时间向上取整到分钟，不说「12 分钟」骗人');
+  check(sleepRemainingText(const Duration(seconds: 30)) == '30 秒后关闭',
+      '最后一分钟给到秒');
+  check(sleepRemainingText(Duration.zero) == '即将关闭', '归零时有兜底文案');
+  check(sleepReachedTail(const Duration(minutes: 10),
+          const Duration(minutes: 10)),
+      '位置到达时长即判播完');
+  check(!sleepReachedTail(const Duration(minutes: 1), const Duration(minutes: 10)),
+      '中段不算播完');
+  check(!sleepReachedTail(Duration.zero, Duration.zero),
+      '时长读不出来（直播 / 元数据缺失）时不当成播完');
+  check(sleepTimerMenuLabel(SleepTimerMode.off) == '定时关闭', '默认菜单项文案');
+  check(
+      sleepTimerMenuLabel(SleepTimerMode.minutes30,
+              remaining: const Duration(minutes: 12))
+          .contains('12 分钟后关闭'),
+      '开着定时时菜单项回显剩余时间');
+  check(kSleepTimerChoices.length == 4, '四档：15 / 30 / 60 / 播完当前');
+  check(SleepTimerMode.minutes60.minutes == const Duration(minutes: 60),
+      '档位与时长一一对应');
+
+  // ---- 定时关闭：播放器接线 ----
+  check(player.contains('_showSleepSheet') && player.contains('kSleepTimerChoices'),
+      '播放器三点菜单里有「定时关闭」入口');
+  check(player.contains('sleepReachedTail(v.position, v.duration)'),
+      '「播完当前」用位置监听判定，不拿首帧时长硬算');
+  final disposeStart = player.indexOf('void dispose()');
+  final sleepCancel = player.indexOf('_sleepTick?.cancel();', disposeStart < 0 ? 0 : disposeStart);
+  check(disposeStart > 0 && sleepCancel > disposeStart,
+      'Timer 在 dispose 里取消，关掉播放器后不会去暂停别的页面');
+  check(player.contains('_sleepDeadline = minutes == null ? null : DateTime.now().add(minutes)'),
+      '分钟档按截止时刻计时（切后台 / 悬浮窗接手照常走）');
+  check(player.contains('if (_floating && core != null)'),
+      '悬浮窗在播时先把画面收回来再暂停');
+
+  // ---- 分享：路径声明不许放宽 ----
+  check(!filePaths.contains('<root-path') &&
+          !filePaths.contains('<external-path') &&
+          !filePaths.contains('path="."'),
+      'file_paths 没有放开根目录 / 整张存储');
+  check(filePaths.contains('避免整个私有目录被外部读取') ||
+          filePaths.contains('刻意不写 root-path'),
+      'file_paths 里写明为什么只暴露这两处');
+  check(activity.contains('"share" ->') && activity.contains('ACTION_SEND'),
+      '原生侧复用 external 通道提供 share（ACTION_SEND）');
+  check(activity.contains('getUriForFile') && activity.contains('EXTRA_STREAM'),
+      '分享走 FileProvider 的 content://，不暴露 file://');
+  final shareService = read('lib/services/file_share.dart');
+  check(shareService.contains("MethodChannel('com.nerelict/external')"),
+      'Dart 侧复用同一个通道名');
+  check(shareService.contains('shareCopyName') &&
+      shareService.contains('cleanupStale'),
+      '声明目录外的文件复制到 cache/shared 并带清理');
+  check(filesTab.contains("'分享'") && player.contains('_shareLocalFile'),
+      '文件页行菜单与播放器菜单都有分享');
+  check(filesTab.contains('plan.needsConfirm') && player.contains('plan.needsConfirm'),
+      '大文件复制前先确认体积');
+
+  // ---- 存储概览：只读索引 ----
+  final overviewPage = read('lib/ui/storage_overview_page.dart');
+  final overviewPageFile = projectFile('lib/ui/storage_overview_page.dart');
+  check(overviewPageFile.existsSync(), '提供存储概览页');
+  check(overviewPage.contains('FileIndex.instance') &&
+          overviewPage.contains('StorageOverview.fromFiles(_index.files)'),
+      '概览只用 FileIndex 的常驻结果');
+  check(!overviewPage.contains('scanAllStorage') &&
+          !overviewPage.contains('ensureFresh'),
+      '概览页不发起任何扫描');
+  check(filesTab.contains('StorageOverviewPage') && filesTab.contains('onOverview'),
+      '入口收在文件页筛选行右侧（单一入口）');
+  check(overviewPage.contains('deleteDownloadedFile') &&
+      !overviewPage.contains('File(path).delete()'),
+      '删除走 AppState → FileTrash，不在页面里硬删');
+  check(read('lib/services/file_trash.dart').contains('from.copy(target)'),
+      '回收站保留「复制 + 删源」退路（Android 11+ 跨挂载点 EXDEV）');
+
+  // ---- 下载完成通知：两端名字一致 ----
+  final notifyService = read('lib/services/download_notify.dart');
+  final notifier =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/DownloadNotifier.kt');
+  check(notifyService.contains("MethodChannel('com.nerelict/notify')"),
+      'Dart 侧使用 com.nerelict/notify');
+  check(activity.contains('private const val NOTIFY_CHANNEL = "com.nerelict/notify"'),
+      '原生侧注册同名通道');
+  check(notifier.contains('CHANNEL_ID = "nerelict_downloads"'),
+      '下载完成用独立通知渠道 download');
+  check(notifier.contains('EXTRA_OPEN_DOWNLOADS') &&
+      activity.contains('onNewIntent'),
+      '点通知回到应用，落点交给 Dart');
+  check(mainDart.contains('DownloadNotify.instance.onOpenDownloads') &&
+      mainDart.contains('DownloadTasksPage'),
+      '前台界面把通知点击落到下载页');
+  check(appState.contains('_queueDownloadNotice') &&
+      appState.contains('_flushDownloadNotice'),
+      '完成 / 失败合并成一条通知');
+  check(appState.contains('if (_foreground && !busy) return;'),
+      '全部完成且应用在前台时不发通知');
+  check(notifier.contains('下载部分失败') && notifier.contains('下载完成'),
+      '文案区分已完成与部分失败');
+  check(!notifier.contains('filePath') && !notifier.contains('url'),
+      '通知文案不暴露路径与地址');
+  check(manifest.contains('android.permission.POST_NOTIFICATIONS'),
+      '清单声明 POST_NOTIFICATIONS');
+  check(!pubspec.contains('permission_handler'),
+      '运行时授权走原生 requestPermissions，未引入权限插件');
 
   stdout.writeln();
   if (failures.isEmpty) {

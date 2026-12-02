@@ -6,10 +6,12 @@ import 'package:provider/provider.dart';
 import '../models/download_task.dart';
 import '../services/apk_installer.dart';
 import '../services/file_index.dart';
+import '../services/file_share.dart';
 import '../services/local_media_scanner.dart';
 import '../services/media_meta.dart';
 import '../services/media_probe.dart';
 import '../services/playback_memory.dart';
+import '../services/share_policy.dart' show shareSizeText;
 import '../services/storage_access.dart';
 import '../services/storage_scanner.dart';
 import '../state/app_state.dart';
@@ -18,6 +20,7 @@ import 'download_tasks_page.dart';
 import 'file_manager_sheet.dart';
 import 'image_viewer_page.dart';
 import 'mp4_convert_sheet.dart';
+import 'storage_overview_page.dart';
 
 /// 排序维度。`duration` 只对已探测过元数据的视频有意义，拿不到的排末尾。
 enum _SortBy { modified, name, size, duration }
@@ -390,6 +393,69 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     );
   }
 
+  /// 分享单个文件：声明目录内直传，目录外先复制到 `cache/shared` 再分享。
+  ///
+  /// 复制前按体积确认：一份 4K 长片整份拷一遍要几十秒、还临时占双份空间，
+  /// 不提示就直接卡住，用户会以为点空了。
+  Future<void> _shareFile(LocalFile file) async {
+    final plan = await FileShare.plan(file.path, size: file.size);
+    if (!mounted) return;
+    if (plan == null) {
+      _app.showHint('文件已不存在，无法分享');
+      return;
+    }
+    if (plan.needsConfirm) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('分享大文件？', style: TextStyle(fontSize: 16)),
+          content: Text(
+            '${file.name}\n${shareSizeText(plan.bytes)} 不在共享目录内，'
+            '需要先复制一份临时副本才能分享，可能要多等一会儿。',
+            style: const TextStyle(fontSize: 13),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('继续分享'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    final result = await FileShare.share(plan);
+    if (!mounted) return;
+    _app.showHint(result.message);
+  }
+
+  /// 存储概览：整页只读 `FileIndex` 的常驻结果，不再另起扫描。
+  void _openOverview() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StorageOverviewPage(
+          onOpenFile: _openFile,
+          onFilter: (kind) => setState(() {
+            _view = _FilesView.storage;
+            _filter = kind;
+            _clearSelectionSilently();
+          }),
+        ),
+      ),
+    );
+  }
+
+  /// 概览页回来时可能还停在多选态：直接清掉，避免出现
+  /// 「筛选了类型但底部还挂着批量条」的怪状态。
+  void _clearSelectionSilently() {
+    _selecting = false;
+    _selected.clear();
+  }
+
   void _toggleSelect(String path) {
     setState(() {
       _selecting = true;
@@ -540,6 +606,15 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
                 onTap: () {
                   Navigator.of(ctx).pop();
                   showMp4ConvertSheet(context);
+                },
+              ),
+            if (!file.isDir)
+              ListTile(
+                leading: const Icon(Icons.share_outlined, size: 20),
+                title: const Text('分享', style: TextStyle(fontSize: 13.5)),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _shareFile(file);
                 },
               ),
             ListTile(
@@ -732,6 +807,9 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
             count: visible.length,
             sortLabel: _sortLabel,
             onSort: () => _showSortSheet(p),
+            // 存储概览的**唯一入口**：筛选行右侧图标。
+            // 不再往设置页里放第二处，免得两处数字各说各话。
+            onOverview: isStorage && _allFilesOk ? _openOverview : null,
             p: p,
           ),
           Expanded(
@@ -1269,6 +1347,7 @@ class _ListHeader extends StatelessWidget {
     required this.sortLabel,
     required this.onSort,
     required this.p,
+    this.onOverview,
   });
 
   final String title;
@@ -1276,6 +1355,9 @@ class _ListHeader extends StatelessWidget {
   final String sortLabel;
   final VoidCallback onSort;
   final AppPalette p;
+
+  /// 存储概览入口；为 null 时（未授权 / 下载目录视图 / 非全盘视图）不显示。
+  final VoidCallback? onOverview;
 
   @override
   Widget build(BuildContext context) {
@@ -1313,6 +1395,21 @@ class _ListHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (onOverview != null) ...[
+            const SizedBox(width: 2),
+            SizedBox(
+              width: 36,
+              height: 36,
+              child: IconButton(
+                tooltip: '存储概览',
+                padding: EdgeInsets.zero,
+                iconSize: 18,
+                onPressed: onOverview,
+                icon: Icon(Icons.pie_chart_outline,
+                    size: 18, color: p.textSub),
+              ),
+            ),
+          ],
         ],
       ),
     );
