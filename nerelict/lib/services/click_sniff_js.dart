@@ -49,6 +49,12 @@ const String kClickSniffJs = r'''
     try { return new URL(u, location.href).href; } catch (e) { return ''; }
   }
 
+  // 附件扩展名：与 Dart 侧 `kAttachmentExtensions` 保持一致，改一处要改两处。
+  var SS_ATTACH_RE = /\.(zip|rar|7z|pdf|apk|docx?|xlsx?|pptx?)(?:$|[?#])/i;
+  function isAttachment(u) {
+    try { return SS_ATTACH_RE.test(String(u)); } catch (e) { return false; }
+  }
+
   function post(obj) {
     try {
       obj.page = location.href;
@@ -590,7 +596,13 @@ const String kClickSniffJs = r'''
           return null;
         }
         if (isHttp) {
-          try { location.href = target; } catch (e) {}
+          // 交给 App 开新窗口（0.6.0）：WebView 里没有 onCreateWindow，
+          // 同页跳转会把原页面顶掉——用户点一个链接，回来的按钮却是「后退」。
+          if (isAttachment(target)) {
+            post({ t: 'attach', url: target, title: '' });
+            return null;
+          }
+          post({ t: 'blank', url: target, label: 'window.open' });
           // 返回 window 而不是 null：站点常接着调 w.focus()，
           // 返回 null 会走到它自己的「弹窗被拦截」分支，反而多一条提示。
           return window;
@@ -616,24 +628,38 @@ const String kClickSniffJs = r'''
     }, { capture: true });
   } catch (e) {}
 
-  // <a target="_blank"> 同样开不出新窗口，改成同页跳转。
-  // 只处理 http(s)，深链留给 Dart 侧交给系统应用。
+  // <a> 的三种出口，统一在这里接管（0.6.0）：
   //
+  // 1. 附件直链（zip / pdf / apk …）→ post attach，交给下载任务；
+  // 2. target=_blank / _new → post blank，由 App 真的开一个新窗口；
+  // 3. 其余照旧，浏览器与站点自己处理。
+  //
+  // 只处理 http(s)，深链留给 Dart 侧交给系统应用。
   // 注册顺序有意排在「刚清掉遮挡层就掐掉点击」那条之后：广告层的当次点击会被
   // stopImmediatePropagation 拦下，不能再顺手把页面跳走。
   try {
     document.addEventListener('click', function (e) {
       var a = null;
-      try { a = e.target && e.target.closest ? e.target.closest('a[target]') : null; } catch (err) {}
+      try { a = e.target && e.target.closest ? e.target.closest('a[href]') : null; } catch (err) {}
       if (!a) return;
-      var t = String(a.getAttribute('target') || '').toLowerCase();
-      if (t !== '_blank' && t !== '_new') return;
       var href = a.getAttribute('href') || '';
       if (!href || href.charAt(0) === '#' || /^javascript:/i.test(href)) return;
       var target = abs(href);
       if (!/^https?:/i.test(target)) return;
+
+      if (isAttachment(target)) {
+        try { e.preventDefault(); } catch (err) {}
+        var text = '';
+        try { text = String(a.textContent || '').replace(/\s+/g, ' ').trim(); } catch (err) {}
+        if (text.length > 80) text = text.substring(0, 80);
+        post({ t: 'attach', url: target, title: text });
+        return;
+      }
+
+      var t = String(a.getAttribute('target') || '').toLowerCase();
+      if (t !== '_blank' && t !== '_new') return;
       try { e.preventDefault(); } catch (err) {}
-      try { location.href = target; } catch (err) {}
+      post({ t: 'blank', url: target, label: 'a[target]' });
     }, { capture: true });
   } catch (e) {}
 

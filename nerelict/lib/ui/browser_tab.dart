@@ -11,18 +11,20 @@ import '../models/player_request.dart' show PlayerMode;
 import '../models/sniffed_media.dart';
 import '../models/web_favorite.dart';
 import '../services/ad_filter.dart';
+import '../services/browser_session.dart';
 import '../services/app_log.dart';
 import '../services/click_sniff.dart';
 import '../services/click_sniff_js.dart';
 import '../services/open_external.dart';
 import '../services/page_cookie_probe.dart';
+import '../services/session_policy.dart';
 import '../services/user_agent.dart' show UserAgent;
 import '../services/playback_guard_js.dart';
 import '../services/player_probe_js.dart';
 import '../services/sniffer_js.dart';
 import '../services/streaming_proxy.dart';
-import '../services/video_float_js.dart';
 import '../state/app_state.dart';
+import '../state/browser_host.dart';
 import '../state/history_state.dart';
 import '../state/settings_state.dart';
 import '../state/web_favorites_state.dart';
@@ -58,6 +60,10 @@ class BrowserTab extends StatefulWidget {
 class _BrowserTabState extends State<BrowserTab> {
   late final AppState _state;
   late final WebViewController _controller;
+
+  /// 主界面这一份能力包：四个 JS 通道、注入、嗅探状态都在它里面。
+  /// 多窗口各有自己的 session，能力对等但状态互不可见。
+  late final BrowserSession _session;
   final TextEditingController _urlCtrl = TextEditingController();
 
   double _progress = 1;
@@ -147,22 +153,6 @@ class _BrowserTabState extends State<BrowserTab> {
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(AppPalette.dark.webBg)
-      ..addJavaScriptChannel(
-        'SniffChannel',
-        onMessageReceived: (msg) => _state.onSniffMessage(msg.message),
-      )
-      ..addJavaScriptChannel(
-        'PlayerChannel',
-        onMessageReceived: (msg) => _onPlayerMessage(msg.message),
-      )
-      ..addJavaScriptChannel(
-        'FloatChannel',
-        onMessageReceived: (msg) => _onFloatMessage(msg.message),
-      )
-      ..addJavaScriptChannel(
-        'ClickChannel',
-        onMessageReceived: (msg) => _onClickMessage(msg.message),
-      )
       ..setNavigationDelegate(
         NavigationDelegate(
           // 只放行 http/https，拦掉 intent://、baiduboxapp:// 这类 App 深链。
@@ -263,6 +253,25 @@ class _BrowserTabState extends State<BrowserTab> {
       platform.setAllowFileAccess(false); // 只加载 http/https，关掉文件访问更稳妥
     }
 
+    // 四个通道与嗅探状态都挂在 session 上：多窗口用的是同一套实现，
+    // 只是 store 各一份，所以这里不再直接 addJavaScriptChannel。
+    _session = BrowserSession.attach(
+      id: BrowserHost.mainId,
+      controller: _controller,
+      store: _state.mainSessionStore,
+      handlers: SessionHandlers(
+        onChanged: () {
+          if (mounted) _state.notifySniffUpdated();
+        },
+        onPlayerMessage: _onPlayerMessage,
+        onFloatMessage: _onFloatMessage,
+        onClickEvent: _onClickEvent,
+        onBlank: _openBlankWindow,
+        onAttach: _downloadAttachment,
+      ),
+    );
+    _state.browserHost.register(_session);
+
     // 出站请求用 WebView 的真实 UA，避免「同一个地址、另一个客户端」被 403
     unawaited(_adoptWebViewUserAgent());
   }
@@ -282,6 +291,7 @@ class _BrowserTabState extends State<BrowserTab> {
     _loadWatchdog?.cancel();
     _state.removeListener(_syncPopupGuard);
     _state.removeBackInterceptor(_handleSystemBack);
+    _state.browserHost.unregister(_session.id);
     // 页面卸载：同样清空本页资源与播放状态（销毁阶段不再通知监听者）
     _state.resetPageResources(notify: false);
     _handled.clear();
@@ -332,12 +342,7 @@ class _BrowserTabState extends State<BrowserTab> {
   ///
   /// 点击捕获脚本只在开关打开时注入：关掉后页面里连监听都不挂，
   /// 而不是挂着监听再把消息丢掉。
-  String _buildInjectedScript({required bool clickCapture}) => <String>[
-        kSniffJs,
-        kPlayerProbeJs,
-        kVideoFloatJs,
-        if (clickCapture) kClickSniffJs,
-      ].map((s) => 'try{\n$s\n}catch(e){}\n').join();
+
 
   /// 让下载器与播放代理沿用 WebView 的真实 UA。
   ///
@@ -356,11 +361,7 @@ class _BrowserTabState extends State<BrowserTab> {
 
   Future<void> _inject() async {
     final capture = context.read<SettingsState>().clickCapture;
-    try {
-      await _controller.runJavaScript(_buildInjectedScript(clickCapture: capture));
-    } catch (_) {
-      // 页面可能禁止执行脚本，忽略
-    }
+    await _session.inject(clickCapture: capture);
     // 换页会丢掉上一页的守卫：播放器还开着就补挂一次
     if (_popupGuardOn) {
       try {
@@ -496,13 +497,9 @@ class _BrowserTabState extends State<BrowserTab> {
   /// - m3u8 / 分片交给 AppState 并入资源列表（被动嗅探已建好的项会被原地补标记）；
   /// - mp4 直链只用于浮标提示，不进列表，避免和 HLS 的下载链路混淆；
   /// - MSE / 跨域 iframe 属于「拿不到地址」的情况，走兜底提示。
-  Future<void> _onClickMessage(String raw) async {
+  Future<void> _onClickEvent(ClickSniffEvent event) async {
     if (!mounted) return;
     final settings = context.read<SettingsState>();
-    if (!settings.clickCapture) return;
-
-    final event = _state.onClickSniffMessage(raw);
-    if (event == null || !mounted) return;
     if (event.type == ClickEventType.hit ||
         event.type == ClickEventType.overlay ||
         event.type == ClickEventType.iframe ||
@@ -539,6 +536,10 @@ class _BrowserTabState extends State<BrowserTab> {
         _lastClickAt = DateTime.now();
         break;
       case ClickEventType.overlay:
+        break;
+      case ClickEventType.blank:
+      case ClickEventType.attach:
+        // 这两种在 session 里就被分走了（开窗 / 下载），不会进状态机
         break;
       case ClickEventType.shield:
         // 遮挡层：第一次命中就说清楚为什么用户「点播放没反应」
@@ -1358,14 +1359,39 @@ class _BrowserTabState extends State<BrowserTab> {
   }
 
   /// 打开多窗口页：把当前地址带过去作为第一个窗口，同时防止重复 push。
-  Future<void> _openWindows() async {
+  /// `target=_blank` / `window.open(url)`：真的开一个新窗口。
+  ///
+  /// 主界面自己不做窗口列表——多窗口页每次进入都是一份新的 `WindowsState`，
+  /// 所以这里把地址作为「首个窗口」带进去，用户点完立刻看到新窗口。
+  /// 满额降级发生在多窗口页内部（那里才数得清窗口数）。
+  Future<void> _openBlankWindow(String url) async {
+    if (!mounted || url.isEmpty || _openingWindows) return;
+    logD('Windows', 'blank -> open windows page $url');
+    await _pushWindows(url);
+  }
+
+  /// 附件直链：不在 WebView 里渲染，直接进下载任务。
+  ///
+  /// 只覆盖地址自带扩展名的情况（zip / pdf / apk …）。`download.php?id=1`
+  /// 这类动态附件拿不到后缀，库也没有 `onDownloadStart`，见规格的「明确不做」。
+  Future<void> _downloadAttachment(String url, String title) async {
+    if (!mounted) return;
+    final name = attachmentFileName(url, title: title);
+    _state.startDownload(url: url, title: name, referer: _currentUrl);
+    logD('Download', 'attachment $name $url');
+    _toast('已加入下载：$name');
+  }
+
+  Future<void> _openWindows() => _pushWindows(_currentUrl);
+
+  Future<void> _pushWindows(String? initialUrl) async {
     if (_openingWindows) return;
     _openingWindows = true;
     try {
       if (!mounted) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
-          builder: (_) => BrowserWindowsPage(initialUrl: _currentUrl),
+          builder: (_) => BrowserWindowsPage(initialUrl: initialUrl),
         ),
       );
     } finally {

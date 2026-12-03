@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -31,7 +30,8 @@ import '../services/mp4_converter.dart';
 import '../services/network_status.dart';
 import '../services/file_index.dart';
 import '../services/playback_memory.dart';
-import '../services/resource_aggregator.dart';
+import '../services/sniff_store.dart';
+import 'browser_host.dart';
 import '../services/storage_service.dart';
 import '../services/app_paths.dart';
 
@@ -185,9 +185,15 @@ class AppState extends ChangeNotifier {
   late final HlsDownloader _downloader;
   final DownloadStore _store = DownloadStore();
 
-  final List<SniffedMedia> _sniffed = [];
   final List<DownloadTask> _tasks = [];
-  final ResourceAggregator _aggregator = ResourceAggregator();
+
+  /// 主界面这一份嗅探状态。多窗口各有自己的 `SniffStore`（由各自 session 持有），
+  /// 互不可见；这里保留 main 一份，主界面对外行为与 0.5.3 完全一致。
+  final SniffStore _mainStore = SniffStore(label: BrowserHost.mainId);
+  final BrowserHost _browserHost = BrowserHost();
+
+  SniffStore get mainSessionStore => _mainStore;
+  BrowserHost get browserHost => _browserHost;
 
   Timer? _persistTimer;
 
@@ -422,9 +428,6 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 本页当前选中的资源（离开页面时一并清空）
-  String? _selectedUrl;
-
   // ---- 浮层拖动位置 ----
   /// null 表示使用默认底部位置；拖动后固定到该左上角坐标
   Offset? _playerOffset;
@@ -624,10 +627,7 @@ class AppState extends ChangeNotifier {
   /// 每个任务正在执行的下载协程，用于「继续」前等待旧协程彻底退出
   final Map<String, Future<void>> _running = <String, Future<void>>{};
 
-  /// 当前页面最后一次发现的源，用于底部横幅
-  SniffedMedia? _latest;
-
-  List<SniffedMedia> get sniffed => List.unmodifiable(_sniffed);
+  List<SniffedMedia> get sniffed => _mainStore.items;
   List<DownloadTask> get tasks => List.unmodifiable(_tasks);
 
   /// 给 `context.select` 用的标量口径。
@@ -635,13 +635,13 @@ class AppState extends ChangeNotifier {
   /// 上面两个 getter 每次调用都会 `List.unmodifiable` 拷一份，
   /// 而 select 的 selector 在**每次通知**上都会执行；下载进度高频通知时，
   /// 这点拷贝会变成每秒上百次的临时分配。要读数量就直说，别为了一个长度拷整张表。
-  int get sniffedCount => _sniffed.length;
+  int get sniffedCount => _mainStore.count;
   int get taskCount => _tasks.length;
   bool get hasUnfinishedTasks =>
       _tasks.any((t) => !t.status.isFinished);
 
-  SniffedMedia? get latest => _latest;
-  String? get selectedUrl => _selectedUrl;
+  SniffedMedia? get latest => _mainStore.latest;
+  String? get selectedUrl => _mainStore.selectedUrl;
 
   int get activeCount => _tasks.where((t) => t.status.isActive).length;
 
@@ -771,8 +771,8 @@ class AppState extends ChangeNotifier {
 
   /// 选中某个资源（播放 / 统一下载前调用），离开页面时自动清空
   void selectResource(String url) {
-    if (_selectedUrl == url) return;
-    _selectedUrl = url;
+    if (_mainStore.selectedUrl == url) return;
+    _mainStore.select(url);
     notifyListeners();
   }
 
@@ -785,13 +785,8 @@ class AppState extends ChangeNotifier {
   }
 
   void _resetPageData({bool keepPlayer = false}) {
-    _aggregator.clear();
-    _sniffed.clear();
-    _latest = null;
-    _selectedUrl = null;
-    // 换页后点击捕获从 #1 重新计数，跨域播放器候选也一并丢弃
-    _lastClick = null;
-    _clickHints.clear();
+    // 只清主界面这一份：多窗口的列表属于各自的 session，不受影响
+    _mainStore.resetPage();
     // 迷你小窗视为后台播放：任何一次页面重置都不应顶掉它
     if (keepPlayer || _playerMode == PlayerMode.mini) {
       logD('Page', 'reset kept player (mode=${_playerMode.name})');
@@ -803,50 +798,16 @@ class AppState extends ChangeNotifier {
     playerClosedAt = null;
   }
 
-  /// WebView 侧嗅探回调：先规范化去重 / 变体聚合 / 分片聚合，再更新列表
+  /// 主界面的嗅探回调。
+  ///
+  /// 实际解析在 [SniffStore]（纯 Dart，可 `dart run` 验）；多窗口走各自 session
+  /// 里的同一个类，所以这里只负责「主界面这份变了就通知 UI」。
   void onSniffMessage(String raw) {
-    try {
-      final Map<String, dynamic> data = jsonDecode(raw) as Map<String, dynamic>;
-      final url = (data['url'] as String?)?.trim();
-      if (url == null || url.isEmpty) return;
-      final result = _aggregator.accept(
-        url: url,
-        kind: (data['kind'] as String?) ?? 'playlist',
-        page: (data['page'] as String?) ?? '',
-        source: (data['from'] as String?) ?? 'unknown',
-        title: (data['title'] as String?) ?? '',
-        parent: data['parent'] as String?,
-        headers: _readHeaders(data['headers']),
-      );
-      if (!result.changed) return;
-      _syncSniffed();
-      notifyListeners();
-    } catch (_) {
-      // 忽略非法消息
-    }
+    if (_mainStore.acceptRaw(raw)) notifyListeners();
   }
 
-  /// 页面脚本带来的鉴权头：只收字符串键值对，其余形态直接忽略。
-  /// 真正的白名单过滤在 HeaderPolicy.sanitize（SniffedMedia.mergeHeaders）
-  /// 里做，这里只做类型收敛，避免脏数据一路传到播放器。
-  Map<String, String>? _readHeaders(Object? raw) {
-    if (raw is! Map) return null;
-    final out = <String, String>{};
-    for (final entry in raw.entries) {
-      final name = entry.key;
-      final value = entry.value;
-      if (name is String && value is String) out[name] = value;
-    }
-    return out.isEmpty ? null : out;
-  }
-
-  /// 真实条目在前、疑似广告沉底：站点常把广告排在列表顶部，
-  /// 按地址形态把它们压到后面，用户第一眼看到的就是正片入口。
-  void _syncSniffed() {    _sniffed
-      ..clear()
-      ..addAll(orderForDisplay(_aggregator.items));
-    _latest = _sniffed.isEmpty ? null : _sniffed.first;
-  }
+  /// 主界面 session 里的嗅探列表变了：让 UI 重算 ⚡ 面板与数量角标。
+  void notifySniffUpdated() => notifyListeners();
 
   // ---- 点击捕获：识别「点开才加载」的浮层播放器 ----
   //
@@ -854,77 +815,38 @@ class AppState extends ChangeNotifier {
   // 命中 m3u8 / 分片时并入同一个资源列表（被动嗅探先建好的项会被原地补标记）；
   // mp4 直链不并入列表，避免和 HLS 的下载链路混在一起，但仍会返回给 UI
   // 用于弹出「浮层视频已捕获」浮标。
-  ClickSniffEvent? _lastClick;
-  final List<ClickSniffEvent> _clickHints = <ClickSniffEvent>[];
-
-  ClickSniffEvent? get lastClick => _lastClick;
+  ClickSniffEvent? get lastClick => _mainStore.lastClick;
 
   /// 跨域 iframe 播放器地址：读不到内容，只能提供「打开它继续嗅探」的入口
-  List<ClickSniffEvent> get clickHints => List.unmodifiable(_clickHints);
+  List<ClickSniffEvent> get clickHints => _mainStore.hints;
 
-  int get clickSession => _lastClick?.sessionId ?? 0;
+  int get clickSession => _mainStore.clickSession;
 
-  /// 处理一条点击捕获消息，返回事件本身供 UI 决定是否提示 / 弹浮标。
+  /// 主界面的点击捕获：解析与归因在 [SniffStore]，这里通知 UI。
+  ///
+  /// `blank` / `attach` 已由 `BrowserSession` 在进状态机之前分走，
+  /// 不会走到这里——否则一次「开新窗口」会把资源列表也改掉。
   ClickSniffEvent? onClickSniffMessage(String raw) {
-    final event = ClickSniffEvent.parse(raw);
-    if (event == null) return null;
-
-    switch (event.type) {
-      case ClickEventType.click:
-        _lastClick = event;
-        break;
-      case ClickEventType.hit:
-        _lastClick = event;
-        if (event.kind == 'playlist' || event.kind == 'segment') {
-          final result = _aggregator.accept(
-            url: event.url,
-            kind: event.kind,
-            page: event.page,
-            source: '点击/${event.from.isEmpty ? 'click' : event.from}',
-            title: event.title,
-            attribution: ClickAttribution(
-              sessionId: event.sessionId,
-              overlayScore: event.overlayScore,
-              label: event.label,
-            ),
-          );
-          if (result.changed) _syncSniffed();
-        }
-        break;
-      case ClickEventType.overlay:
-      case ClickEventType.mse:
-      case ClickEventType.shield:
-        // 广告防护事件只用于提示，不参与资源聚合
-        _lastClick = event;
-        break;
-      case ClickEventType.iframe:
-        _lastClick = event;
-        if (!_clickHints.any((h) => h.url == event.url)) {
-          _clickHints.insert(0, event);
-          if (_clickHints.length > 6) _clickHints.removeLast();
-        }
-        break;
-    }
-    notifyListeners();
+    final event = _mainStore.acceptClick(raw);
+    if (event != null) notifyListeners();
     return event;
   }
 
   void clearClickHints() {
-    if (_clickHints.isEmpty) return;
-    _clickHints.clear();
+    if (_mainStore.hints.isEmpty) return;
+    _mainStore.clearHints();
     notifyListeners();
   }
 
   void clearSniffed() {
-    _aggregator.clear();
-    _sniffed.clear();
-    _latest = null;
-    _selectedUrl = null;
+    _mainStore.clear();
+    _mainStore.resetPage();
     notifyListeners();
   }
 
   void dismissBanner() {
-    _latest = null;
+    if (_mainStore.latest == null) return;
+    _mainStore.dismissBanner();
     notifyListeners();
   }
 
@@ -1311,6 +1233,8 @@ class AppState extends ChangeNotifier {
     _retryTimer?.cancel();
     _persistNow();
     _lifecycle.dispose();
+    // 会话里挂着 controller 的通道，退出前统一清掉嗅探状态
+    _browserHost.dispose();
     super.dispose();
   }
 }
