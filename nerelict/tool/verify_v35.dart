@@ -1669,6 +1669,11 @@ void main() {
       '先静音起播、再收窗（不叠音也不会黑一下）');
   check(exitText.indexOf('hideFloating()') < exitText.lastIndexOf('setVolume('),
       '收窗之后才恢复本机音量');
+  check(player.contains('bool get _isForegroundNow') &&
+      enterText.contains('if (_isForegroundNow)'),
+      '首帧就绪后复查前台状态（快速折返不留在暂停态）');
+  check(!player.contains('volume <= 0 ? 1 : volume'),
+      '恢复音量原样还原，不把用户按到 0 的音量顶回 1');
 
   stdout.writeln();
   if (failures.isEmpty) {
