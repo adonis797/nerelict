@@ -78,19 +78,51 @@
   小窗淡出 150 ms 与本机起播重叠，两路都静音的那一段已由「先静音起播、收窗后恢复音量」消掉。
 - **窗口位置与倍率**：沿用 `nerelict_floating` 里的 `x / y / scale`，三轮切换后不变。
 
-复现命令（主机侧）：
+### 网络流复验（HLS，0.5.3 复核）
 
-```bash
-adb connect 127.0.0.1:16448
-adb logcat -c
-# 应用里播一个视频 → 三次「HOME → 回应用」
-adb logcat -d | grep -E "state=|ready @|off @|local resumed|window closed"
-```
+上一轮只测了本地文件，这次补上真实链路：`tool/serve_test_hls.dart` 在主机起 HLS 服务
+（两段真实 TS、20 秒），模拟器走 `http://10.0.2.2:8899/index.m3u8` 播放后切后台再回前台。
+
+| 环节 | 耗时 |
+|---|---|
+| 切后台：首帧就绪（`floating state=ready`） | 288 ms |
+| 回前台：本机 seek + 等缓冲 + 静音起播 | 157 ms |
+| 收窗（`hideFloating` 调用返回） | 1 ms |
+
+- 首帧比本地文件的 148~165 ms 慢约 1.7 倍，量级符合预期（多一次网络取片与容器探测）。
+- 回前台从 2~3 ms 涨到 157 ms：网络流要重新取分片才能出帧，这 157 ms 里小窗一直有画面，
+  正是「先起本机、再收窗」在起作用；本地文件没有这段。
+- 桌面截图确认小窗直接显示视频画面与控制条，不存在「先出黑窗再淡入」的中间态。
+
+### 复现方法（release 包）
+
+**`print` 在 release 包上不进 logcat**（非 debuggable 应用，Android 13+ 丢弃 stdout，
+本次实测 `adb logcat -s flutter:*` 全程零行）。现场取时序只能走应用内导出：
+
+1. 「设置 → 关于 → 诊断日志 → 导出诊断日志」；
+2. 文件落在应用私有目录 `files/logs/`，`adb root` 后可读：
+   `adb shell cat /data/data/com.nerelict.nerelict/files/logs/nerelict-*.log`；
+3. 要 `state=` / `ready @` / `local resumed` 这几行，直接 grep 即可。
+
+「导出到私有目录、非 root 取不到」是这一版暴露出来的可维护性缺口，
+已列为 0.5.4 的候选之一。
+
+## 复验发现的残留风险
+
+- **快速折返存在竞态**：`_enterFloating` 在 `await showFloating` 之后才置 `_floating`。
+  若用户在首帧就绪前就切回前台，`resumed` 触发的 `_exitFloating` 会因 `_floating == false`
+  直接返回，随后 enter 继续对齐并暂停本机，结果是「前台画面里本机停着、小窗压在应用上」。
+  本次用 `input keyevent 3` 紧跟 `am start` 没命中（窗口约 288 ms，`am start` 更慢），
+  但更快的设备或双击 Home 有可能踩到。修法是在 await 之后复查一次
+  `WidgetsBinding.instance.lifecycleState`，不是暂停态就当场走 `_exitFloating`。
+- **`_exitFloating` 恢复音量把 0 改成 1**：`core.setVolume(volume <= 0 ? 1 : volume)`
+  会把用户设成 0 的内核音量顶回满音量。前台音量手势改的是系统流音量，所以这条目前踩不到，
+  但属于写错的兜底。
 
 ## 没覆盖到的
 
-- **只测了本地文件**：首帧 148~165ms 属于最好情况。网络流（尤其是要重新握手的 HLS）
-  首帧明显更慢，弱网超过 3 秒就会落到 `timeout` 分支——那时仍然「断音但不断画面」，
+- **网络流只测了一个 20 秒、两分片的本地 HLS**：真实长视频的首片更大、CDN 更远，
+  首帧大概率仍在 1 秒内；弱网超过 3 秒会落到 `timeout` 分支——那时仍然「断音但不断画面」，
   这是规格里接受的退化，不是回归。
 - **音频缺口没有仪器测量**：`dumpsys audio` 拿不到毫秒级的静音区间，只能从时序推断
   （本机 pause 发生在首帧之后）。要更硬的证据得录屏数波形。
@@ -104,3 +136,4 @@ adb logcat -d | grep -E "state=|ready @|off @|local resumed|window closed"
 | 日期 | 改动 | 原因 |
 |---|---|---|
 | 2026-12-03 | 初版：记录根因、先接后放的设计与改后实测 | 0.5.3 实施完成，补上规格要求的基线记录 |
+| 2026-12-03 | 补网络流（HLS）复验数据、更正复现方法、记录两处残留风险 | 复验时发现 release 包 logcat 无输出，原命令不成立 |
