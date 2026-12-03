@@ -798,14 +798,6 @@ class AppState extends ChangeNotifier {
     playerClosedAt = null;
   }
 
-  /// 主界面的嗅探回调。
-  ///
-  /// 实际解析在 [SniffStore]（纯 Dart，可 `dart run` 验）；多窗口走各自 session
-  /// 里的同一个类，所以这里只负责「主界面这份变了就通知 UI」。
-  void onSniffMessage(String raw) {
-    if (_mainStore.acceptRaw(raw)) notifyListeners();
-  }
-
   /// 主界面 session 里的嗅探列表变了：让 UI 重算 ⚡ 面板与数量角标。
   void notifySniffUpdated() => notifyListeners();
 
@@ -826,12 +818,6 @@ class AppState extends ChangeNotifier {
   ///
   /// `blank` / `attach` 已由 `BrowserSession` 在进状态机之前分走，
   /// 不会走到这里——否则一次「开新窗口」会把资源列表也改掉。
-  ClickSniffEvent? onClickSniffMessage(String raw) {
-    final event = _mainStore.acceptClick(raw);
-    if (event != null) notifyListeners();
-    return event;
-  }
-
   void clearClickHints() {
     if (_mainStore.hints.isEmpty) return;
     _mainStore.clearHints();

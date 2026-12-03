@@ -156,7 +156,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _onSessionReady(String id, BrowserSession session) {
     if (_disposed) return;
     _sessions[id] = session;
-    setState(() {});
+    // 这个回调来自子组件的 initState，而子组件正是在父级 build 过程中创建的：
+    // 直接 setState 会在 debug 下抛「setState() called during build」。
+    // 本帧结束后再刷新角标，用户看不出差别。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed && mounted) setState(() {});
+    });
   }
 
   /// 切窗口：`delta` 为 +1 下一个、-1 上一个，走到头会绕回另一端。
@@ -1407,6 +1412,8 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   void _onClickEvent(ClickSniffEvent event) {
     if (!_alive) return;
     final settings = context.read<SettingsState>();
+    // 与主界面同一条规则：开关关掉后，已注入的脚本仍在当前页里跑，这里要挡掉
+    if (!settings.clickCapture) return;
     switch (event.type) {
       case ClickEventType.hit:
         if (AdFilter.isAdUrl(event.url)) return;

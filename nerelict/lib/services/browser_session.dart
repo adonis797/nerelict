@@ -109,18 +109,27 @@ class BrowserSession {
     }
     final accepted = store.acceptClick(raw);
     if (accepted != null) handlers.onClickEvent?.call(accepted);
-    handlers.onChanged?.call();
+    // 只有 hit / iframe 可能改列表或候选；click / overlay / mse / shield 只是提示，
+    // 每点一下都让宿主重建整页（多窗口是整页 setState）没有必要。
+    if (accepted != null &&
+        (accepted.type == ClickEventType.hit ||
+            accepted.type == ClickEventType.iframe)) {
+      handlers.onChanged?.call();
+    }
   }
 
   /// 注入嗅探 / 播放守卫 / 浮标脚本；点击捕获只在开关打开时注入。
   Future<void> inject({required bool clickCapture}) async {
     if (_disposed) return;
+    // 每支脚本各自包一层 try：某一支在怪页面上抛错，不能把后面的探测 / 浮标 /
+    // 点击捕获一起带走（0.5.3 的 `_buildInjectedScript` 就是这么做的，
+    // 抽 session 时漏掉了，属于回归）。
     final script = <String>[
       kSniffJs,
       kPlayerProbeJs,
       kVideoFloatJs,
       if (clickCapture) kClickSniffJs,
-    ].join('\n;\n');
+    ].map((s) => 'try{\n$s\n}catch(e){}\n').join();
     try {
       await controller.runJavaScript(script);
     } catch (_) {
