@@ -164,6 +164,12 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   指着同一个地址（`_activeUrl` = 代理地址或 `file://`）与同一份请求头。交接点在
   `_PlayerPanelState.didChangeAppLifecycleState`（`paused` 进、`resumed` 出），
   **不要改成 `onUserLeaveHint` 自动 PiP**；悬浮窗起来后本机内核必须 `pause()`，否则重音。
+  0.5.3 起是**先接后放**：预热期窗口 `alpha = 0`、`player.volume = 0`，等
+  `onRenderedFirstFrame` 之后才 `align` → 恢复音量 → 150ms 淡入，最后本机 `pause()`；
+  `showFloating` 返回 `ready` / `timeout` / `failed` 三态，**timeout 要暂停本机、failed 绝不能暂停**；
+  回前台反过来：`floatingState()` 取进度 → 本机 seek 并等缓冲（≤800ms）→ 静音起播 →
+  小窗淡出收窗 → 恢复本机音量。顺序写死在 `lib/services/floating_handoff.dart`，
+  改反了就是用户说的「黑一下再亮」。悬浮窗解码失败同样走这条顺序，不要在原生里直接 `release()`。
   `SYSTEM_ALERT_WINDOW` 只能用户手动授予：`showFloating` 前**每次**都要 `hasOverlayPermission()`，
   不许缓存结果；没授权就当后台出声，不要弹任何提示。悬浮窗期间 Dart 侧的
   `updateSession` 由原生丢弃（`_publishSession` 里 `if (_floating) return`），媒体按键走

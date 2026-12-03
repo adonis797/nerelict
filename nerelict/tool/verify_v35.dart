@@ -212,16 +212,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.5.2+37'), 'pubspec 基础版本为 0.5.2 / code 37');
+  check(pubspec.contains('version: 0.5.3+38'), 'pubspec 基础版本为 0.5.3 / code 38');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.5.2 ');
-  final prevEntry = historyText.indexOf('> v0.5.1 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.5.2 插在 0.5.1 之前');
+  final newEntry = historyText.indexOf('> v0.5.3 ');
+  final prevEntry = historyText.indexOf('> v0.5.2 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.5.3 插在 0.5.2 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -246,7 +246,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.5.2'"), '设置页版本为 0.5.2');
+  check(settingsFile.contains("appVersion = '0.5.3'"), '设置页版本为 0.5.3');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -513,7 +513,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 36;
+  const int publishedVersionCode = 37;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -524,7 +524,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.5.2', '当前展示版本为 0.5.2');
+  check(semver == '0.5.3', '当前展示版本为 0.5.3');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1584,6 +1584,91 @@ void main() {
       '清单声明 POST_NOTIFICATIONS');
   check(!pubspec.contains('permission_handler'),
       '运行时授权走原生 requestPermissions，未引入权限插件');
+
+  stdout.writeln('=== 41. 0.5.3 前后台播放交接（先接后放）===');
+  final floatingKt = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/FloatingPlayer.kt');
+  final handoffKt = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/PlayerPlatform.kt');
+  final handoffDart = read('lib/services/floating_handoff.dart');
+  final platformDart = read('lib/services/player_platform.dart');
+
+  check(floatingKt.contains('override fun onRenderedFirstFrame()'),
+      '就绪信号用 onRenderedFirstFrame，而不是 STATE_READY');
+  check(floatingKt.contains('lp.alpha = 0f'),
+      '预热期窗口 alpha 为 0（不先弹一块黑窗）');
+  check(floatingKt.contains('p.volume = 0f') && floatingKt.contains('p.volume = 1f'),
+      '预热静音只改 player.volume，对齐后恢复');
+  check(floatingKt.contains('fadeTo(1f, FADE_MS)') &&
+          floatingKt.contains('const val FADE_MS = 150'),
+      '淡入 150ms，且常量与 Dart 侧一致');
+  check(floatingKt.contains('ALIGN_TOLERANCE_MS = 120L'),
+      '对齐容差 120ms，不为几十毫秒打断画面');
+  check(floatingKt.contains('fun align(positionMs: Long): Boolean'),
+      '原生提供 align(positionMs)');
+  check(floatingKt.contains('fun snapshot()'),
+      '原生提供只读进度 snapshot（取状态与收窗分开）');
+  check(floatingKt.contains('handler.post { onFailed() }') &&
+          !floatingKt.contains('hide()\n                    onFailed()'),
+      'onPlayerError 不再直接收窗，交回 Dart 走收尾顺序');
+
+  check(handoffKt.contains('private const val READY_TIMEOUT_MS = 3_000L'),
+      '原生等首帧 3 秒');
+  check(handoffKt.contains('result.success("failed")') &&
+      handoffKt.contains('answer("timeout")') &&
+      handoffKt.contains('answer("ready")'),
+      'showFloating 返回三态字符串');
+  check(handoffKt.contains('"alignFloating" ->') &&
+      handoffKt.contains('"floatingState" ->'),
+      '通道注册 alignFloating 与 floatingState');
+  check(handoffKt.contains('floating?.hide(FloatingPlayer.FADE_MS)') ||
+          handoffKt.contains('fp.hide(FloatingPlayer.FADE_MS)'),
+      'hideFloating 走淡出收窗');
+
+  check(handoffDart.contains('if (raw is bool)'),
+      'Dart 兼容旧原生层的布尔返回');
+  check(handoffDart.contains('kFloatingReadyTimeout') &&
+      handoffDart.contains('Duration(seconds: 3)'),
+      'Dart 侧超时常量同为 3 秒');
+  check(handoffDart.contains('kFloatingFadeMs = 150') &&
+      handoffDart.contains('kFloatingAlignToleranceMs = 120'),
+      '淡入与对齐常量与原生一致');
+  check(handoffDart.contains('FloatingEnterStep.pauseLocal') &&
+      handoffDart.contains('FloatingExitStep.hideWindow'),
+      '进出两段流程都有显式步骤枚举');
+
+  check(platformDart.contains('Future<FloatingShowState> showFloating') &&
+      platformDart.contains('Future<bool> alignFloating'),
+      'Dart 侧接口改成三态 + align');
+  check(platformDart.contains('Future<FloatingPlayback?> floatingState'),
+      '取状态与收窗拆成两个方法');
+
+  final enterBody = player.indexOf('Future<void> _enterFloating()');
+  final enterText = enterBody < 0 ? '' : player.substring(enterBody, enterBody + 2600);
+  check(enterText.contains('if (_floating || _disposed || _error != null) return;'),
+      '切后台有 _floating 早退守卫，不会重复起窗');
+  check(enterText.contains('FloatingShowState.failed') &&
+      enterText.contains('floating unavailable, keep in-process playback'),
+      'failed 时本机继续播，什么都不做');
+  check(enterText.indexOf('FloatingShowState.timeout') <
+          enterText.indexOf('await core.pause()'),
+      'timeout 分支会暂停本机（防重音）');
+  check(enterText.contains('alignFloating(core.position.inMilliseconds)'),
+      '对齐用就绪时刻的本机位置，不是发起时的快照');
+  check(enterText.indexOf('alignFloating') < enterText.lastIndexOf('core.pause()'),
+      '先对齐再让位（先接后放）');
+
+  final exitBody = player.indexOf('Future<void> _exitFloating()');
+  final exitText = exitBody < 0 ? '' : player.substring(exitBody, exitBody + 2200);
+  check(exitText.contains('await platform.floatingState()'),
+      '回前台先取小窗进度');
+  check(exitText.indexOf('_waitLocalBuffer') < exitText.indexOf('core.play()'),
+      '先等本机缓冲再起播');
+  check(exitText.indexOf('setVolume(0)') < exitText.indexOf('core.play()') &&
+      exitText.indexOf('core.play()') < exitText.indexOf('hideFloating()'),
+      '先静音起播、再收窗（不叠音也不会黑一下）');
+  check(exitText.indexOf('hideFloating()') < exitText.lastIndexOf('setVolume('),
+      '收窗之后才恢复本机音量');
 
   stdout.writeln();
   if (failures.isEmpty) {

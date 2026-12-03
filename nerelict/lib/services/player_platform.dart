@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import 'floating_handoff.dart';
+
 /// 悬浮窗关掉时交回给 Flutter 播放器的状态。
 class FloatingPlayback {
   const FloatingPlayback({required this.positionMs, required this.playing});
@@ -169,11 +171,17 @@ class PlayerPlatform {
   Future<bool> requestOverlayPermission() async =>
       await _call<bool>('requestOverlayPermission') ?? false;
 
-  /// 打开后台悬浮窗并按给定进度起播。
+  /// 打开后台悬浮窗，等**首帧就绪**后返回三态。
   ///
   /// [url] 与前台播放器指向同一个地址（本机回环代理或 `file://` 本地文件），
   /// [kind] 用于选择媒体源类型（`hls` / `dash`，其余交给后缀推断）。
-  Future<bool> showFloating({
+  ///
+  /// 返回值：
+  /// - `ready`：窗口已经出画，可以对齐进度并让本机暂停；
+  /// - `timeout`：窗口在，但 [kFloatingReadyTimeout] 内没等到首帧（弱网），
+  ///   调用方要暂停本机，宁可短暂断音也不能两路同时出声；
+  /// - `failed`：窗口没起来（权限被收回、地址为空），调用方**不要**暂停。
+  Future<FloatingShowState> showFloating({
     required String url,
     required String kind,
     required Map<String, String> headers,
@@ -184,22 +192,51 @@ class PlayerPlatform {
     required String title,
   }) async {
     _ensureHandler();
-    return await _call<bool>('showFloating', <String, dynamic>{
-          'url': url,
-          'kind': kind,
-          'headers': headers,
-          'positionMs': positionMs,
-          'playing': playing,
-          'aspect': aspectRatio.isFinite && aspectRatio > 0
-              ? aspectRatio
-              : 16.0 / 9.0,
-          'speed': speed,
-          'title': title,
-        }) ??
-        false;
+    final raw = await _call<dynamic>('showFloating', <String, dynamic>{
+      'url': url,
+      'kind': kind,
+      'headers': headers,
+      'positionMs': positionMs,
+      'playing': playing,
+      'aspect': aspectRatio.isFinite && aspectRatio > 0
+          ? aspectRatio
+          : 16.0 / 9.0,
+      'speed': speed,
+      'title': title,
+    });
+    return parseFloatingShowState(raw);
   }
 
-  /// 关闭悬浮窗，返回交回给 Flutter 播放器的进度与播放状态。
+  /// 就绪后把悬浮窗对齐到本机**当前**位置，并恢复音量、淡入。
+  ///
+  /// 位置由调用方在收到 `ready` 之后重新读，而不是发起交接时的快照：
+  /// 两者差值就是 prepare 期间播掉的时长。
+  Future<bool> alignFloating(int positionMs) async =>
+      await _call<bool>('alignFloating', <String, dynamic>{
+        'positionMs': positionMs,
+      }) ??
+      false;
+
+  /// 只读悬浮窗的进度与播放状态（**不关窗**）。
+  ///
+  /// 回前台的第一步：先拿到真实进度，让本机 seek 过去并起播，
+  /// 之后才让小窗淡出收掉——顺序反了就是「黑一下再亮」。
+  Future<FloatingPlayback?> floatingState() async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('floatingState');
+      if (raw is Map) {
+        return FloatingPlayback(
+          positionMs: (raw['positionMs'] as num?)?.toInt() ?? 0,
+          playing: raw['playing'] == true,
+        );
+      }
+    } on MissingPluginException {
+      // 旧版原生层没有这个方法：退回 hideFloating 的一次性交回
+    } catch (_) {}
+    return null;
+  }
+
+  /// 关闭悬浮窗（原生侧先淡出 150ms 再收窗），返回交回的进度与播放状态。
   Future<FloatingPlayback?> hideFloating() async {
     try {
       final raw = await _channel.invokeMethod<dynamic>('hideFloating');
