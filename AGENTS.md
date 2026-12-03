@@ -120,8 +120,9 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   `BrowserHost.decideOpen`（同址复用 / 满 5 个在当前窗口打开并提示）。`ClickChannel` 的
   `blank` / `attach` 在 `BrowserSession` 里就被分走，**不进嗅探状态机**，否则一次开窗会把
   本页资源列表也改掉。
-- 窗口按钮**长按**切上一个、WebView 左右边缘 24dp 横滑切上/下一个。注意 Android 手势导航会把
-  最外侧 24dp 当「返回」吃掉，边缘滑动只在三键导航上可靠——改这块前先看规格的遗留说明。
+- 切窗口的主路径是「点底部窗口按钮 → 选卡片」；窗口按钮**长按**只是回上一个的快捷方式。
+  **不要加边缘横滑**：Android 手势导航会把最外侧 24dp 当「返回」吃掉（实测过），
+  6.0 做过一版又按用户意见撤掉了，别再往回加。
 - **首页只有一个输入焦点**：地址栏在 `_hasPage == false` 时收起，换成 `_buildHomeHeader`
   （品牌 + 窗口 / 嗅探 / 更多）；**不要再往首屏加第二个输入框**。多窗口入口就是这个标题栏图标
   （`_openWindows`），和三点菜单里的同名项并存，上限文案取 `WindowRegistry.maxWindows`。
