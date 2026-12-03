@@ -1,7 +1,4 @@
-import '../models/browser_window.dart';
 import '../services/browser_session.dart';
-import '../services/session_policy.dart';
-import 'window_registry.dart';
 
 /// 所有 `BrowserSession` 的登记处：谁是活动窗口、开新窗口还是复用。
 ///
@@ -53,19 +50,6 @@ class BrowserHost {
 
   /// 某个 id 的嗅探结果数量（总览页角标用）。
   int sniffCountOf(String id) => _sessions[id]?.store.count ?? 0;
-
-  /// `_blank` 的目标怎么处理。纯决策在 `session_policy`，这里只读窗口现状。
-  WindowOpenAction decideOpen(String url, List<BrowserWindow> windows) {
-    final key = windowUrlKey(url);
-    final sameUrl = windows.any(
-      (BrowserWindow w) => w.url != null && windowUrlKey(w.url!) == key,
-    );
-    return decideWindowOpen(
-      windowCount: windows.length,
-      maxWindows: WindowRegistry.maxWindows,
-      sameUrlOpen: sameUrl,
-    );
-  }
 
   void dispose() {
     for (final session in _sessions.values.toList()) {

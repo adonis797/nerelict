@@ -500,6 +500,9 @@ class _BrowserTabState extends State<BrowserTab> {
   Future<void> _onClickEvent(ClickSniffEvent event) async {
     if (!mounted) return;
     final settings = context.read<SettingsState>();
+    // 关掉「点击捕获」后，当前页里已经注入的脚本还在跑：Dart 侧也要丢弃，
+    // 否则用户关了开关却还在收提示（脚本要到下次换页才消失）。
+    if (!settings.clickCapture) return;
     if (event.type == ClickEventType.hit ||
         event.type == ClickEventType.overlay ||
         event.type == ClickEventType.iframe ||

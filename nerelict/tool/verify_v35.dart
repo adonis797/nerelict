@@ -1693,6 +1693,8 @@ void main() {
   check(sessionDart.contains('ClickEventType.blank') &&
       sessionDart.contains('ClickEventType.attach'),
       'blank / attach 在 session 里被分流，不进嗅探状态机');
+  check(sessionDart.contains(r'catch(e){}'),
+      '注入时每支脚本各自 try/catch，一支抛错不拖累其余');
   check(storeDart.contains('class SniffStore') &&
       storeDart.contains('void resetPage()'),
       '嗅探状态收进每窗口一份的 SniffStore');
@@ -1703,9 +1705,11 @@ void main() {
   check(hostDart.contains('class BrowserHost') &&
       hostDart.contains('static const String mainId'),
       'BrowserHost 登记会话并区分主界面');
-  check(policyDart.contains('enum WindowOpenAction') &&
-      policyDart.contains('kAttachmentExtensions'),
-      '开窗降级与附件扩展名是纯策略（可 dart run 验）');
+  check(policyDart.contains('kAttachmentExtensions') &&
+      policyDart.contains('bool isAttachmentUrl'),
+      '附件扩展名与命名是纯策略（可 dart run 验）');
+  check(!policyDart.contains('decideWindowOpen'),
+      '「满额复用」只由 WindowRegistry 实现，不再养一份没人调用的策略');
 
   check(browser.contains('BrowserSession.attach') &&
       browser.contains('_state.browserHost.register(_session)'),

@@ -4,7 +4,10 @@ import 'click_sniff.dart';
 ///
 /// 这些判断要在 `dart run` 下能验（`tool/verify_browser_session.dart`），
 /// 所以单独放在这里：不 import Flutter、不认识 `WebViewController`。
-/// `BrowserSession` / `BrowserHost` 只是按这里的结论去执行。
+///
+/// 开新窗口「复用 / 满额」的规则不在这里：它由 `WindowRegistry.open` 实现
+/// （同一份逻辑被多窗口页与主界面共用），测试直接打那个入口，避免再写一份
+/// 只被测试调用的策略函数。
 
 /// 一条 `ClickChannel` 消息该往哪走。
 enum ClickRoute {
@@ -29,24 +32,6 @@ ClickRoute routeClickMessage(String raw) {
     ClickEventType.attach => ClickRoute.attach,
     _ => ClickRoute.media,
   };
-}
-
-/// 开新窗口 / 复用已有 / 就在当前窗口打开。
-enum WindowOpenAction { openNew, reuseExisting, openInCurrent }
-
-/// 决定 `_blank` 点下去怎么处理。
-///
-/// - 同一地址已经开着：只切过去，不产生第二个实例（`WindowRegistry` 的约定）；
-/// - 窗口已满：在当前窗口打开并提示，**不静默失败**——点链接没反应是最难解释的 bug；
-/// - 其余：开新窗口。
-WindowOpenAction decideWindowOpen({
-  required int windowCount,
-  required int maxWindows,
-  required bool sameUrlOpen,
-}) {
-  if (sameUrlOpen) return WindowOpenAction.reuseExisting;
-  if (windowCount >= maxWindows) return WindowOpenAction.openInCurrent;
-  return WindowOpenAction.openNew;
 }
 
 /// 点下去应当交给下载任务、而不是留在 WebView 里渲染的附件扩展名。

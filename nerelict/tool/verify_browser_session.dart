@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:nerelict/services/click_sniff.dart';
 import 'package:nerelict/services/session_policy.dart';
 import 'package:nerelict/services/sniff_store.dart';
+import 'package:nerelict/state/window_registry.dart';
 
 /// 多窗口「能力对等」的纯逻辑断言（`dart run tool/verify_browser_session.dart`）。
 ///
@@ -115,23 +116,27 @@ void main() {
   check(g.lastClick == null, 'blank 不当作一次点击归因');
   check(g.revision > gBefore, '但会让 UI 重建一次（版本号前进）');
 
-  stdout.writeln('=== 8. 窗口满额降级 ===');
-  check(
-      decideWindowOpen(windowCount: 1, maxWindows: 5, sameUrlOpen: false) ==
-          WindowOpenAction.openNew,
-      '没满就开新窗口');
-  check(
-      decideWindowOpen(windowCount: 5, maxWindows: 5, sameUrlOpen: false) ==
-          WindowOpenAction.openInCurrent,
-      '满了在当前窗口打开（并提示），不静默失败');
-  check(
-      decideWindowOpen(windowCount: 3, maxWindows: 5, sameUrlOpen: true) ==
-          WindowOpenAction.reuseExisting,
-      '同址已有窗口优先复用');
-  check(
-      decideWindowOpen(windowCount: 5, maxWindows: 5, sameUrlOpen: true) ==
-          WindowOpenAction.reuseExisting,
-      '满了但同址存在时仍然只复用，不再多开');
+  stdout.writeln('=== 8. 窗口满额降级（走真实的 WindowRegistry）===');
+  // 这里刻意不再用一份「策略函数」自证：0.6.0 第一版写的 decideWindowOpen 没人调用，
+  // 测试过了但线上不走那条路。现在直接断言真正执行的开窗入口。
+  final registry = WindowRegistry();
+  final first = registry.open('https://site.test/a.html');
+  check(first.ok && first.id != null, '第一个窗口正常打开');
+  final dup = registry.open('https://site.test/a.html');
+  check(dup.ok && dup.reused, '同址再点只复用，不产生第二个实例');
+  check(registry.count == 1, '窗口数仍是 1');
+  for (var i = 2; i <= WindowRegistry.maxWindows; i++) {
+    registry.open('https://site.test/p$i.html');
+  }
+  check(registry.count == WindowRegistry.maxWindows, '开到 5 个');
+  final overflow = registry.open('https://site.test/overflow.html');
+  check(!overflow.ok, '第 6 个开不出来');
+  check(overflow.message != null && overflow.message!.contains('5'),
+      '给出「最多 5 个」的提示文案（调用方据此 toast，不静默失败）');
+  check(registry.count == WindowRegistry.maxWindows, '窗口数没有越过上限');
+  final reuseAtFull = registry.open('https://site.test/a.html');
+  check(reuseAtFull.ok && reuseAtFull.reused,
+      '满额时同址仍只复用，不再多开');
 
   stdout.writeln('=== 9. 附件扩展名 ===');
   for (final ext in kAttachmentExtensions) {

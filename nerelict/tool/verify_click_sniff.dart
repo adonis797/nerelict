@@ -281,7 +281,7 @@ void main() {
   check(settings.contains('点击捕获浮层视频'), '设置页有开关');
   check(settingsState.contains("_kClickCapture = 'click_capture'"), '开关持久化键');
   check(settingsState.contains('_clickCapture = true'), '默认开启');
-  check(appState.contains('onClickSniffMessage'), 'AppState 接收点击消息');
+  check(appState.contains('notifySniffUpdated'), 'AppState 在 session 变化时通知 UI');
   final store = read('lib/services/sniff_store.dart');
   check(store.contains(r'点击/${event.from.isEmpty'), '归因来源可区分');
   check(store.contains('_hints.clear()'), '换页清空跨域候选');
