@@ -16,6 +16,7 @@ import '../services/playback_memory.dart';
 import '../services/app_log.dart';
 import '../services/playback_error.dart';
 import '../services/file_share.dart';
+import '../services/floating_handoff.dart';
 import '../services/player_core.dart';
 import '../services/player_platform.dart';
 import '../services/share_policy.dart' show shareSizeText;
@@ -190,6 +191,12 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     }
   }
 
+  /// 切后台：**先接后放**。
+  ///
+  /// 0.5.2 的做法是「起窗 → 立刻 pause 本机」，而 `showFloating` 返回时新实例
+  /// 只是 prepare 过、还没出帧，于是黑窗 + 断音能拖一两秒。现在改成：
+  /// 本机继续播 → 悬浮窗报告首帧 → 按**就绪时刻**的位置对齐 → 原生恢复音量并淡入
+  /// → 本机才让位。三态里的 `timeout` / `failed` 处置相反，见 [floatingEnterSteps]。
   Future<void> _enterFloating() async {
     if (_floating || _disposed || _error != null) return;
     if (!_settings.playerFloatingWindow) return;
@@ -202,7 +209,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     // 查权限是异步的：这期间用户可能已经回到前台，或者播放器被关掉
     if (_floating || _disposed || !mounted || _core == null) return;
     final target = _source.local ? Uri.file(_source.raw).toString() : url;
-    final ok = await platform.showFloating(
+    // 交接耗时要能量化：起点在这里，终点是 showFloating 的三态返回
+    final startedAt = DateTime.now();
+    final state = await platform.showFloating(
       url: target,
       kind: _source.kind.name,
       headers: _source.headers,
@@ -212,34 +221,88 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       speed: _speed,
       title: _source.displayTitle,
     );
-    if (!ok) {
+    if (_disposed || !mounted) return;
+    final elapsed = DateTime.now().difference(startedAt).inMilliseconds;
+    logD('Player', 'floating state=${state.name} after ${elapsed}ms');
+    if (state == FloatingShowState.failed) {
+      // 窗口根本没起来：本机继续播，什么都不用做
       logD('Player', 'floating unavailable, keep in-process playback');
       return;
     }
     _floating = true;
-    logD('Player', 'floating on @${core.position.inSeconds}s');
-    // 悬浮窗已经接手画面与声音，本机内核让位：两个播放器同时出声会重音，
-    // 同时占一套解码器也更容易被厂商省电策略盯上
+    if (state == FloatingShowState.timeout) {
+      // 窗口已经在播了，只是首帧还没到（弱网）。这时必须让本机让位：
+      // 宁可短暂断音，也不能等首帧到齐后两路同时出声。
+      logD('Player', 'floating timeout, pause local to avoid double audio');
+      await core.pause();
+      return;
+    }
+    // 就绪：用「现在」的位置对齐（差值就是 prepare 期间播掉的时长），
+    // 原生在 align 里恢复音量并 150ms 淡入；之后本机才暂停
+    await platform.alignFloating(core.position.inMilliseconds);
+    logD('Player', 'floating ready @${core.position.inSeconds}s');
     await core.pause();
+    _saveMemory();
   }
 
+  /// 回前台：**先起本机、再收窗**。
+  ///
+  /// 顺序写死在 [kFloatingExitSteps]：取小窗进度 → 本机 seek 并等缓冲 →
+  /// 静音起播 → 小窗淡出收掉 → 恢复本机音量 → 落播放记忆。
+  /// 先收窗再起本机，中间那段就是用户说的「黑一下再亮」。
   Future<void> _exitFloating() async {
     if (!_floating) return;
-    _floating = false;
-    final result = await PlayerPlatform.instance.hideFloating();
     final core = _core;
-    if (core == null || _disposed) return;
-    if (result != null) {
-      logD('Player', 'floating off @${(result.positionMs / 1000).round()}s');
-      await core.seekTo(Duration(milliseconds: result.positionMs));
-      if (result.playing) {
-        await core.play();
-      } else {
-        await core.pause();
-      }
-      _saveMemory();
+    final platform = PlayerPlatform.instance;
+    final state = core == null ? null : await platform.floatingState();
+    if (core == null || _disposed) {
+      _floating = false;
+      return;
     }
+    if (state != null) {
+      final startedAt = DateTime.now();
+      logD('Player', 'floating off @${(state.positionMs / 1000).round()}s');
+      final volume = core.values.value.volume;
+      await core.seekTo(Duration(milliseconds: state.positionMs));
+      await _waitLocalBuffer(core);
+      // 先静音起播：小窗还在淡出的 150ms 里，两边同时出声就是重音
+      await core.setVolume(0);
+      await core.play();
+      final beforeHide = DateTime.now();
+      logD('Player',
+          'local resumed in ${beforeHide.difference(startedAt).inMilliseconds}ms');
+      await platform.hideFloating();
+      await core.setVolume(volume <= 0 ? 1 : volume);
+      logD('Player',
+          'floating window closed in ${DateTime.now().difference(beforeHide).inMilliseconds}ms');
+      if (!_disposed) _saveMemory();
+    } else {
+      // 旧原生层没有 floatingState：退回一次性交回（0.5.2 的行为）
+      final fallback = await platform.hideFloating();
+      if (fallback != null && !_disposed) {
+        await core.seekTo(Duration(milliseconds: fallback.positionMs));
+        if (fallback.playing) {
+          await core.play();
+        } else {
+          await core.pause();
+        }
+        _saveMemory();
+      }
+    }
+    _floating = false;
     if (mounted) _showControls();
+  }
+
+  /// 等本机缓冲就位，最多 [kFloatingLocalBufferWait]。
+  ///
+  /// 等不到也继续：本机那边会自己转圈，总比停在小窗的画面上强。
+  Future<void> _waitLocalBuffer(PlayerCore core) async {
+    final deadline = DateTime.now().add(kFloatingLocalBufferWait);
+    while (!_disposed && DateTime.now().isBefore(deadline)) {
+      final v = core.values.value;
+      if (v.isInitialized && !v.isBuffering) return;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
   }
 
   Future<void> _init() async {
@@ -352,8 +415,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     platform.onFloatingFailed = () {
       if (!mounted || _disposed) return;
       logD('Player', 'floating failed, resume in-app');
-      _floating = false;
-      _core?.play();
+      // 不直接 play 本机：小窗还在（只是解码失败），按回前台的顺序
+      // 「本机先起、再收窗」，否则中间会黑一下
+      unawaited(_exitFloating());
     };
     await platform.keepAlive(true);
     if (_settings.playerMediaControls) {

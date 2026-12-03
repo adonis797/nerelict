@@ -51,6 +51,9 @@ class PlayerPlatform(
         private const val NOTIFICATION_ID = 8801
         private const val ACTION_MEDIA = "com.nerelict.nerelict.MEDIA_ACTION"
         private const val REQ_NOTIFICATION = 2002
+
+        /** 等悬浮窗首帧的上限，与 Dart 侧 `kFloatingReadyTimeout` 一致。 */
+        private const val READY_TIMEOUT_MS = 3_000L
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -167,9 +170,15 @@ class PlayerPlatform(
                 "overlaySupported" -> result.success(overlaySupported())
                 "hasOverlayPermission" -> result.success(hasOverlayPermission())
                 "requestOverlayPermission" -> result.success(requestOverlayPermission())
-                "showFloating" -> result.success(showFloating(call))
+                "showFloating" -> showFloating(call, result)
+                "alignFloating" -> {
+                    val positionMs = (call.argument<Number>("positionMs") ?: 0).toLong()
+                    result.success(floating?.align(positionMs) == true)
+                }
+                "floatingState" -> result.success(floating?.snapshot())
                 "hideFloating" -> {
-                    val (pos, playing) = hideFloating()
+                    val (pos, playing) = floating?.hide(FloatingPlayer.FADE_MS)
+                        ?: (0L to false)
                     result.success(
                         mapOf("positionMs" to pos, "playing" to playing)
                     )
@@ -302,7 +311,7 @@ class PlayerPlatform(
                 "seek" -> fp.seekTo(positionMs)
                 "stop" -> {
                     // 通知栏被滑掉 / 会话被停：收掉悬浮窗并结束会话
-                    hideFloating()
+                    fp.hide(FloatingPlayer.FADE_MS)
                     main.post { emit("stop") }
                     return
                 }
@@ -356,14 +365,22 @@ class PlayerPlatform(
     }
 
     /**
-     * 打开后台悬浮窗。
+     * 打开后台悬浮窗，**等到首帧就绪**再回结果。
      *
-     * 地址与请求头原样交给原生 ExoPlayer：与前台播放器指着同一个 URL
-     * （本机回环代理或本地文件），解码结果和前台一致。
+     * 三态而不是布尔：`timeout` 与 `failed` 的处置相反（见规格第 6 节）。
+     * 超时窗口已经在播了，Dart 必须暂停本机防重音；失败窗口根本没起来，
+     * 暂停就等于直接没声音。
      */
-    private fun showFloating(call: MethodCall): Boolean {
-        if (!hasOverlayPermission()) return false
-        val url = call.argument<String>("url") ?: return false
+    private fun showFloating(call: MethodCall, result: MethodChannel.Result) {
+        if (!hasOverlayPermission()) {
+            result.success("failed")
+            return
+        }
+        val url = call.argument<String>("url")
+        if (url.isNullOrEmpty()) {
+            result.success("failed")
+            return
+        }
         val headers = call.argument<Map<String, String>>("headers") ?: emptyMap()
         val positionMs = (call.argument<Number>("positionMs") ?: 0).toLong()
         val playing = call.argument<Boolean>("playing") ?: true
@@ -394,10 +411,26 @@ class PlayerPlatform(
                 }
             },
             onFailed = {
-                // 悬浮窗播不了：交回 Flutter 侧继续出声，别在别人屏幕上留一块黑
+                // 悬浮窗播不了：交回 Flutter 侧按「本机先起、再收窗」收尾
                 emitFloating("floatingFailed")
             },
         ).also { floating = it }
+
+        var answered = false
+        var timeout: Runnable? = null
+
+        fun answer(state: String) {
+            if (answered) return
+            answered = true
+            timeout?.let { main.removeCallbacks(it) }
+            try {
+                result.success(state)
+            } catch (_: Exception) {
+            }
+        }
+
+        timeout = Runnable { answer("timeout") }
+        fp.onFirstFrame = { answer("ready") }
 
         val ok = fp.show(
             uriString = url,
@@ -408,12 +441,13 @@ class PlayerPlatform(
             aspect = aspect,
             speed = speed,
         )
-        return ok
-    }
-
-    private fun hideFloating(): Pair<Long, Boolean> {
-        val fp = floating ?: return 0L to false
-        return fp.hide()
+        if (!ok) {
+            answer("failed")
+            return
+        }
+        // 弱网下 prepare 可能更久；超过 3 秒还没画面就不等了，
+        // 让 Dart 按超时处理（暂停本机），否则两路声音迟早会撞上
+        timeout?.let { main.postDelayed(it, READY_TIMEOUT_MS) }
     }
 
     private fun publishState(notify: Boolean = true) {

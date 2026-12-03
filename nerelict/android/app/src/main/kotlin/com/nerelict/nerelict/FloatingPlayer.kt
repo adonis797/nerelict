@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.TypedValue
@@ -73,6 +74,17 @@ class FloatingPlayer(
     private var params: WindowManager.LayoutParams? = null
     private var player: ExoPlayer? = null
     private var ticker: Runnable? = null
+    private var fadeRunnable: Runnable? = null
+
+    /**
+     * 首帧回调。
+     *
+     * `Player.STATE_READY` 只代表能播了，窗口里还是黑帧；`onRenderedFirstFrame`
+     * 才是「画面真的出现了」。交接就等这一个信号，Dart 侧据此决定何时让位。
+     */
+    var onFirstFrame: (() -> Unit)? = null
+
+    private var firstFrameShown = false
 
     /** 双指缩放后的倍率（相对默认宽度），记在本地，下次弹窗还是这个大小。 */
     private var scale = 1f
@@ -86,6 +98,11 @@ class FloatingPlayer(
 
     /**
      * 打开悬浮窗并起播。
+     *
+     * 只把窗口与播放器准备好（窗口 `alpha = 0`、`player.volume = 0`），
+     * 真正的「可以接手了」由 [onFirstFrame] 报告——Dart 侧收到之后再
+     * [align] 对齐进度、恢复音量、淡入。这样交接顺序是「先接后放」，
+     * 本机内核在首帧出现之前一直出声，不会出现黑窗 + 静音。
      *
      * @param uriString http(s) 地址或 `file://` 本地文件
      * @param mimeType 显式 MIME（HLS / DASH 靠它选媒体源，不靠后缀猜）
@@ -102,12 +119,17 @@ class FloatingPlayer(
         if (showing) return true
         if (!Settings.canDrawOverlays(appContext)) return false
         if (uriString.isEmpty()) return false
+        // 上一次的淡出可能还没走完：先把旧视图收干净，避免两层窗口叠在一起
+        if (root != null) teardown()
         return try {
+            firstFrameShown = false
             buildViews(aspect)
             buildPlayer(uriString, mimeType, headers)
             val p = player ?: return false
             p.seekTo(positionMs.coerceAtLeast(0L))
             if (speed > 0f) p.setPlaybackSpeed(speed)
+            // 预热静音：只改播放器音量，不碰系统流音量
+            p.volume = 0f
             p.playWhenReady = playing
             lastPlaying = playing
             showing = true
@@ -119,8 +141,58 @@ class FloatingPlayer(
         }
     }
 
-    /** 关闭悬浮窗，返回交回给 Flutter 的播放状态。 */
-    fun hide(): Pair<Long, Boolean> {
+    /**
+     * 对齐到本机当前进度，然后恢复音量并 150ms 淡入。
+     *
+     * 必须由 Dart 在收到「首帧就绪」之后调用：那时本机还在播，传入的位置
+     * 才是这一秒真正的播放位置；用发起交接时的快照会整体落后 prepare 的耗时。
+     */
+    fun align(positionMs: Long): Boolean {
+        val p = player ?: return false
+        return try {
+            if (abs(p.currentPosition - positionMs) > ALIGN_TOLERANCE_MS) {
+                p.seekTo(positionMs.coerceAtLeast(0L))
+            }
+            p.volume = 1f
+            fadeTo(1f, FADE_MS)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** 只读进度与状态，不关窗；`null` 表示当前没有可用的播放器。 */
+    fun snapshot(): Map<String, Any?>? {
+        val p = player ?: return null
+        val position = try {
+            maxOf(0L, p.currentPosition)
+        } catch (_: Exception) {
+            0L
+        }
+        val duration = try {
+            if (p.duration > 0) p.duration else 0L
+        } catch (_: Exception) {
+            0L
+        }
+        val playing = try {
+            p.isPlaying
+        } catch (_: Exception) {
+            lastPlaying
+        }
+        return mapOf(
+            "positionMs" to position,
+            "durationMs" to duration,
+            "playing" to playing,
+        )
+    }
+
+    /**
+     * 关闭悬浮窗，返回交回给 Flutter 的播放状态。
+     *
+     * [fadeOutMs] > 0 时先淡出再收窗：回前台的那一刻本机已经在播，
+     * 小窗硬消失会留下一下明显的跳变。
+     */
+    fun hide(fadeOutMs: Int = 0): Pair<Long, Boolean> {
         val p = player
         val pos = if (p != null) {
             try {
@@ -140,12 +212,39 @@ class FloatingPlayer(
         } else {
             lastPlaying
         }
-        ticker?.let { handler.removeCallbacks(it) }
-        ticker = null
+        // 淡出期间不能继续出声：先摘掉音量，避免与本机刚起播的声音叠在一起
         try {
-            p?.clearVideoSurface()
-            p?.stop()
-            p?.release()
+            p?.volume = 0f
+        } catch (_: Exception) {
+        }
+        showing = false
+        stopTicker()
+        if (fadeOutMs > 0 && root != null) {
+            fadeTo(0f, fadeOutMs) { teardown() }
+        } else {
+            teardown()
+        }
+        return pos to playing
+    }
+
+    fun release() {
+        hide()
+    }
+
+    /**
+     * 真正把窗口与播放器收掉（可重复调用）。
+     *
+     * 淡出与直接关闭走同一条收尾路径，保证不会留下「一块只有画面没有声音的
+     * 空窗」或者释放一半的 ExoPlayer。
+     */
+    private fun teardown() {
+        stopTicker()
+        fadeRunnable?.let { handler.removeCallbacks(it) }
+        fadeRunnable = null
+        try {
+            player?.clearVideoSurface()
+            player?.stop()
+            player?.release()
         } catch (_: Exception) {
         }
         player = null
@@ -163,11 +262,54 @@ class FloatingPlayer(
         progressFill = null
         params = null
         showing = false
-        return pos to playing
+        firstFrameShown = false
     }
 
-    fun release() {
-        hide()
+    /**
+     * 窗口 alpha 过渡。
+     *
+     * 用 handler 逐帧改 `LayoutParams.alpha` 而不是 `ValueAnimator`：
+     * 后者在窗口被 remove 之后仍可能回调，容易在收尾阶段改到已经无效的 params。
+     */
+    private fun fadeTo(targetAlpha: Float, durationMs: Int, onEnd: (() -> Unit)? = null) {
+        fadeRunnable?.let { handler.removeCallbacks(it) }
+        val lp = params
+        val view = root
+        if (lp == null || view == null) {
+            onEnd?.invoke()
+            return
+        }
+        val startAlpha = lp.alpha
+        val startAt = SystemClock.uptimeMillis()
+        val step = object : Runnable {
+            override fun run() {
+                val nowLp = params
+                val nowView = root
+                if (nowLp == null || nowView == null) {
+                    onEnd?.invoke()
+                    return
+                }
+                val elapsed = (SystemClock.uptimeMillis() - startAt).toFloat()
+                val t = if (durationMs <= 0) 1f else (elapsed / durationMs).coerceIn(0f, 1f)
+                nowLp.alpha = startAlpha + (targetAlpha - startAlpha) * t
+                try {
+                    windowManager.updateViewLayout(nowView, nowLp)
+                } catch (_: Exception) {
+                }
+                if (t < 1f) {
+                    handler.postDelayed(this, 16)
+                } else {
+                    onEnd?.invoke()
+                }
+            }
+        }
+        fadeRunnable = step
+        handler.post(step)
+    }
+
+    private fun stopTicker() {
+        ticker?.let { handler.removeCallbacks(it) }
+        ticker = null
     }
 
     fun setPlaying(playing: Boolean) {
@@ -318,6 +460,9 @@ class FloatingPlayer(
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
+        // 预热期窗口透明：等你看到的第一帧就是已经对齐好的画面，
+        // 而不是先弹出一块黑窗、过一秒再出图
+        lp.alpha = 0f
         // 上次拖到哪就还放哪；越界（换过机器分辨率 / 旋转过）就夹回屏幕内
         val savedX = prefs.getInt("x", Int.MIN_VALUE)
         val savedY = prefs.getInt("y", Int.MIN_VALUE)
@@ -560,6 +705,18 @@ class FloatingPlayer(
                 refreshButton()
             }
 
+            /**
+             * 首帧真的画出来了。
+             *
+             * 交接就等这个信号：`STATE_READY` 时窗口里可能还是黑的，
+             * 这时候让本机暂停就是「黑窗 + 断音」。
+             */
+            override fun onRenderedFirstFrame() {
+                if (firstFrameShown) return
+                firstFrameShown = true
+                onFirstFrame?.invoke()
+            }
+
             /** 拿到真实画面比例：竖屏视频按它在 16:9 台面里居中补黑边，不拉伸变形。 */
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.height <= 0 || videoSize.width <= 0) return
@@ -578,12 +735,10 @@ class FloatingPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // 悬浮窗播不了（常见是换客户端后被防盗链拦住）：关窗，把会话交回去，
-                // 至少声音不断，也不至于在别人屏幕上挂一块黑
-                handler.post {
-                    hide()
-                    onFailed()
-                }
+                // 悬浮窗播不了（常见是换客户端后被防盗链拦住）：**不在这里直接收窗**。
+                // 交给 Dart 按「本机先起、再收窗」的顺序收尾，否则中间会黑一下；
+                // 位置上还是小窗停住的那一刻，交回去正好接上。
+                handler.post { onFailed() }
             }
         })
 
@@ -660,6 +815,12 @@ class FloatingPlayer(
         /** 双指缩放的倍率范围：再小就点不中控制条，再大就遮掉半个屏幕。 */
         private const val MIN_SCALE = 0.5f
         private const val MAX_SCALE = 2.6f
+
+        /** 淡入 / 淡出时长，与 Dart 侧 `kFloatingFadeMs` 一致。 */
+        const val FADE_MS = 150
+
+        /** 对齐容差：差得比这还少就不 seek，避免为了几十毫秒打断刚起来的画面。 */
+        private const val ALIGN_TOLERANCE_MS = 120L
 
         /** 把 MIME 交给 media3：HLS / DASH 不能靠后缀猜（地址常带查询串）。 */
         fun mimeFor(kind: String?): String? = when (kind) {
