@@ -125,6 +125,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   DateTime? _sleepDeadline;
   Timer? _sleepTick;
 
+  /// 应用是否在后台。进入 / 回前台由 [didChangeAppLifecycleState] 维护，
+  /// 交接的每个 await 之后都用它复查——用户可能在首帧就绪前就切回来。
+  bool _inBackground = false;
+
   /// 浮层内嵌面板（倍速 / 画质 / 音轨 / 字幕 / 截图 / 收藏）。
   /// 不用 Navigator 弹窗，避免被「始终置顶」的播放器自己盖住。
   Widget? _inlinePanel;
@@ -184,12 +188,23 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
+    logD('Player', 'lifecycle -> ${state.name}');
     if (state == AppLifecycleState.paused) {
+      _inBackground = true;
       unawaited(_enterFloating());
     } else if (state == AppLifecycleState.resumed) {
+      _inBackground = false;
       unawaited(_exitFloating());
     }
   }
+
+  /// 现在是否在前台。
+  ///
+  /// 用自己记的标志，不读 `WidgetsBinding.instance.lifecycleState`：
+  /// 后者在这一轮的实测里与「刚收到 paused」不一致（进入后台后仍报 resumed），
+  /// 会让快速折返的检查误判成「已经回来了」，把刚起好的小窗立刻收掉。
+  /// 这个标志由 `didChangeAppLifecycleState` 维护，与触发交接的是同一个信号。
+  bool get _isForegroundNow => !_inBackground;
 
   /// 切后台：**先接后放**。
   ///
@@ -230,6 +245,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return;
     }
     _floating = true;
+    // await 期间用户可能已经切回前台（首帧就绪要几十到几百毫秒，双击 Home 就能踩到）。
+    // 这时不能再按「切后台」往下走：那样前台画面会停在暂停状态、小窗压在应用上面。
+    // 直接按回前台的顺序把小窗收掉，画面与进度都交回本机。
+    if (_isForegroundNow) {
+      logD('Player', 'foreground returned during handoff, abort to in-app');
+      await _exitFloating();
+      return;
+    }
     if (state == FloatingShowState.timeout) {
       // 窗口已经在播了，只是首帧还没到（弱网）。这时必须让本机让位：
       // 宁可短暂断音，也不能等首帧到齐后两路同时出声。
@@ -265,14 +288,19 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       final volume = core.values.value.volume;
       await core.seekTo(Duration(milliseconds: state.positionMs));
       await _waitLocalBuffer(core);
-      // 先静音起播：小窗还在淡出的 150ms 里，两边同时出声就是重音
-      await core.setVolume(0);
-      await core.play();
       final beforeHide = DateTime.now();
-      logD('Player',
-          'local resumed in ${beforeHide.difference(startedAt).inMilliseconds}ms');
-      await platform.hideFloating();
-      await core.setVolume(volume <= 0 ? 1 : volume);
+      try {
+        // 先静音起播：小窗还在淡出的 150ms 里，两边同时出声就是重音
+        await core.setVolume(0);
+        await core.play();
+        logD('Player',
+            'local resumed in ${beforeHide.difference(startedAt).inMilliseconds}ms');
+        await platform.hideFloating();
+      } finally {
+        // 原样恢复：用户把内核音量按到 0 也要恢复成 0，
+        // 这里只负责把「交接期间的静音」还原，不改用户的选择
+        await core.setVolume(volume);
+      }
       logD('Player',
           'floating window closed in ${DateTime.now().difference(beforeHide).inMilliseconds}ms');
       if (!_disposed) _saveMemory();
