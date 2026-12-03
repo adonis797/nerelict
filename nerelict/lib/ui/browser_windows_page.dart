@@ -324,7 +324,6 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           onControllerReady: _onControllerReady,
           onControllerReleased: _onControllerReleased,
           onSessionReady: _onSessionReady,
-          onEdgeSwitch: _switchWindow,
           onSessionChanged: () {
             if (mounted) setState(() {});
           },
@@ -1117,7 +1116,6 @@ class BrowserWindowView extends StatefulWidget {
     required this.onControllerReady,
     required this.onControllerReleased,
     required this.onSessionReady,
-    required this.onEdgeSwitch,
     required this.onSessionChanged,
   });
 
@@ -1131,9 +1129,6 @@ class BrowserWindowView extends StatefulWidget {
 
   /// 窗口的能力包建好后登记给父级（顶部角标与抽屉要读它）。
   final void Function(String id, BrowserSession session) onSessionReady;
-
-  /// WebView 左右边缘 24dp 内横滑：`+1` 下一个、`-1` 上一个。
-  final void Function(int delta) onEdgeSwitch;
 
   /// 本窗口的嗅探结果变了：父级的「⚡」角标与总览卡片要跟着重算。
   final VoidCallback onSessionChanged;
@@ -1347,39 +1342,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: <Widget>[
-        Positioned.fill(child: WebViewWidget(controller: _controller)),
-        // 左右各 24dp 的透明条：从边缘横滑切上/下一个窗口。
-        // 只盖在边缘上，页面中间的滑动、点击完全不受影响。
-        Positioned(
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: _kEdgeSwipeWidth,
-          child: _EdgeSwipeArea(
-            onSwitch: widget.onEdgeSwitch,
-            // 从左边缘往右滑 = 上一个
-            delta: -1,
-            positiveDirection: true,
-          ),
-        ),
-        Positioned(
-          right: 0,
-          top: 0,
-          bottom: 0,
-          width: _kEdgeSwipeWidth,
-          child: _EdgeSwipeArea(
-            onSwitch: widget.onEdgeSwitch,
-            // 从右边缘往左滑 = 下一个
-            delta: 1,
-            positiveDirection: false,
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => WebViewWidget(controller: _controller);
 
   // ---- 注入与消息 ----
 
@@ -1460,40 +1423,6 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     final w = _windows.byId(widget.windowId);
     _app.startDownload(url: url, title: name, referer: w?.url);
     _toast('已加入下载：$name');
-  }
-}
-
-/// 边缘横滑触发区的宽度（dp）：太宽会挡住页面边缘的按钮。
-const double _kEdgeSwipeWidth = 24;
-
-/// 边缘 24dp 的横滑区：只在明确的「往页面中间方向」滑时切窗口。
-///
-/// 用 `onHorizontalDragEnd` 的速度判断方向：距离阈值在 WebView 上不可靠——
-/// 手指稍微一动就被判成点击，反而切走窗口。
-class _EdgeSwipeArea extends StatelessWidget {
-  const _EdgeSwipeArea({
-    required this.onSwitch,
-    required this.delta,
-    required this.positiveDirection,
-  });
-
-  final void Function(int delta) onSwitch;
-  final int delta;
-
-  /// 期望的滑动方向：true 表示向右（vx > 0）才触发。
-  final bool positiveDirection;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragEnd: (details) {
-        final vx = details.primaryVelocity ?? 0;
-        if (vx.abs() < 250) return;
-        if ((vx > 0) == positiveDirection) onSwitch(delta);
-      },
-      child: const SizedBox.expand(),
-    );
   }
 }
 

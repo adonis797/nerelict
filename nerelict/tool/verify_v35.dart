@@ -1737,9 +1737,8 @@ void main() {
       '多窗口有本窗口的资源抽屉');
   check(windowsUi.contains('_openPlayer(event.url, event.title)'),
       '多窗口里点视频直接浮层播放');
-  check(windowsUi.contains('onHorizontalDragEnd') &&
-      windowsUi.contains('_kEdgeSwipeWidth'),
-      'WebView 边缘 24dp 横滑切窗口');
+  check(!windowsUi.contains('_EdgeSwipeArea') && !windowsUi.contains('onEdgeSwitch'),
+      '没有边缘横滑（手势导航会抢，用户也不需要）');
   check(windowsUi.contains('onLongPress: () => _switchWindow(-1)'),
       '窗口按钮长按切上一个');
   check(windowsUi.contains('_store.resetPage()'),
