@@ -225,8 +225,11 @@ void main() {
   check(page.contains('_isBlank'), 'about:blank 不写回窗口地址，首页状态不被覆盖');
   check(page.contains('_buildBottomBar') && page.contains("label: '后退'"),
       '底部工具条提供后退 / 前进 / 首页 / 窗口 / 关闭');
-  check(tab.contains('BrowserWindowsPage(initialUrl: _currentUrl)'),
+  // 0.6.0：主界面的「窗口」入口与 _blank 都走 _pushWindows(地址)
+  check(tab.contains('_pushWindows(_currentUrl)') &&
+          tab.contains('BrowserWindowsPage(initialUrl: initialUrl)'),
       '主界面把当前地址带进多窗口页');
+  check(tab.contains('_pushWindows(url)'), '主界面点 _blank 也带地址进多窗口页');
   check(tab.contains('_openingWindows'), '多窗口入口有重复 push 防抖');
   check(
       tab.contains('_buildHomeHeader') &&

@@ -18,6 +18,12 @@ enum ClickEventType {
 
   /// 广告防护：清掉遮挡层 / 拒掉点击弹窗（与媒体无关，只用于提示）
   shield,
+
+  /// `target=_blank` / `window.open(url)`：JS 侧不再同页跳转，改成让 App 开新窗口
+  blank,
+
+  /// 附件直链（zip / pdf / apk …）：交给下载任务，不在 WebView 里打开
+  attach,
 }
 
 /// 一条点击捕获事件。
@@ -86,6 +92,10 @@ class ClickSniffEvent {
         return '#$sessionId 跨域播放器';
       case ClickEventType.shield:
         return kind == 'popup' ? '已拦截点击弹窗' : '已移除广告遮挡层';
+      case ClickEventType.blank:
+        return '新窗口：$url';
+      case ClickEventType.attach:
+        return '下载附件：${title.isEmpty ? url : title}';
     }
   }
 
@@ -105,16 +115,21 @@ class ClickSniffEvent {
       'mse' => ClickEventType.mse,
       'iframe' => ClickEventType.iframe,
       'shield' => ClickEventType.shield,
+      'blank' => ClickEventType.blank,
+      'attach' => ClickEventType.attach,
       _ => null,
     };
     if (type == null) return null;
 
     final url = _str(decoded['url']);
-    // 只有 hit / iframe 需要地址，其余类型缺地址也照常收
-    if ((type == ClickEventType.hit || type == ClickEventType.iframe) &&
-        !url.startsWith('http')) {
-      return null;
-    }
+    // 需要地址的类型：缺地址或不是 http(s) 一律丢掉
+    const needUrl = <ClickEventType>{
+      ClickEventType.hit,
+      ClickEventType.iframe,
+      ClickEventType.blank,
+      ClickEventType.attach,
+    };
+    if (needUrl.contains(type) && !url.startsWith('http')) return null;
 
     return ClickSniffEvent(
       type: type,

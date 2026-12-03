@@ -212,16 +212,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.5.3+38'), 'pubspec 基础版本为 0.5.3 / code 38');
+  check(pubspec.contains('version: 0.6.0+39'), 'pubspec 基础版本为 0.6.0 / code 39');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.5.3 ');
-  final prevEntry = historyText.indexOf('> v0.5.2 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.5.3 插在 0.5.2 之前');
+  final newEntry = historyText.indexOf('> v0.6.0 ');
+  final prevEntry = historyText.indexOf('> v0.5.3 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.6.0 插在 0.5.3 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -246,7 +246,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.5.3'"), '设置页版本为 0.5.3');
+  check(settingsFile.contains("appVersion = '0.6.0'"), '设置页版本为 0.6.0');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -513,7 +513,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 37;
+  const int publishedVersionCode = 38;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -524,7 +524,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.5.3', '当前展示版本为 0.5.3');
+  check(semver == '0.6.0', '当前展示版本为 0.6.0');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -688,16 +688,17 @@ void main() {
   check(clickJsText.contains("addEventListener('pointerdown'") &&
           clickJsText.contains('capture: true, passive: true'),
       '点击在捕获阶段被动记录，不干扰页面交互');
-  // 全脚本只允许两处阻止默认行为，且都属于「必须由我们接管」的场景：
+  // 全脚本只允许三处阻止默认行为，且都属于「必须由我们接管」的场景：
   // 1. 刚识别出广告遮挡层的那一次点击（否则仍会触发广告层自己的跳转，
   //    click 目标在 pointerdown 时已锁定）；
-  // 2. `target="_blank"` 的链接：WebView 侧没有 onCreateWindow，新窗口开不出来，
-  //    只能改成同页跳转，否则点了完全没反应（登录入口最常见的形态）。
-  // 除这两处之外，任何新增的 preventDefault 都视为回归。
-  check(clickJsText.split('preventDefault(').length - 1 == 2 &&
+  // 2. 附件直链：交给下载任务，不能让 WebView 去打开（0.6.0）；
+  // 3. `target="_blank"` 的链接：WebView 侧没有 onCreateWindow，
+  //    由 App 开新窗口（0.6.0 之前是降级成同页跳转）。
+  // 除这三处之外，任何新增的 preventDefault 都视为回归。
+  check(clickJsText.split('preventDefault(').length - 1 == 3 &&
           clickJsText.contains('blockClickUntil') &&
-          clickJsText.contains("closest('a[target]')"),
-      '只有遮挡层当次点击与 target=_blank 接管会阻止默认行为');
+          clickJsText.contains("closest('a[href]')"),
+      '遮挡层 / 附件 / target=_blank 三处接管才阻止默认行为');
   check(clickJsText.contains('MutationObserver') &&
           clickJsText.contains('ATTR_MS = 8000'),
       '点击后新插入的播放器在 8 秒归因窗口内被抓到');
@@ -710,9 +711,9 @@ void main() {
   check(aggregatorText.contains('ClickAttribution? attribution') &&
           aggregatorText.contains('noteAttribution'),
       '聚合层支持把点击归因并到已有资源项');
-  check(browserText.contains("'ClickChannel'") &&
-          browserText.contains('kClickSniffJs'),
-      '点击捕获通道与脚本已接入浏览器页');
+  check(read('lib/services/browser_session.dart').contains("'ClickChannel'") &&
+          read('lib/services/browser_session.dart').contains('kClickSniffJs'),
+      '点击捕获通道与脚本已接入 BrowserSession（主界面与多窗口共用）');
   check(browserText.contains('浮层捕获') && browserText.contains('点击捕获说明'),
       '资源面板可按浮层筛选，菜单里有说明入口');
   check(read('lib/state/settings_state.dart')
@@ -736,8 +737,8 @@ void main() {
           aggregatorAd.contains('markSuspectAd'),
       '聚合时给广告项打标记');
   check(aggregatorAd.contains('orderForDisplay'), '提供真实项在前、广告沉底的展示排序');
-  check(read('lib/state/app_state.dart').contains('orderForDisplay('),
-      '嗅探列表使用统一排序');
+  check(read('lib/services/sniff_store.dart').contains('orderForDisplay('),
+      '嗅探列表使用统一排序（在每窗口的 SniffStore 里）');
 
   check(browserText.contains('AdFilter.inspect(url)') &&
           browserText.contains('已跳过疑似广告'),
@@ -902,10 +903,12 @@ void main() {
       'window.open 只在播放中或点在视频容器时拦');
   check(!click33.contains('if (Date.now() - shell.tapAt < 1500) {\n          shell.popups++;'),
       '不再「点击后 1.5 秒内一律拒绝 window.open」');
-  check(click33.contains('location.href = target'),
-      'window.open 降级成同页跳转（WebView 开不出新窗口）');
-  check(click33.contains("closest('a[target]')"),
-      'target=_blank 的链接改成同页跳转');
+  check(!click33.contains('location.href = target'),
+      '不再用同页跳转降级（0.6.0 改成通知 App 开新窗口）');
+  check(click33.contains("post({ t: 'blank'"),
+      'window.open 与 target=_blank 都 post blank，由 App 开新窗口');
+  check(click33.contains("post({ t: 'attach'"),
+      '附件直链 post attach，进下载任务而不是在窗口里打开');
   final browser33 = read('lib/ui/browser_tab.dart');
   check(browser33.contains('_openDeepLink') && browser33.contains('_loginSchemes'),
       '自定义 scheme 深链交给系统处理');
@@ -1674,6 +1677,75 @@ void main() {
       '首帧就绪后复查前台状态（快速折返不留在暂停态）');
   check(!player.contains('volume <= 0 ? 1 : volume'),
       '恢复音量原样还原，不把用户按到 0 的音量顶回 1');
+
+  stdout.writeln('=== 42. 0.6.0 多窗口能力对等（BrowserSession）===');
+  final sessionDart = read('lib/services/browser_session.dart');
+  final storeDart = read('lib/services/sniff_store.dart');
+  final policyDart = read('lib/services/session_policy.dart');
+  final hostDart = read('lib/state/browser_host.dart');
+  final windowsUi = read('lib/ui/browser_windows_page.dart');
+  final clickJs = read('lib/services/click_sniff_js.dart');
+
+  check(sessionDart.contains('class BrowserSession') &&
+      sessionDart.contains("'SniffChannel'") &&
+      sessionDart.contains("'ClickChannel'"),
+      'BrowserSession 统一挂四个 JS 通道');
+  check(sessionDart.contains('ClickEventType.blank') &&
+      sessionDart.contains('ClickEventType.attach'),
+      'blank / attach 在 session 里被分流，不进嗅探状态机');
+  check(storeDart.contains('class SniffStore') &&
+      storeDart.contains('void resetPage()'),
+      '嗅探状态收进每窗口一份的 SniffStore');
+  check(!appState.contains('final List<SniffedMedia> _sniffed'),
+      'AppState 不再持有全局嗅探表');
+  check(appState.contains('SniffStore get mainSessionStore'),
+      '主界面用同一套 SniffStore（id = main）');
+  check(hostDart.contains('class BrowserHost') &&
+      hostDart.contains('static const String mainId'),
+      'BrowserHost 登记会话并区分主界面');
+  check(policyDart.contains('enum WindowOpenAction') &&
+      policyDart.contains('kAttachmentExtensions'),
+      '开窗降级与附件扩展名是纯策略（可 dart run 验）');
+
+  check(browser.contains('BrowserSession.attach') &&
+      browser.contains('_state.browserHost.register(_session)'),
+      '主界面把 controller 交给 session');
+  check(browser.contains('_state.browserHost.unregister(_session.id)'),
+      '主界面销毁时注销会话');
+  check(browser.contains('case ClickEventType.blank:') &&
+      browser.contains('case ClickEventType.attach:'),
+      '主界面点击事件覆盖 blank / attach');
+  check(browser.contains('_openBlankWindow') &&
+      browser.contains('_downloadAttachment'),
+      '主界面能把 _blank 变成新窗口、把附件变成下载任务');
+  check(browser.contains('_pushWindows(url)'),
+      '主界面点 _blank 直接把地址带进多窗口页（真的开窗，不再同页跳转）');
+  check(windowsUi.contains('op.message') &&
+      windowsUi.contains('无法打开新窗口'),
+      '多窗口页在窗口满 / 开窗失败时提示，不静默失败');
+
+  check(windowsUi.contains('BrowserSession.attach'),
+      '多窗口每个窗口一份 session');
+  check(windowsUi.contains('SniffStore(label: widget.windowId)'),
+      '嗅探状态按窗口隔离');
+  check(windowsUi.contains('_showSniffSheet') &&
+      windowsUi.contains('本窗口资源'),
+      '多窗口有本窗口的资源抽屉');
+  check(windowsUi.contains('_openPlayer(event.url, event.title)'),
+      '多窗口里点视频直接浮层播放');
+  check(windowsUi.contains('onHorizontalDragEnd') &&
+      windowsUi.contains('_kEdgeSwipeWidth'),
+      'WebView 边缘 24dp 横滑切窗口');
+  check(windowsUi.contains('onLongPress: () => _switchWindow(-1)'),
+      '窗口按钮长按切上一个');
+  check(windowsUi.contains('_store.resetPage()'),
+      '换页只清本窗口的资源');
+
+  check(clickJs.contains("post({ t: 'blank'") &&
+      clickJs.contains("post({ t: 'attach'"),
+      'JS 侧把 _blank 与附件改成 post 消息');
+  check(!clickJs.contains('location.href = target'),
+      '不再用同页跳转降级（会把原页面顶掉）');
 
   stdout.writeln();
   if (failures.isEmpty) {

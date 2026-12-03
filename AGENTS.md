@@ -107,12 +107,21 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - **MP4 转换只做无重编码转封装**（`MediaExtractor` + `MediaMuxer`，`Mp4Converter.kt`），不引入 FFmpeg；只搬 H.264/HEVC + AAC 样本，其它编码明确报不支持。
 - **播放器分层不要打穿**：`media_source` → `player_core`（抽象接口，UI 只依赖它）→ `player_ui`；`download_cache`（本地代理）与 `media_session`（原生通知/音频焦点）是两条可独立关闭的旁路。
 - 网络用 `dio`，AES-128 解密用 `pointycastle`，播放用 `video_player`（Android 底层 media3/ExoPlayer）。**新增依赖前先确认能否用现有依赖实现。**
-- **多窗口是轻量浏览上下文**：`lib/ui/browser_windows_page.dart` 每个窗口独立 `WebViewController`，
-  不注入 `SniffChannel` / `PlayerChannel` / `FloatChannel` / `ClickChannel`（这些依赖按「单一当前页」
-  设计的全局单例）；嗅探与下载只在主界面 `browser_tab.dart` 里做。窗口状态走
-  `window_registry.dart`（纯 Dart，可用 `dart run` 测）+ `windows_state.dart`（ChangeNotifier），
-  窗口上限 5 个；关闭时先换掉 `NavigationDelegate` 再卸载 `about:blank`，
-  **不要调用 `clearCache()`**（Android 缓存是应用级共享的）。
+- **多窗口与主界面能力对等（0.6.0）**：每个窗口一个 `BrowserSession`
+  （`lib/services/browser_session.dart`）：controller + 四个 JS 通道（Sniff / Player / Float / Click）
+  + 注入 + 一份 `SniffStore`。**不要再往 `AppState` 塞全局嗅探表**——0.5.3 的
+  `_sniffed` 单例会让任一窗口换页清掉别人的列表；主界面现在也走 `BrowserSession`（`id = 'main'`），
+  `AppState.sniffed` 只是转发到 `mainSessionStore`。窗口状态走 `window_registry.dart`（纯 Dart，
+  可用 `dart run` 测）+ `windows_state.dart`（ChangeNotifier），上限 5 个；
+  关闭时先换掉 `NavigationDelegate` 再卸载 `about:blank`，**不要调用 `clearCache()`**。
+- **`target=_blank` 与附件都不许同页跳转**：`click_sniff_js.dart` 里 `<a href>` 的三种出口统一在
+  捕获阶段接管——附件（`kAttachmentExtensions`，与 JS 的 `SS_ATTACH_RE` 必须同一份清单）post
+  `attach` 进下载任务，`target=_blank` / `window.open` post `blank` 交给
+  `BrowserHost.decideOpen`（同址复用 / 满 5 个在当前窗口打开并提示）。`ClickChannel` 的
+  `blank` / `attach` 在 `BrowserSession` 里就被分走，**不进嗅探状态机**，否则一次开窗会把
+  本页资源列表也改掉。
+- 窗口按钮**长按**切上一个、WebView 左右边缘 24dp 横滑切上/下一个。注意 Android 手势导航会把
+  最外侧 24dp 当「返回」吃掉，边缘滑动只在三键导航上可靠——改这块前先看规格的遗留说明。
 - **首页只有一个输入焦点**：地址栏在 `_hasPage == false` 时收起，换成 `_buildHomeHeader`
   （品牌 + 窗口 / 嗅探 / 更多）；**不要再往首屏加第二个输入框**。多窗口入口就是这个标题栏图标
   （`_openWindows`），和三点菜单里的同名项并存，上限文案取 `WindowRegistry.maxWindows`。

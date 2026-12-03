@@ -241,9 +241,9 @@ void main() {
   final pd = kClickSniffJs.indexOf('preventDefault(');
   check(pd > 0 && gu > 0 && pd > gu && pd - gu < 700,
       '遮挡层当次点击的拦截就在判断之后');
-  check(kClickSniffJs.split('preventDefault(').length - 1 == 2 &&
-          kClickSniffJs.contains("closest('a[target]')"),
-      '全脚本只有遮挡层拦截与 target=_blank 接管两处阻止默认行为');
+  check(kClickSniffJs.split('preventDefault(').length - 1 == 3 &&
+          kClickSniffJs.contains("closest('a[href]')"),
+      '全脚本只有遮挡层 / 附件 / target=_blank 三处阻止默认行为');
   check(kClickSniffJs.contains('blockClickUntil = 0;'),
       '一次性：拦完立刻复位，不影响后续点击');
   check(kClickSniffJs.contains('{ capture: true }'),
@@ -268,9 +268,12 @@ void main() {
   final settingsState = read('lib/state/settings_state.dart');
   final appState = read('lib/state/app_state.dart');
 
-  check(browser.contains("'ClickChannel'"), '注册 ClickChannel');
-  check(browser.contains('kClickSniffJs'), '注入点击捕获脚本');
-  check(browser.contains('_onClickMessage'), '有消息处理入口');
+  // 0.6.0：四个通道与注入搬进 BrowserSession，主界面与多窗口共用
+  final session = read('lib/services/browser_session.dart');
+  check(session.contains("'ClickChannel'"), '注册 ClickChannel');
+  check(session.contains('kClickSniffJs'), '注入点击捕获脚本');
+  check(session.contains('_onClickRaw'), '有消息处理入口');
+  check(browser.contains('onClickEvent: _onClickEvent'), '主界面接住 session 分发的点击事件');
   check(browser.contains('浮层视频已捕获'), '浮层捕获有浮标文案');
   check(browser.contains('浮层捕获'), '面板有浮层筛选');
   check(browser.contains('clickHints'), '面板展示跨域播放器候选');
@@ -279,8 +282,9 @@ void main() {
   check(settingsState.contains("_kClickCapture = 'click_capture'"), '开关持久化键');
   check(settingsState.contains('_clickCapture = true'), '默认开启');
   check(appState.contains('onClickSniffMessage'), 'AppState 接收点击消息');
-  check(appState.contains(r'点击/${event.from.isEmpty'), '归因来源可区分');
-  check(appState.contains('_clickHints.clear()'), '换页清空跨域候选');
+  final store = read('lib/services/sniff_store.dart');
+  check(store.contains(r'点击/${event.from.isEmpty'), '归因来源可区分');
+  check(store.contains('_hints.clear()'), '换页清空跨域候选');
 
   stdout.writeln('');
   if (failures.isEmpty) {

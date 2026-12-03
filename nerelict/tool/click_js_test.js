@@ -3,7 +3,8 @@
 //
 // 为什么要有它：登录入口的四个出口全在注入脚本里，纯文本断言只能证明
 // 「代码里有这行」，证明不了「点了会怎样」。这里用一个极简 DOM 桩把脚本跑起来，
-// 直接模拟 pointerdown / click，检查登录弹窗不被误杀、window.open 会被降级成同页跳转。
+// 直接模拟 pointerdown / click，检查登录弹窗不被误杀、window.open 与 target=_blank
+// 会改成 post blank（由 App 开新窗口）、附件直链会 post attach（进下载任务）。
 // 行为验证：在沙箱里跑点击归因脚本（click_sniff_js），检查
 // 「登录弹窗不被误杀」「window.open 收窄并降级成同页跳转」两条改动。
 const fs = require('fs');
@@ -104,6 +105,8 @@ function matchSel(el, sel) {
     if (p === '[role="alertdialog"]' && el._opts.role === 'alertdialog') return true;
     if (p === '[aria-modal="true"]' && el._opts.ariaModal === 'true') return true;
     if (p.startsWith('a[target]') && el.tagName === 'A' && el._opts.target) return true;
+    // 0.6.0：脚本改成用 `a[href]` 找链接（附件在 target 之外也要接管）
+    if (p.startsWith('a[href]') && el.tagName === 'A' && el._opts.href) return true;
   }
   return false;
 }
@@ -244,8 +247,10 @@ const beforePopups = posted.filter((p) => p.t === 'shield' && p.kind === 'popup'
 sandbox.location.href = 'https://site.com/watch';
 const ret = sandbox.window.open('https://passport.site.com/login?from=watch');
 check(ret !== null, 'window.open 不再返回 null（站点不会走「弹窗被拦截」分支）');
-check(sandbox.location.href === 'https://passport.site.com/login?from=watch',
-  'window.open 降级成同页跳转', sandbox.location.href);
+check(sandbox.location.href === 'https://site.com/watch',
+  'window.open 不再同页跳转（原页面不被顶掉）', sandbox.location.href);
+check(posted.some((p) => p.t === 'blank' && p.url === 'https://passport.site.com/login?from=watch'),
+  '改为 post blank，由 App 开新窗口');
 check(posted.filter((p) => p.t === 'shield' && p.kind === 'popup').length === beforePopups,
   '这次没有被记成广告弹窗');
 
@@ -257,12 +262,24 @@ const popupRet = sandbox.window.open('https://ad.example.com/landing');
 check(popupRet === null, '点在视频容器上的 window.open 仍然被拦下');
 check(posted.some((p) => p.t === 'shield' && p.kind === 'popup'), '并上报一次广告弹窗');
 
-// ---- 5. <a target="_blank"> 改成同页跳转 ----
+// ---- 5. <a target="_blank"> 交给 App 开新窗口 ----
 const link = formEl.append(new El('a', { href: '/login/oauth', target: '_blank' }));
 sandbox.location.href = 'https://site.com/watch';
 const ev = clickOn(link);
 check(ev.defaultPrevented === true, 'target=_blank 的链接被接管（阻止默认）');
-check(sandbox.location.href === 'https://site.com/login/oauth', '并改成同页跳转', sandbox.location.href);
+check(sandbox.location.href === 'https://site.com/watch',
+  '当前页面地址不变（不再同页跳转）', sandbox.location.href);
+check(posted.some((p) => p.t === 'blank' && p.url === 'https://site.com/login/oauth'),
+  '并 post blank 让 App 开新窗口');
+
+// ---- 5b. 附件直链：不在窗口里打开，交给下载 ----
+const zip = formEl.append(new El('a', { href: '/files/pack.zip', target: '_blank' }));
+sandbox.location.href = 'https://site.com/watch';
+const zipEv = clickOn(zip);
+check(zipEv.defaultPrevented === true, '附件链接被接管');
+check(posted.some((p) => p.t === 'attach' && p.url === 'https://site.com/files/pack.zip'),
+  '并 post attach，进下载任务');
+check(sandbox.location.href === 'https://site.com/watch', '附件不会把页面顶走');
 
 // ---- 6. 深链不接管，留给 Dart 侧 ----
 const deepLink = formEl.append(new El('a', { href: 'weixin://dl/business', target: '_blank' }));

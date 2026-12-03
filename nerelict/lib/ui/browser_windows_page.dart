@@ -3,9 +3,9 @@
 /// 设计取舍（与单窗口主界面刻意分开）：
 /// - 每个窗口一个 `WebViewController` + 一份 `BrowserWindow` 快照，用 `IndexedStack`
 ///   保活，切换窗口只换 index，不重建别人的 State；
-/// - 多窗口是**轻量浏览上下文**：不注入嗅探 / 点击捕获 / 浮层播放脚本。那些脚本
-///   依赖 `AppState` 聚合器与 `PageCookieProbe` 等「单一当前页」的全局单例，
-///   同时挂到多个 WebView 上会互相串扰；下载与嗅探仍以主界面单窗口为准；
+/// - 多窗口与主界面**能力对等**（0.6.0）：每个窗口一个 `BrowserSession`，
+///   自带嗅探列表、点击捕获、浮层播放与下载；状态按窗口隔离，切窗口不丢、不清别人。
+///   `target=_blank` 与附件直链也在这里接管（开新窗口 / 进下载队列）；
 /// - 窗口元数据留在 `WindowsState`，`WebViewController` 由 `BrowserWindowView` 持有，
 ///   关闭窗口或退出页面时统一走 `_releaseController()`：先换掉导航回调，
 ///   再卸载到 `about:blank`，让页面里的媒体、定时器和请求停下来。
@@ -17,6 +17,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -24,7 +25,13 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../models/browser_window.dart';
+import '../models/sniffed_media.dart';
+import '../services/ad_filter.dart';
 import '../services/app_log.dart';
+import '../services/browser_session.dart';
+import '../services/click_sniff.dart';
+import '../services/session_policy.dart';
+import '../services/sniff_store.dart';
 import '../state/app_state.dart';
 import '../state/history_state.dart';
 import '../state/settings_state.dart';
@@ -68,6 +75,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 窗口 id → controller。控制条的前进 / 后退 / 刷新按活动窗口从这里取。
   final Map<String, WebViewController> _controllers =
       <String, WebViewController>{};
+
+  /// 每个窗口的能力包（嗅探列表 + 四个通道）。窗口 view 建好之后登记进来，
+  /// 顶部「⚡」角标与抽屉都从这里读。
+  final Map<String, BrowserSession> _sessions =
+      <String, BrowserSession>{};
 
   /// 已释放的 controller，按对象身份去重：同一个窗口可能被 view 与页面兜底路径
   /// 同时要求释放，重复卸载 `about:blank` 是无意义甚至会抛异常的。
@@ -131,7 +143,144 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
 
   void _onControllerReleased(String id, WebViewController controller) {
     if (identical(_controllers[id], controller)) _controllers.remove(id);
+    _sessions.remove(id);
     unawaited(_releaseController(controller));
+  }
+
+  int _sniffCountOf(BrowserWindow? active) {
+    final id = active?.id;
+    if (id == null) return 0;
+    return _sessions[id]?.store.count ?? 0;
+  }
+
+  void _onSessionReady(String id, BrowserSession session) {
+    if (_disposed) return;
+    _sessions[id] = session;
+    setState(() {});
+  }
+
+  /// 切窗口：`delta` 为 +1 下一个、-1 上一个，走到头会绕回另一端。
+  void _switchWindow(int delta) {
+    if (!mounted) return;
+    final windows = context.read<WindowsState>();
+    if (windows.count < 2) return;
+    final index = windows.activeIndex;
+    if (index < 0) return;
+    final next = index + delta;
+    final target = windows.windows[next < 0 ? windows.count - 1 : next % windows.count];
+    if (windows.activate(target.id)) {
+      _toast('窗口 ${(next < 0 ? windows.count - 1 : next % windows.count) + 1}'
+          '/${windows.count}');
+    }
+  }
+
+  /// 当前窗口的嗅探抽屉：与主界面 ⚡ 面板同一份数据来源，只是按窗口分开。
+  Future<void> _showSniffSheet(BrowserSession session) async {
+    final p = paletteOf(context);
+    final items = session.store.items.take(30).toList();
+    if (items.isEmpty) {
+      _toast('本窗口还没有捕获到资源');
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 12, 8),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.bolt, size: 18, color: p.accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text('本窗口资源 ${session.store.count}',
+                        style: TextStyle(fontSize: 14, color: p.text)),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.close, size: 18, color: p.textFaint),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: items.length,
+                separatorBuilder: (_, __) =>
+                    Divider(height: 1, color: p.border),
+                itemBuilder: (_, i) {
+                  final item = items[i];
+                  final title = item.pageTitle.isNotEmpty
+                      ? item.pageTitle
+                      : Uri.tryParse(item.url)?.pathSegments.last ?? item.url;
+                  return ListTile(
+                    dense: true,
+                    title: Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: p.text)),
+                    subtitle: Text(
+                      '${item.kindLabel} · ${item.segmentCount > 0 ? '${item.segmentCount} 段' : item.source}',
+                      style: TextStyle(fontSize: 11, color: p.textFaint),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        IconButton(
+                          tooltip: '播放',
+                          icon: Icon(Icons.play_arrow, size: 20, color: p.textSub),
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _openPlayer(item.url, item.pageTitle);
+                          },
+                        ),
+                        IconButton(
+                          tooltip: '下载',
+                          icon: Icon(Icons.download, size: 20, color: p.textSub),
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _download(item);
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openPlayer(String url, String title) {
+    final w = context.read<WindowsState>().active;
+    context.read<AppState>().openPlayer(
+      url: url,
+      title: title.isEmpty ? (w?.title ?? '') : title,
+      referer: w?.url,
+    );
+  }
+
+  void _download(SniffedMedia item) {
+    context.read<AppState>().startDownload(
+      url: item.url,
+      title: item.pageTitle,
+      referer: item.pageUrl,
+      segments: item.segmentUrls.isEmpty ? null : item.segmentUrls,
+      headers: item.requestHeaders,
+    );
+    _toast('已加入下载');
   }
 
   /// 卸载窗口页面。
@@ -169,6 +318,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           initialUrl: w.url,
           onControllerReady: _onControllerReady,
           onControllerReleased: _onControllerReleased,
+          onSessionReady: _onSessionReady,
+          onEdgeSwitch: _switchWindow,
+          onSessionChanged: () {
+            if (mounted) setState(() {});
+          },
         ),
     ];
     final index = state.activeIndex;
@@ -297,6 +451,33 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
               ),
             ),
           ),
+          if (_sniffCountOf(active) > 0)
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () {
+                final id = active?.id;
+                final session = id == null ? null : _sessions[id];
+                if (session != null) _showSniffSheet(session);
+              },
+              child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: p.surfaceAlt,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: p.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(Icons.bolt, size: 14, color: p.accent),
+                    const SizedBox(width: 2),
+                    Text('${_sniffCountOf(active)}',
+                        style: TextStyle(fontSize: 11.5, color: p.textSub)),
+                  ],
+                ),
+              ),
+            ),
           IconButton(
             tooltip: '新建窗口',
             constraints: const BoxConstraints.tightFor(width: 38, height: 38),
@@ -405,8 +586,10 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
               onTap: _goHomeActive,
             ),
             Expanded(
+              // 长按 = 切到上一个窗口（0.6.0），点击仍然打开卡片总览
               child: InkWell(
                 onTap: _showWindowManager,
+                onLongPress: () => _switchWindow(-1),
                 child: SizedBox(
                   height: 48,
                   child: Column(
@@ -693,6 +876,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                         return _WindowCard(
                           window: w,
                           selected: w.id == state.activeId,
+                          sniffCount: _sessions[w.id]?.store.count ?? 0,
                           onTap: () {
                             state.activate(w.id);
                             Navigator.of(ctx).pop();
@@ -771,10 +955,14 @@ class _WindowCard extends StatelessWidget {
     required this.selected,
     required this.onTap,
     required this.onClose,
+    this.sniffCount = 0,
   });
 
   final BrowserWindow window;
   final bool selected;
+
+  /// 这个窗口这一页捕获到的资源数（0 时不显示角标）。
+  final int sniffCount;
   final VoidCallback onTap;
   final VoidCallback onClose;
 
@@ -813,6 +1001,27 @@ class _WindowCard extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (sniffCount > 0)
+                  Container(
+                    margin: const EdgeInsets.only(right: 2),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(Icons.bolt, size: 10, color: p.accent),
+                        const SizedBox(width: 1),
+                        Text('$sniffCount',
+                            style:
+                                TextStyle(fontSize: 9.5, color: p.textSub)),
+                      ],
+                    ),
+                  ),
                 InkWell(
                   customBorder: const CircleBorder(),
                   onTap: onClose,
@@ -902,6 +1111,9 @@ class BrowserWindowView extends StatefulWidget {
     required this.initialUrl,
     required this.onControllerReady,
     required this.onControllerReleased,
+    required this.onSessionReady,
+    required this.onEdgeSwitch,
+    required this.onSessionChanged,
   });
 
   final String windowId;
@@ -912,6 +1124,15 @@ class BrowserWindowView extends StatefulWidget {
   final void Function(String id, WebViewController controller)
       onControllerReleased;
 
+  /// 窗口的能力包建好后登记给父级（顶部角标与抽屉要读它）。
+  final void Function(String id, BrowserSession session) onSessionReady;
+
+  /// WebView 左右边缘 24dp 内横滑：`+1` 下一个、`-1` 上一个。
+  final void Function(int delta) onEdgeSwitch;
+
+  /// 本窗口的嗅探结果变了：父级的「⚡」角标与总览卡片要跟着重算。
+  final VoidCallback onSessionChanged;
+
   @override
   State<BrowserWindowView> createState() => _BrowserWindowViewState();
 }
@@ -919,6 +1140,11 @@ class BrowserWindowView extends StatefulWidget {
 class _BrowserWindowViewState extends State<BrowserWindowView> {
   late final WebViewController _controller;
   late final WindowsState _windows;
+  late final AppState _app;
+
+  /// 本窗口自己的嗅探状态与能力包：与主界面、其它窗口互不可见。
+  late final SniffStore _store;
+  late final BrowserSession _session;
   Color? _appliedWebBg;
   bool _disposed = false;
 
@@ -931,8 +1157,29 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   void initState() {
     super.initState();
     _windows = context.read<WindowsState>();
+    _app = context.read<AppState>();
+    _store = SniffStore(label: widget.windowId);
     _controller = _buildController();
     widget.onControllerReady(widget.windowId, _controller);
+
+    // 四个通道 + 注入 + 嗅探状态：与主界面同一套实现，只是 store 各一份
+    _session = BrowserSession.attach(
+      id: widget.windowId,
+      controller: _controller,
+      store: _store,
+      handlers: SessionHandlers(
+        onChanged: () {
+          if (mounted) setState(() {});
+          widget.onSessionChanged();
+        },
+        onPlayerMessage: _onPlayerMessage,
+        onClickEvent: _onClickEvent,
+        onBlank: _onBlank,
+        onAttach: _onAttach,
+      ),
+    );
+    _app.browserHost.register(_session);
+    widget.onSessionReady(widget.windowId, _session);
     final url = widget.initialUrl;
     if (url != null && url.isNotEmpty) unawaited(_load(Uri.tryParse(url)));
   }
@@ -950,6 +1197,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   @override
   void dispose() {
     _disposed = true;
+    _app.browserHost.unregister(widget.windowId);
     widget.onControllerReleased(widget.windowId, _controller);
     super.dispose();
   }
@@ -974,7 +1222,10 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
           },
           onPageStarted: (url) {
             if (_isBlank(url)) return;
+            // 只清本窗口：其它窗口的列表属于各自的 session
+            _store.resetPage();
             if (_alive) _windows.markStarted(widget.windowId, url);
+            unawaited(_inject());
           },
           onProgress: (progress) {
             if (!_alive) return;
@@ -995,6 +1246,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             _windows.markFinished(widget.windowId, title);
             await _refreshNav();
             await _recordHistory(url, title);
+            unawaited(_inject());
           },
           onUrlChange: (change) {
             final url = change.url;
@@ -1021,6 +1273,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       platform.setAllowFileAccess(false);
     }
     return controller;
+  }
+
+  /// 轻提示统一走 AppState（与本页父级同一个出口）。
+  void _toast(String message) {
+    if (!mounted) return;
+    context.read<AppState>().showToast(message);
   }
 
   static const String _kBlank = 'about:blank';
@@ -1084,7 +1342,152 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   }
 
   @override
-  Widget build(BuildContext context) => WebViewWidget(controller: _controller);
+  Widget build(BuildContext context) {
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(child: WebViewWidget(controller: _controller)),
+        // 左右各 24dp 的透明条：从边缘横滑切上/下一个窗口。
+        // 只盖在边缘上，页面中间的滑动、点击完全不受影响。
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          width: _kEdgeSwipeWidth,
+          child: _EdgeSwipeArea(
+            onSwitch: widget.onEdgeSwitch,
+            // 从左边缘往右滑 = 上一个
+            delta: -1,
+            positiveDirection: true,
+          ),
+        ),
+        Positioned(
+          right: 0,
+          top: 0,
+          bottom: 0,
+          width: _kEdgeSwipeWidth,
+          child: _EdgeSwipeArea(
+            onSwitch: widget.onEdgeSwitch,
+            // 从右边缘往左滑 = 下一个
+            delta: 1,
+            positiveDirection: false,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---- 注入与消息 ----
+
+  Future<void> _inject() async {
+    if (!_alive) return;
+    final capture = context.read<SettingsState>().clickCapture;
+    await _session.inject(clickCapture: capture);
+  }
+
+  /// `PlayerChannel`：页面里的 <video> 可播放 → 与主界面同一套自动接管开关。
+  Future<void> _onPlayerMessage(String raw) async {
+    if (!_alive) return;
+    final settings = context.read<SettingsState>();
+    if (!settings.autoTakeover) return;
+    if (_app.player != null) return;
+    final closedAt = _app.playerClosedAt;
+    if (closedAt != null &&
+        DateTime.now().difference(closedAt) < const Duration(seconds: 10)) {
+      return;
+    }
+    try {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final url = (data['url'] as String?)?.trim() ?? '';
+      if (url.isEmpty || !url.startsWith('http')) return;
+      _openPlayer(url, (data['title'] as String?) ?? '');
+    } catch (_) {}
+  }
+
+  /// 点击捕获：m3u8 / 分片进本窗口列表（store 已收），浮层命中直接起播。
+  void _onClickEvent(ClickSniffEvent event) {
+    if (!_alive) return;
+    final settings = context.read<SettingsState>();
+    switch (event.type) {
+      case ClickEventType.hit:
+        if (AdFilter.isAdUrl(event.url)) return;
+        if (event.isOverlay && !settings.autoTakeover) {
+          // 自动接管关着：不打断浏览，浮层播放这类明确命中给一次轻提示
+          _toast('已捕获浮层视频，点顶部「⚡」可播放');
+          return;
+        }
+        if (settings.autoTakeover) _openPlayer(event.url, event.title);
+        break;
+      case ClickEventType.mse:
+        _toast('页面用 MSE 播放，直链不可见');
+        break;
+      default:
+        break;
+    }
+  }
+
+  void _openPlayer(String url, String title) {
+    final w = _windows.byId(widget.windowId);
+    _app.openPlayer(
+      url: url,
+      title: title.isEmpty ? (w?.title ?? '') : title,
+      referer: w?.url,
+    );
+  }
+
+  /// `target=_blank`：开新窗口；满了就在本窗口打开并提示。
+  Future<void> _onBlank(String url) async {
+    if (!_alive) return;
+    final op = _windows.open(url);
+    if (!op.ok) {
+      _toast(op.message ?? '无法打开新窗口');
+      unawaited(_controller.loadRequest(Uri.parse(url)));
+      return;
+    }
+    _toast(op.reused ? '该地址已在窗口里打开' : '已在新窗口打开');
+  }
+
+  /// 附件直链：进下载任务，不在窗口里渲染。
+  Future<void> _onAttach(String url, String title) async {
+    if (!_alive) return;
+    final name = attachmentFileName(url, title: title);
+    final w = _windows.byId(widget.windowId);
+    _app.startDownload(url: url, title: name, referer: w?.url);
+    _toast('已加入下载：$name');
+  }
+}
+
+/// 边缘横滑触发区的宽度（dp）：太宽会挡住页面边缘的按钮。
+const double _kEdgeSwipeWidth = 24;
+
+/// 边缘 24dp 的横滑区：只在明确的「往页面中间方向」滑时切窗口。
+///
+/// 用 `onHorizontalDragEnd` 的速度判断方向：距离阈值在 WebView 上不可靠——
+/// 手指稍微一动就被判成点击，反而切走窗口。
+class _EdgeSwipeArea extends StatelessWidget {
+  const _EdgeSwipeArea({
+    required this.onSwitch,
+    required this.delta,
+    required this.positiveDirection,
+  });
+
+  final void Function(int delta) onSwitch;
+  final int delta;
+
+  /// 期望的滑动方向：true 表示向右（vx > 0）才触发。
+  final bool positiveDirection;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragEnd: (details) {
+        final vx = details.primaryVelocity ?? 0;
+        if (vx.abs() < 250) return;
+        if ((vx > 0) == positiveDirection) onSwitch(delta);
+      },
+      child: const SizedBox.expand(),
+    );
+  }
 }
 
 class _EmptyWindowsView extends StatelessWidget {
