@@ -29,6 +29,7 @@ import '../state/history_state.dart';
 import '../state/settings_state.dart';
 import '../state/web_favorites_state.dart';
 import '../state/window_registry.dart' show WindowRegistry;
+import '../state/windows_state.dart';
 import '../ui/app_theme.dart';
 import '../ui/browser_windows_page.dart';
 import '../ui/history_page.dart';
@@ -1203,6 +1204,10 @@ class _BrowserTabState extends State<BrowserTab> {
   /// 原来它独占一张 58dp 通栏卡压在首屏，现在收进标题栏，把首屏还给搜索框。
   Widget _buildHomeHeader(AppPalette p) {
     final sniffCount = context.select<AppState, int>((s) => s.sniffedCount);
+    // 0.6.1：窗口数角标，与 0.7.0 的标签徽标同一位置、同一形态。
+    // `WindowsState` 由多窗口页自建，首页不在它的子树里，读不到就是 0，
+    // 此时只显示图标；状态提到应用级（0.7.0）之后这个数字自然出现。
+    final windowCount = context.select<WindowsState?, int>((s) => s?.count ?? 0);
     return Container(
       padding: const EdgeInsets.fromLTRB(_kHomePad, 8, 6, 4),
       color: p.bg,
@@ -1230,11 +1235,17 @@ class _BrowserTabState extends State<BrowserTab> {
           ),
           const Spacer(),
           IconButton(
-            tooltip: '多窗口浏览 · 最多 ${WindowRegistry.maxWindows} 个',
+            tooltip: windowCount > 0
+                ? '多窗口浏览 · 已开 $windowCount 个，最多 ${WindowRegistry.maxWindows} 个'
+                : '多窗口浏览 · 最多 ${WindowRegistry.maxWindows} 个',
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints.tightFor(width: 38, height: 38),
             padding: EdgeInsets.zero,
-            icon: Icon(Icons.filter_none, size: 19, color: p.textSub),
+            icon: Badge(
+              isLabelVisible: windowCount > 0,
+              label: Text('$windowCount'),
+              child: Icon(Icons.filter_none, size: 19, color: p.textSub),
+            ),
             onPressed: _openWindows,
           ),
           IconButton(
@@ -1387,10 +1398,27 @@ class _BrowserTabState extends State<BrowserTab> {
 
   Future<void> _openWindows() => _pushWindows(_currentUrl);
 
+  /// 暂停主界面网页里的 `<video>`，避免被别的页面盖住时还在出声。
+  ///
+  /// 只在真的开着网页时注入；不在树上的 WebView 上跑脚本可能一直不返回，
+  /// 所以加一个上限：超时就当已经停过，不阻塞后面的导航。
+  Future<void> _pauseWebMedia() async {
+    if (!_hasPage) return;
+    try {
+      await _controller
+          .runJavaScript(kPauseWebVideosJs)
+          .timeout(const Duration(milliseconds: 300));
+    } catch (_) {}
+  }
+
   Future<void> _pushWindows(String? initialUrl) async {
     if (_openingWindows) return;
     _openingWindows = true;
     try {
+      if (!mounted) return;
+      // 0.6.1：多窗口页会盖在主界面上面，主界面网页里的媒体必须先停声，
+      // 否则用户在多窗口页里听到的是背后那个页面。
+      await _pauseWebMedia();
       if (!mounted) return;
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(

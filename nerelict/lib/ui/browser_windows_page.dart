@@ -14,6 +14,12 @@
 /// （后退 / 前进 / 首页 / 窗口 / 关闭），窗口列表收进「窗口」里以卡片总览，
 /// 不再常驻一条标签条——常驻标签条在窄屏上会挤掉地址栏，切窗口也不直观。
 /// 新建窗口直接落在首页（搜索框 + 常用站点），而不是先弹一个要网址的对话框。
+///
+/// 0.6.1 收口三件事：
+/// - 切走窗口时暂停被离开窗口里的网页媒体（`_onActiveWindowChanged` → `kPauseWebVideosJs`），
+///   不自动续播；进入多窗口页之前主界面同样先停声；
+/// - 系统返回 / 左上角箭头在 ≥2 个窗口时二次确认，单个窗口直接退出（`PopScope`）；
+/// - ⋮ 菜单多了「下载任务」，有任务在跑时底部「窗口」按钮带一个小圆点。
 library;
 
 import 'dart:async';
@@ -30,6 +36,7 @@ import '../services/ad_filter.dart';
 import '../services/app_log.dart';
 import '../services/browser_session.dart';
 import '../services/click_sniff.dart';
+import '../services/player_probe_js.dart';
 import '../services/session_policy.dart';
 import '../services/sniff_store.dart';
 import '../state/app_state.dart';
@@ -38,6 +45,7 @@ import '../state/settings_state.dart';
 import '../state/window_registry.dart';
 import '../state/windows_state.dart';
 import 'app_theme.dart';
+import 'download_tasks_page.dart';
 import 'neon_progress_bar.dart';
 import 'widgets/home_search_box.dart';
 
@@ -91,10 +99,17 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   bool _disposed = false;
   bool _initialOpened = false;
 
+  /// 上一次看到的活动窗口 id：活动窗口一变，就给离开的那个窗口注入暂停脚本（0.6.1）。
+  String? _lastActiveId;
+
   @override
   void initState() {
     super.initState();
     _windows = context.read<WindowsState>();
+    // 切窗口的路径不止一条：点卡片、长按「窗口」、点「+」新建、`target=_blank`
+    // 开新窗口、在某个窗口里导航……逐个入口加暂停都会漏（0.6.1 真机验证时
+    // 「点 + 新建」就没停声）。统一收口在这里：活动窗口换了就停掉离开的那个。
+    _windows.addListener(_onActiveWindowChanged);
     // 放在首帧之后：`open()` / `openBlank()` 会 notifyListeners，
     // 不能在 build 阶段改状态
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -108,12 +123,36 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         // 没有可接管的地址就开一个首页窗口，用户进来就有地方输入
         _newWindow();
       }
+      _lastActiveId = _windows.activeId;
     });
+  }
+
+  /// 活动窗口变了：暂停被离开的那个窗口里的网页媒体。
+  ///
+  /// `IndexedStack` 只换可见性——被切走的窗口仍在树上，WebView 里的 `<video>`
+  /// 会继续出声，用户会以为是当前窗口自己在响。
+  /// 只暂停、不恢复：自动续播会在公共场合突然出声，要不要播由用户点一下决定。
+  void _onActiveWindowChanged() {
+    if (_disposed) return;
+    final current = _windows.activeId;
+    final previous = _lastActiveId;
+    _lastActiveId = current;
+    if (previous == null || previous == current) return;
+    _pauseWindowMedia(previous);
+  }
+
+  /// 向指定窗口注入 `kPauseWebVideosJs`。窗口已关闭 / controller 不在时静默跳过。
+  void _pauseWindowMedia(String? id) {
+    if (id == null) return;
+    final controller = _controllers[id];
+    if (controller == null) return;
+    unawaited(controller.runJavaScript(kPauseWebVideosJs).catchError((_) {}));
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _windows.removeListener(_onActiveWindowChanged);
     // 兜底：正常路径下每个窗口的 view 会先 dispose 并注销自己的 controller；
     // 万一某次卸载没走到，这里再释放一次，避免留下还在跑的 WebView。
     for (final controller in _controllers.values.toList()) {
@@ -165,6 +204,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   }
 
   /// 切窗口：`delta` 为 +1 下一个、-1 上一个，走到头会绕回另一端。
+  ///
+  /// 停声不在这条路径上做：活动窗口一变，[_onActiveWindowChanged] 会统一处理，
+  /// 这样点卡片、点「+」、`target=_blank` 开窗都不会漏。
   void _switchWindow(int delta) {
     if (!mounted) return;
     final windows = context.read<WindowsState>();
@@ -173,10 +215,46 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     if (index < 0) return;
     final next = index + delta;
     final target = windows.windows[next < 0 ? windows.count - 1 : next % windows.count];
-    if (windows.activate(target.id)) {
+    if (_windows.activate(target.id)) {
       _toast('窗口 ${(next < 0 ? windows.count - 1 : next % windows.count) + 1}'
           '/${windows.count}');
     }
+  }
+
+  /// 退出多窗口页：≥2 个窗口时二次确认，单个窗口直接返回（确认是打扰）。
+  Future<void> _requestExit() async {
+    if (!mounted) return;
+    final count = _windows.count;
+    if (count < 2) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('退出多窗口'),
+        content: Text('关闭全部 $count 个标签？窗口里的页面与进度不会保留。'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('关闭全部'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _openDownloadTasks() async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const DownloadTasksPage()),
+    );
   }
 
   /// 当前窗口的嗅探抽屉：与主界面 ⚡ 面板同一份数据来源，只是按窗口分开。
@@ -335,51 +413,60 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         : (index < children.length ? index : children.length - 1);
     final showHome = active != null && active.isHome;
 
-    return Scaffold(
-      backgroundColor: p.bg,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: <Widget>[
-            _buildAddressBar(p, active),
-            SizedBox(
-              height: 1.6,
-              child: NeonProgressBar(
-                value: active?.loading == true
-                    ? (active!.progress <= 0 ? null : active.progress)
-                    : 1.0,
-                visible: active?.loading == true,
+    return PopScope(
+      // 一律接管：系统返回与左上角箭头都走 `_requestExit`，
+      // 命令式 `pop()` 仍会触发回调（`didPop == true`），那里直接放行。
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        unawaited(_requestExit());
+      },
+      child: Scaffold(
+        backgroundColor: p.bg,
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: <Widget>[
+              _buildAddressBar(p, active),
+              SizedBox(
+                height: 1.6,
+                child: NeonProgressBar(
+                  value: active?.loading == true
+                      ? (active!.progress <= 0 ? null : active.progress)
+                      : 1.0,
+                  visible: active?.loading == true,
+                ),
               ),
-            ),
-            Expanded(
-              child: Stack(
-                children: <Widget>[
-                  if (children.isEmpty)
-                    _EmptyWindowsView(onNew: _newWindow)
-                  else
-                    IndexedStack(index: stackIndex, children: children),
-                  // 首页盖在 WebView 上而不是替换它：切换窗口时不必重建页面，
-                  // 空白窗口的 WebView 也就停在 about:blank 上等着被导航
-                  if (showHome)
-                    Positioned.fill(
-                      child: _WindowHomeView(
-                        key: ValueKey<String>('window-home-${active.id}'),
-                        onOpen: (text) => _loadInWindow(active.id, text),
+              Expanded(
+                child: Stack(
+                  children: <Widget>[
+                    if (children.isEmpty)
+                      _EmptyWindowsView(onNew: _newWindow)
+                    else
+                      IndexedStack(index: stackIndex, children: children),
+                    // 首页盖在 WebView 上而不是替换它：切换窗口时不必重建页面，
+                    // 空白窗口的 WebView 也就停在 about:blank 上等着被导航
+                    if (showHome)
+                      Positioned.fill(
+                        child: _WindowHomeView(
+                          key: ValueKey<String>('window-home-${active.id}'),
+                          onOpen: (text) => _loadInWindow(active.id, text),
+                        ),
                       ),
-                    ),
-                  if (active?.error != null && !showHome)
-                    Positioned.fill(
-                      child: _WindowErrorView(
-                        message: active!.error!,
-                        onRetry: _retryActive,
-                        onNewUrl: _goHomeActive,
+                    if (active?.error != null && !showHome)
+                      Positioned.fill(
+                        child: _WindowErrorView(
+                          message: active!.error!,
+                          onRetry: _retryActive,
+                          onNewUrl: _goHomeActive,
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            if (windows.isNotEmpty) _buildBottomBar(p, state, active),
-          ],
+              if (windows.isNotEmpty) _buildBottomBar(p, state, active),
+            ],
+          ),
         ),
       ),
     );
@@ -397,7 +484,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
             constraints: const BoxConstraints.tightFor(width: 38, height: 38),
             padding: EdgeInsets.zero,
             icon: Icon(Icons.arrow_back, size: 20, color: p.textSub),
-            onPressed: () => Navigator.of(context).maybePop(),
+            onPressed: _requestExit,
           ),
           Expanded(
             child: Container(
@@ -501,6 +588,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 case 'home':
                   _goHomeActive();
                   break;
+                case 'downloads':
+                  _openDownloadTasks();
+                  break;
                 case 'close':
                   if (active != null) _closeWindow(active.id);
                   break;
@@ -512,6 +602,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
             itemBuilder: (_) => <PopupMenuEntry<String>>[
               const PopupMenuItem<String>(value: 'refresh', child: Text('刷新')),
               const PopupMenuItem<String>(value: 'home', child: Text('回到首页')),
+              // 0.6.1：加入下载后要能直接看到进度，不必退出多窗口回文件页
+              const PopupMenuItem<String>(
+                  value: 'downloads', child: Text('下载任务')),
               const PopupMenuItem<String>(
                   value: 'close', child: Text('关闭当前窗口')),
               const PopupMenuItem<String>(
@@ -559,6 +652,10 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   ) {
     final id = active?.id;
     final hasController = id != null && _controllers.containsKey(id);
+    // 0.6.1：有任务在跑时给个小圆点，提醒「下载任务」里能看进度。
+    // 只订阅这个标量，不 watch 整份任务表（进度每秒通知 8 次）。
+    final downloading =
+        context.select<AppState, bool>((s) => s.activeCount > 0);
     return Container(
       decoration: BoxDecoration(
         color: p.navBg,
@@ -602,6 +699,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                       _WindowCountIcon(
                         count: state.count,
                         color: p.textSub,
+                        busy: downloading,
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -696,6 +794,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       _toast('地址无效');
       return;
     }
+    // 在某个窗口里导航：它本来就是「进入的窗口」，离开的窗口由
+    // `_onActiveWindowChanged` 统一停声。
     _windows.activate(id);
     _windows.markStarted(id, url);
     unawaited(_performLoad(id, controller, uri));
@@ -758,10 +858,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _urlCtrl.clear();
   }
 
-  /// 关闭一个窗口；关掉最后一个就退出多窗口页，而不是留一个空壳。
+  /// 关闭一个窗口。关掉最后一个就直接退出多窗口页——`_requestExit` 的确认只针对
+  /// 「还有别的窗口会被一起带走」的情况，已经只剩一个时再问一遍是打扰。
   void _closeWindow(String id) {
     if (_windows.count <= 1) {
-      Navigator.of(context).maybePop();
+      // `pop()` 是命令式的：PopScope 的 `canPop: false` 只拦系统返回，不会重复弹确认
+      Navigator.of(context).pop();
       return;
     }
     _windows.close(id);
@@ -786,7 +888,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       ),
     );
     if (ok != true || !mounted) return;
-    Navigator.of(context).maybePop();
+    // 已经在菜单里确认过：命令式 `pop()` 不走 PopScope 的询问，不会再弹一遍
+    Navigator.of(context).pop();
   }
 
   void _retryActive() {
@@ -882,13 +985,16 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                           selected: w.id == state.activeId,
                           sniffCount: _sessions[w.id]?.store.count ?? 0,
                           onTap: () {
+                            // 停声由 `_onActiveWindowChanged` 统一处理；
+                            // 已经停在当前窗口时 `activate` 返回 false，点一下仍要收起总览。
                             state.activate(w.id);
                             Navigator.of(ctx).pop();
                           },
                           onClose: () {
                             if (windows.length <= 1) {
+                              // 只剩一个窗口还点 ×：与底部「关闭」同一条规则，直接退出
                               Navigator.of(ctx).pop();
-                              Navigator.of(context).maybePop();
+                              Navigator.of(context).pop();
                               return;
                             }
                             state.close(w.id);
@@ -909,10 +1015,17 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
 
 /// 底部「窗口」按钮上的角标：数字直接告诉用户现在开了几个。
 class _WindowCountIcon extends StatelessWidget {
-  const _WindowCountIcon({required this.count, required this.color});
+  const _WindowCountIcon({
+    required this.count,
+    required this.color,
+    this.busy = false,
+  });
 
   final int count;
   final Color color;
+
+  /// 有下载任务在跑：左下角加一个小圆点（0.6.1）。
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -946,6 +1059,20 @@ class _WindowCountIcon extends StatelessWidget {
               ),
             ),
           ),
+          if (busy)
+            Positioned(
+              left: -3,
+              bottom: -3,
+              child: Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: kAccent,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Theme.of(context).canvasColor, width: 1),
+                ),
+              ),
+            ),
         ],
       ),
     );
