@@ -290,10 +290,11 @@ class ContinueCard extends StatelessWidget {
   }
 }
 
-/// 常用功能：4 列图标宫格，六格固定（文件 / 下载 / 历史 / 收藏 / 标签 / 设置）。
+/// 常用功能：一行图标宫格，三格固定（文件 / 下载 / 设置）。
 ///
-/// 与常用站点的分工：这一格全是应用内功能，不依赖网络，也不会因为某个站点挂了
-/// 变成一张破图。站点挪到下一段，由用户从收藏里挑。
+/// 只放「下面没有入口」的三件事——历史与收藏在第三段本来就有，
+/// 再放一格是重复入口（用户明确砍掉的正是这三格）。
+/// 这一格全是应用内功能，不依赖网络，也不会因为某个站点挂了变成一张破图。
 class HomeActionsSection extends StatelessWidget {
   const HomeActionsSection({
     super.key,
@@ -309,9 +310,6 @@ class HomeActionsSection extends StatelessWidget {
   static const Map<HomeActionId, IconData> _icons = <HomeActionId, IconData>{
     HomeActionId.files: Icons.folder_outlined,
     HomeActionId.downloads: Icons.download_outlined,
-    HomeActionId.history: Icons.history,
-    HomeActionId.favorites: Icons.bookmarks_outlined,
-    HomeActionId.tabs: Icons.tab,
     HomeActionId.settings: Icons.settings_outlined,
   };
 
@@ -325,34 +323,25 @@ class HomeActionsSection extends StatelessWidget {
       children: <Widget>[
         Text('常用功能', style: homeSection(paletteOf(context))),
         const SizedBox(height: 12),
-        // 6 格分两行三列？不：一行 3 格太宽，两行 3 列又会让第二行只剩 3 格空一半。
-        // 用 3 列 × 2 行等宽，每格约 100dp，拇指够得到。
-        for (var row = 0; row < 2; row++) ...<Widget>[
-          if (row > 0) const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              for (var col = 0; col < 3; col++) ...<Widget>[
-                if (col > 0) const SizedBox(width: 10),
-                Expanded(
-                  child: Builder(builder: (context) {
-                    final index = row * 3 + col;
-                    if (index >= kHomeActions.length) {
-                      return const SizedBox.shrink();
-                    }
-                    final action = kHomeActions[index];
-                    return _ActionTile(
-                      palette: paletteOf(context),
-                      action: action,
-                      icon: iconOf(action),
-                      onTap: () => onAction(action.id),
-                    );
-                  }),
+        // 一行三格、等宽撑开：只有三格时不排第二行，也就没有「第二行空一半」的问题。
+        // 与常用站点的 4 列宫格分开写，是因为两者格数不同（3 与 4），
+        // 硬套同一个列数会让格子宽窄不一。
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            for (var i = 0; i < kHomeActions.length; i++) ...<Widget>[
+              if (i > 0) const SizedBox(width: 10),
+              Expanded(
+                child: _ActionTile(
+                  palette: paletteOf(context),
+                  action: kHomeActions[i],
+                  icon: iconOf(kHomeActions[i]),
+                  onTap: () => onAction(kHomeActions[i].id),
                 ),
-              ],
+              ),
             ],
-          ),
-        ],
+          ],
+        ),
       ],
     );
   }

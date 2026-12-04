@@ -34,7 +34,6 @@ import '../ui/browser_home_view.dart';
 import '../ui/browser_windows_page.dart';
 import '../ui/download_tasks_page.dart';
 import '../ui/files_tab.dart';
-import '../ui/history_page.dart';
 import '../ui/settings_tab.dart';
 import '../ui/neon_progress_bar.dart';
 import '../ui/variant_picker.dart';
@@ -1404,7 +1403,8 @@ class _BrowserTabState extends State<BrowserTab> {
   /// 进文件页不该把正在播的视频关掉。
   /// 首页「常用功能」的一格：按动作 id 派发（0.7.4）。
   ///
-  /// 六个动作都在应用内，其中文件 / 设置与 ⋮ 菜单共用同一条路。
+  /// 只有三格：文件 / 下载 / 设置——历史与收藏在首页第三段本来就有入口。
+  /// 其中文件 / 设置与 ⋮ 菜单共用同一条路。
   Future<void> _runHomeAction(HomeActionId id) async {
     switch (id) {
       case HomeActionId.files:
@@ -1412,17 +1412,6 @@ class _BrowserTabState extends State<BrowserTab> {
         break;
       case HomeActionId.downloads:
         await _openDownloadTasks();
-        break;
-      case HomeActionId.history:
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(builder: (_) => const HistoryPage()),
-        );
-        break;
-      case HomeActionId.favorites:
-        await _openFavoritesForQuickAccess();
-        break;
-      case HomeActionId.tabs:
-        await _openWindows();
         break;
       case HomeActionId.settings:
         await _openSettings();
