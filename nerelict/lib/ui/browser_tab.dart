@@ -982,6 +982,10 @@ class _BrowserTabState extends State<BrowserTab> {
   void _goHome() {
     // 回首页前先停掉网页里的声音，避免 WebView 移出树后仍在后台播放
     unawaited(_controller.runJavaScript(kPauseWebVideosJs).catchError((_) {}));
+    // 0.7.4：退出网页时把播放器一起收掉——除了小窗。
+    // 小窗本来就是「离开了页面还要继续播」，这里由 `_resetPageData` 里的
+    // `PlayerMode.mini` 判断兜住；浮层 / 全屏继续挂着只会挡住首页。
+    _state.resetPageResources();
     _loadWatchdog?.cancel();
     setState(() {
       _hasPage = false;
@@ -995,19 +999,29 @@ class _BrowserTabState extends State<BrowserTab> {
     });
   }
 
-  /// 系统返回：先回退网页，退无可退时回首页；首页交还给 HomeScreen 处理。
+  /// 系统返回：只在**网页还能后退**时才消费掉返回。
+  ///
+  /// 退无可退时**不**直接回首页，交给上层按顺序处理
+  /// （0.7.4：先关播放器 → 再回首页），否则「网页退到底」与「回到首页」
+  /// 会被并成一步，播放器也跟着被静默关掉，用户失去分步控制。
   ///
   /// 拦截器是全局注册的。0.7.0 起文件 / 设置是 push 在浏览器上面的路由，
   /// 它们的返回由路由自己 pop（PopScope 只在最外层生效），走不到这里；
   /// 所以这里不再判断「当前是不是浏览器页」。
   Future<bool> _handleSystemBack() async {
     if (!_hasPage) return false;
+    // 还能后退：退一页就消费掉这次返回
     if (_canGoBack) {
       await _controller.goBack();
       await _refreshNavState();
-    } else {
-      _goHome();
+      return true;
     }
+    // 已经在网页第一页：回首页。
+    //
+    // 播放器由 `HomeScreen._handleBack` 在上面先关掉（0.7.4 的顺序：
+    // 先关播放器 → 再退网页/回首页），这里不要再关一次，
+    // 否则两个地方各管一半，谁先谁后说不清。
+    _goHome();
     return true;
   }
 
