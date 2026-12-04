@@ -75,6 +75,20 @@ class WindowsState extends ChangeNotifier {
     return changed;
   }
 
+  /// 记下页面声明的站点图标（标签卡片用）。
+  bool setIconUrl(String id, String? iconUrl) {
+    final changed = _registry.setIconUrl(id, iconUrl);
+    if (changed) _changed();
+    return changed;
+  }
+
+  /// 记一次「这个标签刚被用过」。0.7.1 的 LRU 冻结按它挑最久未用的标签。
+  /// 打开与激活已经自动记过，UI 层一般不需要手动调。
+  bool markUsed(String id) => _registry.markUsed(id);
+
+  /// 按「最久未用」排好的标签 id（最久未用的在前）。
+  List<String> get leastRecentlyUsed => _registry.leastRecentlyUsed;
+
   bool setProgress(String id, double progress) {
     final changed = _registry.setProgress(id, progress);
     if (changed) _changed();

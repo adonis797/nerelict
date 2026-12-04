@@ -212,16 +212,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.6.1+40'), 'pubspec 基础版本为 0.6.1 / code 40');
+  check(pubspec.contains('version: 0.7.0+41'), 'pubspec 基础版本为 0.7.0 / code 41');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.6.1 ');
-  final prevEntry = historyText.indexOf('> v0.6.0 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.6.1 插在 0.6.0 之前');
+  final newEntry = historyText.indexOf('> v0.7.0 ');
+  final prevEntry = historyText.indexOf('> v0.6.1 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.0 插在 0.6.1 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -246,7 +246,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.6.1'"), '设置页版本为 0.6.1');
+  check(settingsFile.contains("appVersion = '0.7.0'"), '设置页版本为 0.7.0');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -387,8 +387,15 @@ void main() {
   check(downloadPage.contains('进行中') && downloadPage.contains('已结束'),
       '下载页区分进行中/已结束');
   check(filesTab.contains('_ActiveDownloadsBanner'), '文件页提示进行中的下载');
-  check(mainFile.contains("label: '文件'"), '底部入口改名为文件');
-  check(mainFile.contains('Icons.folder_outlined'), '文件入口使用文件夹图标');
+  // 0.7.0：底部导航去掉，文件入口在首页宫格末尾与右上角 ⋮ 菜单
+  final homeView = read('lib/ui/browser_home_view.dart');
+  final browserForFiles = read('lib/ui/browser_tab.dart');
+  check(homeView.contains("Text(\n              '文件',") &&
+          homeView.contains('Icons.folder_outlined'),
+      '首页宫格末尾有「文件」格（文件夹图标）');
+  check(browserForFiles.contains("label: '文件'") &&
+          browserForFiles.contains('const FilesTab()'),
+      '右上角 ⋮ 菜单也能进文件页');
   check(!mainFile.contains("label: '下载'"), '底部不再保留“下载”入口');
   check(appState.contains('unawaited(refreshLocalFiles())'), '清除任务后重扫文件列表');
 
@@ -513,7 +520,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 39;
+  const int publishedVersionCode = 40;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -524,7 +531,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.6.1', '当前展示版本为 0.6.1');
+  check(semver == '0.7.0', '当前展示版本为 0.7.0');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1026,13 +1033,16 @@ void main() {
   check(trash37.contains('_moveFile') && trash37.contains('from.copy(target)'),
       '跨挂载点时 rename 失败退回「复制 + 删源」（Android 11+ 公共目录与私有目录不同挂载点）');
   check(files37.contains('_applyMoved'), '改名 / 删除后就地回写全盘列表');
-  // 返回键必须先把「页面自己的子状态」问一遍，再切标签：
+  // 返回键必须先把「页面自己的子状态」问一遍：
   // 以前 main.dart 先无条件 setTab(0)，文件页的退多选/退目录永远轮不到。
+  // 0.7.0 起文件 / 设置是路由，子状态退完后由页面自己 pop 回浏览器。
   final main37 = read('lib/main.dart');
   final backIdx = main37.indexOf('await state.handleBack()');
-  final tabIdx = main37.indexOf('state.setTab(0)');
-  check(backIdx > 0 && tabIdx > 0 && backIdx < tabIdx,
-      '返回键先问页面状态，再退回浏览器标签');
+  check(backIdx > 0 && !main37.contains('setTab'),
+      '返回键先问页面状态；没有底部导航可切');
+  check(files37.contains('Navigator.of(context).canPop()') &&
+          files37.contains('Navigator.of(context).pop()'),
+      '文件页子状态退完后 pop 回浏览器');
 
   stdout.writeln('=== 39. 文件索引：补扫下载目录 / 看图 / 装机 ===');
   final scanner39 = read('lib/services/storage_scanner.dart');
@@ -1159,10 +1169,12 @@ void main() {
   check(capCount >= 2, '播放列表/分片与直链两条路都接了代取重试');
   check(files37.contains('if (!file.isDir) parts.add(file.sizeText)'),
       '目录行不显示大小');
-  // 拦截器全局注册，必须各自判断「我是不是当前页」，否则会互相抢返回
-  check(files37.contains('_app.tabIndex != 1'), '文件页只在自己那页处理返回');
-  check(read('lib/ui/browser_tab.dart').contains('_state.tabIndex != 0'),
-      '浏览器页只在自己那页处理返回');
+  // 拦截器全局注册，必须各自判断「我是不是当前页」，否则会互相抢返回。
+  // 0.7.0 起没有 tabIndex：文件页按「路由是不是当前页」判断，浏览器页只剩它一层。
+  check(files37.contains("ModalRoute.of(context)?.isCurrent != true"),
+      '文件页只在自己是当前路由时处理返回');
+  check(!read('lib/ui/browser_tab.dart').contains('tabIndex'),
+      '浏览器页不再判断 tabIndex（它就是最底层）');
 
   // 下载被 Cloudflare 挡下的两层原因：Cookie 读不到（可能 HttpOnly）与请求特征不像浏览器。
   // 方案见 docs/download-auth-and-challenge.md，这里锁住「实现别走偏」：
@@ -1375,38 +1387,40 @@ void main() {
   // 旧首页有两个输入框（地址栏 + 首屏搜索卡）、三张同款白卡、两块零信息量的
   // 空状态，首屏 5 个区块要滚动才能看完。改版把地址栏在首页收起，其余内容
   // 收成「继续上次 / 常用站点 / 分段内容区」三段。
-  final homeTab = read('lib/ui/browser_tab.dart');
-  check(homeTab.contains('_hasPage ? _buildUrlBar(p) : _buildHomeHeader(p)'),
+  // 0.7.0：首页组件搬进 `browser_home_view.dart`，主界面与每个标签共用同一份
+  final homeTab = read('lib/ui/browser_home_view.dart');
+  final browserHome = read('lib/ui/browser_tab.dart');
+  check(browserHome.contains('_hasPage ? _buildUrlBar(p) : _buildHomeHeader(p)'),
       '首页收起地址栏：整页只剩搜索框一个输入焦点');
-  check(homeTab.contains("'Nerelict'") &&
-          homeTab.contains('fontSize: 17') &&
-          homeTab.contains('fontWeight: FontWeight.w700'),
+  check(browserHome.contains("'Nerelict'") &&
+          browserHome.contains('fontSize: 17') &&
+          browserHome.contains('fontWeight: FontWeight.w700'),
       '首页标题栏只留品牌与右侧动作');
-  check(homeTab.contains('class _ContinueCard') &&
+  check(homeTab.contains('class ContinueCard') &&
           homeTab.contains('继续上次 ·'),
       '首屏有「继续上次」，回访不用翻到第三屏');
-  final continueIndex = homeTab.indexOf('class _ContinueCard');
-  final startPageAt = homeTab.indexOf('class _StartPage');
+  final continueIndex = homeTab.indexOf('class ContinueCard');
+  final startPageAt = homeTab.indexOf('class BrowserHomeView');
   check(startPageAt >= 0 && continueIndex > startPageAt,
       '继续上次卡属于起始页，不进网页视图');
   check(
       homeTab.contains(
           "const labels = <String>['快速访问', '收藏', '历史'];"),
       '三组并列区块合并成一个分段控件');
-  check(homeTab.contains('class _Segment') &&
+  check(homeTab.contains('class HomeSegment') &&
           homeTab.contains('AnimatedContainer'),
       '分段控件有选中态（主色淡底 + 主色文字）');
   check(
-      homeTab.contains('class _ShortcutSection') &&
-          homeTab.contains('class _ShortcutTile') &&
+      homeTab.contains('class ShortcutSection') &&
+          homeTab.contains('class ShortcutTile') &&
           homeTab.contains('width: 46'),
       '常用站点从 chip 改成 4 列图标宫格，单格点击目标约 90×70');
-  check(homeTab.contains('class _DashedHint') &&
-          homeTab.contains('class _DashedBorderPainter'),
+  check(homeTab.contains('class DashedHint') &&
+          homeTab.contains('class DashedBorderPainter'),
       '空状态改成虚线细条，不再和真实内容卡长得一样');
-  check(homeTab.contains('_kHomePad = 20') &&
-          homeTab.contains('_kHomeGap = 22') &&
-          homeTab.contains('_kHomeRadius = 14'),
+  check(homeTab.contains('kHomePad = 20') &&
+          homeTab.contains('kHomeGap = 22') &&
+          homeTab.contains('kHomeRadius = 14'),
       '页面边距 / 区块间距 / 圆角收敛到唯一一组常量');
   check(homeTab.contains('fontSize: 15') &&
           homeTab.contains('fontSize: 12.5') &&
@@ -1421,9 +1435,13 @@ void main() {
   check(!homeTab.contains('_WindowsEntryCard') &&
           !homeTab.contains('_QuickChip'),
       '旧的通栏入口卡与 chip 组件已删除');
-  check(homeTab.contains('class _HomeContent') &&
+  check(homeTab.contains('class HomeContent') &&
           homeTab.contains('class _HomeContentState'),
       '首页内容区是独立组件，分段状态自持');
+  // 0.7.0：主界面与标签页用的是同一个组件，不会再各改各的
+  check(browserHome.contains('BrowserHomeView(') &&
+          read('lib/ui/browser_windows_page.dart').contains('BrowserHomeView('),
+      '主界面与每个标签共用同一张首页');
 
   final homeSearch = read('lib/ui/widgets/home_search_box.dart');
   check(homeSearch.contains('height: 52') && homeSearch.contains('width: 40'),
@@ -1725,8 +1743,8 @@ void main() {
   check(browser.contains('_pushWindows(url)'),
       '主界面点 _blank 直接把地址带进多窗口页（真的开窗，不再同页跳转）');
   check(windowsUi.contains('op.message') &&
-      windowsUi.contains('无法打开新窗口'),
-      '多窗口页在窗口满 / 开窗失败时提示，不静默失败');
+      windowsUi.contains('无法打开新标签'),
+      '标签页在标签满 / 开标签失败时提示，不静默失败');
 
   check(windowsUi.contains('BrowserSession.attach'),
       '多窗口每个窗口一份 session');
@@ -1777,15 +1795,17 @@ void main() {
       browser.contains("if (!_hasPage) return;"),
       '进多窗口页之前先暂停主界面网页媒体');
 
-  // 返回确认：只有 ≥2 个窗口时问，单个窗口直接返回
+  // 返回：0.6.1 是「≥2 个窗口要确认」，0.7.0 改成「离开不关标签，只有全部关闭才确认」
   check(windowsUi.contains('PopScope') &&
       windowsUi.contains('onPopInvokedWithResult: (didPop, _)'),
-      '多窗口页接管系统返回');
-  check(windowsUi.contains('if (count < 2) {') &&
-      windowsUi.contains('关闭全部 \$count 个标签？'),
-      '≥2 个窗口才确认，单个窗口直接返回');
-  check(windowsUi.contains('onPressed: _requestExit'),
-      '左上角箭头与系统返回走同一个出口');
+      '标签页接管系统返回');
+  check(windowsUi.contains('unawaited(_leaveTabs())') &&
+      windowsUi.contains('onPressed: _leaveTabs'),
+      '系统返回与左上角箭头都走「离开标签页」，标签保留');
+  check(windowsUi.contains('_confirmCloseAll') &&
+      windowsUi.contains('将关闭') &&
+      windowsUi.contains('页面与进度不会保留'),
+      '只有「关闭全部标签」才二次确认');
   check(!windowsUi.contains('maybePop'),
       '不再用会绕过确认的 maybePop');
 
@@ -1799,10 +1819,10 @@ void main() {
   check(downloadPage061.contains('class DownloadTasksPage'),
       '下载页仍是任务队列的唯一实现（多窗口只是多一个入口）');
 
-  // 首页窗口按钮的角标位：读不到 WindowsState 时只显示图标
-  check(browser.contains('context.select<WindowsState?, int>((s) => s?.count ?? 0)') &&
+  // 首页窗口按钮的角标：0.6.1 只接了位置，0.7.0 状态提升后读真实标签数
+  check(browser.contains('context.select<WindowsState, int>((s) => s.count)') &&
       browser.contains('isLabelVisible: windowCount > 0'),
-      '首页窗口按钮带数量角标位，0 个时只显示图标');
+      '首页窗口按钮显示真实标签数，0 个时只显示图标');
 
   // README：0.6.0 推翻的两句不能再回来，满额描述与代码一致
   check(!readme061.contains('不注入嗅探') && !readme061.contains('轻量浏览上下文'),
@@ -1811,6 +1831,96 @@ void main() {
       'README 不再写 window.open 不开新窗口');
   check(readme061.contains('拒绝新建') && readme061.contains('请先关闭一个'),
       'README 的满额描述与代码一致（拒绝新建并提示）');
+
+  stdout.writeln('=== 44. 0.7.0 浏览器化（去底部导航 / 统一首页 / 标签页）===');
+  final main070 = read('lib/main.dart');
+  final home070 = read('lib/ui/browser_home_view.dart');
+  final tabs070 = read('lib/ui/browser_windows_page.dart');
+  final grid070 = read('lib/ui/tab_grid.dart');
+  final browser070 = read('lib/ui/browser_tab.dart');
+  final registry070 = read('lib/state/window_registry.dart');
+  final model070 = read('lib/models/browser_window.dart');
+  final files070 = read('lib/ui/files_tab.dart');
+  final thumbsDoc = read('docs/tab-thumbnails.md');
+
+  // 去掉底部导航：单页浏览器，小窗与面板的避让不再按 62dp
+  check(!main070.contains('NavigationBar') && !main070.contains('IndexedStack'),
+      'main.dart 不再有底部导航与三页 IndexedStack');
+  check(main070.contains('static const double _navBarHeight = 0;'),
+      '小窗 / 面板的底部避让不再留 62dp（只避系统手势条）');
+  check(main070.contains('bottom: media.padding.bottom +'),
+      '悬停提示的底部位置加上手势条高度');
+  check(!read('lib/state/app_state.dart').contains('int get tabIndex') &&
+      !read('lib/state/app_state.dart').contains('void setTab'),
+      'AppState 不再有 tabIndex / setTab（没有标签可切）');
+
+  // 文件与设置改为路由
+  check(files070.contains('class FilesTab') &&
+      browser070.contains("MaterialPageRoute<void>(builder: (_) => const FilesTab())"),
+      '文件页是 push 出来的路由');
+  check(browser070.contains('const SettingsTab()') &&
+      browser070.contains("label: '设置'"),
+      '设置从右上角 ⋮ 进');
+  check(files070.contains('Navigator.of(context).maybePop()'),
+      '文件页空态的「去浏览器」改成 pop');
+  check(read('lib/ui/download_tasks_page.dart').contains('Navigator.of(context).maybePop()'),
+      '下载页空态的「去浏览器」改成 pop');
+
+  // 统一首页
+  check(home070.contains('class BrowserHomeView') &&
+      home070.contains('class ContinueCard') &&
+      home070.contains('class ShortcutSection') &&
+      home070.contains('class HomeContent'),
+      '首页四段都在共用组件里');
+  check(home070.contains('class _FilesTile') && home070.contains('onOpenFiles'),
+      '宫格末尾固定一格「文件」');
+  check(!tabs070.contains('_WindowHomeView'),
+      '标签页不再有自己那套只有搜索框的首页');
+
+  // 标签状态提升
+  check(main070.contains('ChangeNotifierProvider(create: (_) => WindowsState())'),
+      'WindowsState 提到应用级');
+  check(!tabs070.contains('ChangeNotifierProvider<WindowsState>'),
+      '标签页不再自建 WindowsState');
+  check(tabs070.contains('if (_windows.count == 0)'),
+      '进入标签页时只在没有标签时才新建（不每次多开一个）');
+  check(tabs070.contains('Future<void> _leaveTabs()') &&
+      !tabs070.contains('关闭全部 \$count 个标签？'),
+      '离开标签页不关标签');
+
+  // 标签页按 Chrome 重排
+  check(grid070.contains('class TabGridView') &&
+      grid070.contains("hintText: '搜索标签页'") &&
+      grid070.contains('crossAxisCount: 2'),
+      '顶部动作行 + 搜索框 + 2 列网格');
+  check(grid070.contains('切换为列表') && grid070.contains('切换为网格'),
+      '网格 / 列表可切换');
+  check(grid070.contains('class _TabCard') && grid070.contains('class _TabRow'),
+      '卡片与列表两种形态');
+  check(grid070.contains('RawImage(') && grid070.contains('class _TabPreview'),
+      '内容区优先缩略图，取不到退化成主色首字');
+  check(grid070.contains('onNew: full ? null : widget.onNew') &&
+      grid070.contains('请先关闭一个'),
+      '达到上限时「+」禁用并说明原因，不静默失败');
+  check(tabs070.contains('captureThumbnail') && tabs070.contains('RepaintBoundary('),
+      '切走标签时截一张快照给总览卡片');
+
+  // 缩略图可行性有结论，且没有为此新增原生通道
+  check(thumbsDoc.contains('RepaintBoundary.toImage()') && thumbsDoc.contains('可用'),
+      '缩略图可行性结论写在 docs/tab-thumbnails.md');
+  check(!read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt')
+          .contains('PixelCopy'),
+      'toImage 可用，不新增原生 PixelCopy 通道');
+
+  // 模型与注册表
+  check(model070.contains('final String? iconUrl') &&
+      model070.contains("'iconUrl': iconUrl"),
+      '标签快照带站点图标');
+  check(registry070.contains('bool markUsed(String id)') &&
+      registry070.contains('List<String> get leastRecentlyUsed'),
+      '注册表记使用顺序（为 0.7.1 的 LRU 冻结预留）');
+  check(registry070.contains('static const int maxWindows = 5'),
+      '本版不放开容量，仍是 5 个');
 
   stdout.writeln();
   if (failures.isEmpty) {

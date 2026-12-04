@@ -747,26 +747,15 @@ class AppState extends ChangeNotifier {
     return false;
   }
 
-  /// 底部导航当前页：播放器下载后可以直接切到「下载」
-  int _tabIndex = 0;
-  int get tabIndex => _tabIndex;
-
-  void setTab(int index) {
-    if (index < 0 || index > 2 || _tabIndex == index) return;
-    final leavingBrowser = _tabIndex == 0 && index != 0;
-    logD(
-        'Tab',
-        '$_tabIndex -> $index (mode=${_playerMode.name}, '
-            'player=${_player != null})');
-    _tabIndex = index;
-    if (leavingBrowser) {
-      // 浮层 / 全屏 / 迷你播放器都挂在全局 _PlayerLayer 上，与浏览器页是否
-      // 可见无关。切页只清本页嗅探数据，播放会话与进度必须保留，
-      // 否则从浏览器切到「文件 / 设置」会把正在播放的视频直接销毁。
-      resetPageResources(keepPlayer: true);
-      return;
-    }
-    notifyListeners();
+  /// 离开浏览器去别的页面（文件 / 设置 / 标签页）之前调用。
+  ///
+  /// 0.7.0 起没有底部导航，文件与设置是 push 出来的路由：浮层 / 全屏 / 迷你播放器
+  /// 都挂在全局 `_PlayerLayer` 上，与浏览器是否可见无关，所以离开时只清本页嗅探数据，
+  /// 播放会话与进度必须保留——否则从浏览器进文件页会把正在播放的视频直接销毁。
+  void enterSubPage() {
+    logD('Page', 'enter sub page (mode=${_playerMode.name}, '
+        'player=${_player != null})');
+    resetPageResources(keepPlayer: true);
   }
 
   /// 选中某个资源（播放 / 统一下载前调用），离开页面时自动清空

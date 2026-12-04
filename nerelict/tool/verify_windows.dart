@@ -218,8 +218,11 @@ void main() {
       '多窗口不注入嗅探脚本，避免全局单例串扰');
   check(page.contains('_windows.openBlank()') && !page.contains('_showNewWindowDialog'),
       '新建窗口直接落在首页，不再先弹「输入网址」对话框');
-  check(page.contains('_WindowHomeView'), '空白窗口显示原生首页（搜索框 + 常用站点）');
-  check(page.contains('_showWindowManager'), '窗口列表以卡片总览呈现');
+  check(page.contains('BrowserHomeView('),
+      '空白标签显示与主界面同一张首页（0.7.0 抽成共用组件）');
+  check(read('lib/ui/tab_grid.dart').contains('class TabGridView') &&
+      page.contains('TabGridView('),
+      '标签列表是整页网格（0.7.0，不再是底部弹窗）');
   check(page.contains("case 'home':") || page.contains('_goHomeActive'),
       '能把窗口退回首页');
   check(page.contains('_isBlank'), 'about:blank 不写回窗口地址，首页状态不被覆盖');
