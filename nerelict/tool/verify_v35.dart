@@ -212,16 +212,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.0+41'), 'pubspec 基础版本为 0.7.0 / code 41');
+  check(pubspec.contains('version: 0.7.1+42'), 'pubspec 基础版本为 0.7.1 / code 42');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.0 ');
-  final prevEntry = historyText.indexOf('> v0.6.1 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.0 插在 0.6.1 之前');
+  final newEntry = historyText.indexOf('> v0.7.1 ');
+  final prevEntry = historyText.indexOf('> v0.7.0 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.1 插在 0.7.0 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -246,7 +246,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.0'"), '设置页版本为 0.7.0');
+  check(settingsFile.contains("appVersion = '0.7.1'"), '设置页版本为 0.7.1');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -520,7 +520,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 40;
+  const int publishedVersionCode = 41;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -531,7 +531,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.0', '当前展示版本为 0.7.0');
+  check(semver == '0.7.1', '当前展示版本为 0.7.1');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1900,7 +1900,7 @@ void main() {
   check(grid070.contains('RawImage(') && grid070.contains('class _TabPreview'),
       '内容区优先缩略图，取不到退化成主色首字');
   check(grid070.contains('onNew: full ? null : widget.onNew') &&
-      grid070.contains('请先关闭一个'),
+      grid070.contains('tabLimitMessage()'),
       '达到上限时「+」禁用并说明原因，不静默失败');
   check(tabs070.contains('captureThumbnail') && tabs070.contains('RepaintBoundary('),
       '切走标签时截一张快照给总览卡片');
@@ -1919,8 +1919,71 @@ void main() {
   check(registry070.contains('bool markUsed(String id)') &&
       registry070.contains('List<String> get leastRecentlyUsed'),
       '注册表记使用顺序（为 0.7.1 的 LRU 冻结预留）');
-  check(registry070.contains('static const int maxWindows = 5'),
-      '本版不放开容量，仍是 5 个');
+  check(registry070.contains('static const int maxWindows = maxTabs'),
+      '标签总数上限改为取 tab_freeze 的 maxTabs（0.7.1 放到 20）');
+
+  stdout.writeln('=== 45. 0.7.1 容量：20 个标签，按需冻结 ===');
+  final freeze070 = read('lib/services/tab_freeze.dart');
+  final registry071 = read('lib/state/window_registry.dart');
+  final model071 = read('lib/models/browser_window.dart');
+  final tabs071 = read('lib/ui/browser_windows_page.dart');
+  final grid071 = read('lib/ui/tab_grid.dart');
+  final readme071 = read('README.md');
+
+  check(freeze070.contains('const int maxTabs = 20') &&
+      freeze070.contains('const int maxLive = 5'),
+      '容量常量：20 个标签、5 个活的');
+  check(freeze070.contains('FreezePlan planFreeze(') &&
+      freeze070.contains('protectedIds'),
+      '冻结策略是纯函数，且能跳过被保护的标签');
+  check(freeze070.contains('class FreezePlan') && freeze070.contains('allowed'),
+      '能报告「全都在用时不允许再占活位」');
+
+  check(registry071.contains('static const int maxWindows = maxTabs'),
+      '标签总数上限取 maxTabs');
+  check(registry071.contains('static const int maxLiveTabs = maxLive'),
+      '活的 WebView 上限取 maxLive');
+  check(registry071.contains('int get liveCount') &&
+      registry071.contains('List<String> get liveIdsLeastRecentlyUsed'),
+      '注册表能报活的标签数与它们的 LRU 顺序');
+  check(registry071.contains('bool markFrozen(') &&
+      registry071.contains('bool markLive('),
+      '冻结 / 唤醒是快照上的状态切换');
+  check(registry071.contains('bool setScrollY(') &&
+      registry071.contains('y < 0) return false'),
+      '滚动位置可记可读，负数是取错值不是「到顶部」');
+
+  check(model071.contains('enum TabState') &&
+      model071.contains('bool get isFrozen'),
+      '标签快照带 frozen 状态');
+  check(model071.contains('final double scrollY'),
+      '标签快照带滚动位置');
+
+  check(tabs071.contains('windows.where((w) => !w.isFrozen)'),
+      'IndexedStack 只装活着的标签（冻结的不在树上）');
+  check(tabs071.contains('Future<void> _freezeTab(String id)') &&
+      tabs071.contains('_windows.markFrozen(id)'),
+      '冻结 = 标状态 + 卸载 controller');
+  check(tabs071.contains('void _wakeTab(String id)') &&
+      tabs071.contains('_windows.markLive(id)'),
+      '唤醒 = 标活，由 view 重建并 reload');
+  check(tabs071.contains('Future<void> _freezeOverflow()'),
+      '建 / 切之后按 LRU 把超额的冻掉');
+  check(tabs071.contains('w.loading || _isPlaying(w.id)'),
+      '正在加载或正在播放的标签不冻');
+  check(tabs071.contains('window.scrollY') &&
+      tabs071.contains('window.scrollTo(0,'),
+      '唤醒后滚回切走时的位置');
+
+  check(grid071.contains('kFrozenLabel') && grid071.contains('Opacity('),
+      '冻结卡片降饱和并标「已暂停」');
+  check(grid071.contains('tabLimitMessage()'),
+      '上限文案取统一函数，不写死数字');
+
+  check(readme071.contains('20') && readme071.contains('已暂停'),
+      'README 写明 20 个标签与「已暂停」');
+  check(readme071.contains('reload') || readme071.contains('重新加载'),
+      'README 写明唤醒必然 reload');
 
   stdout.writeln();
   if (failures.isEmpty) {

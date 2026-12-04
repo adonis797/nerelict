@@ -6,6 +6,18 @@
 /// 不进模型，避免把平台对象带进可测试的状态层。
 library;
 
+/// 标签是否还持有 WebView。
+///
+/// 0.7.1：标签数上限 20，同时「活」的只有 5 个；其余冻结——快照还在，
+/// 但 WebView 被卸载了，点它要重新加载（见 `lib/services/tab_freeze.dart`）。
+enum TabState {
+  /// 持有 WebView，切换过去是即时的。
+  live,
+
+  /// 已冻结：只留快照，唤醒时要 reload。
+  frozen,
+}
+
 /// 窗口当前所处的阶段。
 enum WindowPhase {
   /// 刚创建、还没有加载任何地址。
@@ -139,6 +151,8 @@ class BrowserWindow {
     this.canGoForward = false,
     this.error,
     this.iconUrl,
+    this.tabState = TabState.live,
+    this.scrollY = 0,
   });
 
   final String id;
@@ -161,6 +175,15 @@ class BrowserWindow {
   /// 页面声明的站点图标（`<link rel="icon">` 等），标签卡片用；取不到时卡片退化成
   /// 「站点主色 + 首字」。0.7.0 新增。
   final String? iconUrl;
+
+  /// 是否还持有 WebView（0.7.1）。
+  final TabState tabState;
+
+  /// 切走时的页面滚动位置，唤醒后滚回去。0 表示顶部或没记过。
+  final double scrollY;
+
+  /// 冻结标签：WebView 已卸载，点它要 reload。
+  bool get isFrozen => tabState == TabState.frozen;
 
   /// 是不是停在首页（新窗口，或点了「首页」）。
   ///
@@ -193,6 +216,8 @@ class BrowserWindow {
     bool? canGoForward,
     Object? error = _kUnset,
     Object? iconUrl = _kUnset,
+    TabState? tabState,
+    double? scrollY,
   }) {
     return BrowserWindow(
       id: id ?? this.id,
@@ -206,6 +231,8 @@ class BrowserWindow {
       canGoForward: canGoForward ?? this.canGoForward,
       error: identical(error, _kUnset) ? this.error : error as String?,
       iconUrl: identical(iconUrl, _kUnset) ? this.iconUrl : iconUrl as String?,
+      tabState: tabState ?? this.tabState,
+      scrollY: scrollY ?? this.scrollY,
     );
   }
 
@@ -221,6 +248,8 @@ class BrowserWindow {
         'canGoForward': canGoForward,
         'error': error,
         'iconUrl': iconUrl,
+        'tabState': tabState.index,
+        'scrollY': scrollY,
       };
 
   factory BrowserWindow.fromJson(Map<String, Object?> json) {
@@ -241,7 +270,16 @@ class BrowserWindow {
       canGoForward: json['canGoForward'] as bool? ?? false,
       error: json['error'] as String?,
       iconUrl: json['iconUrl'] as String?,
+      tabState: _tabStateFromJson(json['tabState']),
+      scrollY: (json['scrollY'] as num?)?.toDouble() ?? 0,
     );
+  }
+
+  static TabState _tabStateFromJson(Object? raw) {
+    if (raw is! int || raw < 0 || raw >= TabState.values.length) {
+      return TabState.live;
+    }
+    return TabState.values[raw];
   }
 
   /// 区分「不传这个参数」与「传 null 清空该字段」。

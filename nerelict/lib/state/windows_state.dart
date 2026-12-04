@@ -82,6 +82,33 @@ class WindowsState extends ChangeNotifier {
     return changed;
   }
 
+  /// 标记冻结 / 唤醒（0.7.1）。标签本身还在，只是 WebView 被卸载 / 重建了。
+  bool markFrozen(String id) {
+    final changed = _registry.markFrozen(id);
+    if (changed) _changed();
+    return changed;
+  }
+
+  bool markLive(String id) {
+    final changed = _registry.markLive(id);
+    if (changed) _changed();
+    return changed;
+  }
+
+  /// 记下滚动位置，唤醒后滚回去。
+  bool setScrollY(String id, double y) {
+    final changed = _registry.setScrollY(id, y);
+    if (changed) _changed();
+    return changed;
+  }
+
+  /// 当前持有 WebView 的标签数。
+  int get liveCount => _registry.liveCount;
+
+  /// 活的标签 id，按最久未用在前（冻结策略的输入）。
+  List<String> get liveIdsLeastRecentlyUsed =>
+      _registry.liveIdsLeastRecentlyUsed;
+
   /// 记一次「这个标签刚被用过」。0.7.1 的 LRU 冻结按它挑最久未用的标签。
   /// 打开与激活已经自动记过，UI 层一般不需要手动调。
   bool markUsed(String id) => _registry.markUsed(id);

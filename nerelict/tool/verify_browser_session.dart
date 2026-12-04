@@ -128,12 +128,15 @@ void main() {
   for (var i = 2; i <= WindowRegistry.maxWindows; i++) {
     registry.open('https://site.test/p$i.html');
   }
-  check(registry.count == WindowRegistry.maxWindows, '开到 5 个');
+  check(registry.count == WindowRegistry.maxWindows,
+      '开满 ${WindowRegistry.maxWindows} 个');
   final overflow = registry.open('https://site.test/overflow.html');
-  check(!overflow.ok, '第 6 个开不出来');
-  check(overflow.message != null && overflow.message!.contains('5'),
-      '给出「最多 5 个」的提示文案（调用方据此 toast，不静默失败）');
-  check(registry.count == WindowRegistry.maxWindows, '窗口数没有越过上限');
+  check(!overflow.ok, '第 ${WindowRegistry.maxWindows + 1} 个开不出来');
+  check(
+      overflow.message != null &&
+          overflow.message!.contains('${WindowRegistry.maxWindows}'),
+      '提示文案带上限数字（调用方据此 toast，不静默失败）');
+  check(registry.count == WindowRegistry.maxWindows, '标签数没有越过上限');
   final reuseAtFull = registry.open('https://site.test/a.html');
   check(reuseAtFull.ok && reuseAtFull.reused,
       '满额时同址仍只复用，不再多开');

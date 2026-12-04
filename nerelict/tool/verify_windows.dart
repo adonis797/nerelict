@@ -131,11 +131,13 @@ void main() {
   check(r.closeAll().isEmpty, '空注册表 closeAll 幂等');
   check(r.releasedIds.length >= 4, '所有窗口都有释放记录');
 
-  stdout.writeln('=== 6. 窗口数量上限 ===');
+  stdout.writeln('=== 6. 标签数量上限 ===');
   final full = WindowRegistry();
   for (var i = 0; i < WindowRegistry.maxWindows; i++) {
-    check(full.open('https://s$i.example/').ok, '第 ${i + 1} 个窗口可创建');
+    full.open('https://s$i.example/');
   }
+  check(full.count == WindowRegistry.maxWindows,
+      '可创建 ${WindowRegistry.maxWindows} 个标签');
   check(full.isFull, '达到上限后 isFull 为真');
   final overflow = full.open('https://overflow.example/');
   check(!overflow.ok, '超过上限拒绝创建');
@@ -239,9 +241,8 @@ void main() {
           tab.contains('onPressed: _openWindows'),
       '首页把多窗口入口收进标题栏，不再占一张通栏卡压首屏');
   check(
-      tab.contains('WindowRegistry.maxWindows') &&
-          !tab.contains('_WindowsEntryCard'),
-      '标题栏提示的上限取自 WindowRegistry，首页不再有第二张多窗口卡');
+      tab.contains('maxTabs') && !tab.contains('_WindowsEntryCard'),
+      '标题栏提示的上限取自 tab_freeze（0.7.1 放到 20），首页不再有第二张入口卡');
   check(!registrySrc.contains("import 'package:flutter") &&
           !modelSrc.contains("import 'package:flutter"),
       '状态层与模型层保持纯 Dart，可被 dart run 直接测试');

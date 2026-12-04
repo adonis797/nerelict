@@ -41,6 +41,7 @@ import '../services/click_sniff.dart';
 import '../services/player_probe_js.dart';
 import '../services/session_policy.dart';
 import '../services/sniff_store.dart';
+import '../services/tab_freeze.dart';
 import '../state/app_state.dart';
 import '../state/history_state.dart';
 import '../state/settings_state.dart';
@@ -111,6 +112,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   final Map<String, Future<ui.Image?> Function()> _capturers =
       <String, Future<ui.Image?> Function()>{};
 
+  /// 标签 id → 读取页面滚动位置的方法（冻结 / 切走时记一次）。
+  final Map<String, Future<double?> Function()> _scrollReaders =
+      <String, Future<double?> Function()>{};
+
+  /// 标签 id → 唤醒后要滚回的位置。view 重建时取走，只消费一次。
+  final Map<String, double> _restoreScroll = <String, double>{};
+
+
   @override
   void initState() {
     super.initState();
@@ -154,6 +163,95 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _pauseWindowMedia(previous);
     // 离开的标签留一张快照给总览卡片（异步，不阻塞切换）
     unawaited(_captureThumbnail(previous));
+    // 记下滚动位置：冻结后唤醒要滚回去，切换回来也用得上
+    unawaited(_rememberScrollY(previous));
+    // 新增的活标签（唤醒）之后，可能已经超过 5 个活的：把最久未用的冻掉
+    unawaited(_freezeOverflow());
+  }
+
+  /// 向标签 view 读一次滚动位置，写进快照。
+  Future<void> _rememberScrollY(String id) async {
+    final read = _scrollReaders[id];
+    if (read == null) return;
+    final y = await read();
+    if (!mounted || y == null || _windows.byId(id) == null) return;
+    _windows.setScrollY(id, y);
+  }
+
+  /// 让「活的」回到不超过 [maxLive] 个：最久未用的先冻。
+  ///
+  /// 正在播放 / 正在加载 / 当前活动的标签不冻——冻掉一个正在出声的标签，
+  /// 就是用户听着听着突然断掉。
+  /// 同一时刻只跑一轮：新建标签会同时触发「活动标签变化」与「建完检查」两条路径，
+  /// 不加这把锁就会对同一个标签冻两次（日志重复、卸载重入）。
+  Future<void> _freezeOverflow() async {
+    if (_disposed || _freezing) return;
+    _freezing = true;
+    try {
+      await _freezeOverflowOnce();
+    } finally {
+      _freezing = false;
+    }
+  }
+
+  Future<void> _freezeOverflowOnce() async {
+    if (_disposed) return;
+    final live = _windows.liveIdsLeastRecentlyUsed;
+    if (live.length <= maxLive) return;
+    final protected = <String>{
+      if (_windows.activeId != null) _windows.activeId!,
+      for (final w in _windows.windows)
+        if (w.loading || _isPlaying(w.id)) w.id,
+    };
+    final plan = planFreeze(
+      liveIds: live,
+      protectedIds: protected,
+      incoming: 0,
+    );
+    for (final id in plan.toFreeze) {
+      await _freezeTab(id);
+    }
+  }
+
+  /// 这个标签是不是正在播东西（网页媒体或 Nerelict 浮层）。
+  bool _isPlaying(String id) {
+    final app = context.read<AppState>();
+    final player = app.player;
+    if (player == null) return false;
+    // 浮层播放器只有一个：它的 referer 指向哪个标签，就是哪个标签在放
+    final w = _windows.byId(id);
+    return w?.url != null && player.referer == w!.url;
+  }
+
+  /// 冻结一个标签：卸掉 WebView，快照留下。
+  ///
+  /// 与关闭标签走同一条卸载路径（[`_releaseController`]），区别只在
+  /// 「标签还在不在」——所以不能复用 `_closeWindow`。
+  Future<void> _freezeTab(String id) async {
+    if (_disposed || _windows.byId(id)?.isFrozen != false) return;
+    // 先记滚动位置，再卸页面；卸完就读不到了
+    await _rememberScrollY(id);
+    _windows.markFrozen(id);
+    final controller = _controllers.remove(id);
+    if (controller != null) await _releaseController(controller);
+    final session = _sessions.remove(id);
+    session?.dispose();
+    _capturers.remove(id);
+    logD('Tabs', 'frozen $id (live=${_windows.liveCount})');
+    if (mounted) setState(() {});
+  }
+
+  /// 唤醒一个冻结的标签：重建 controller 与 session，reload 后滚回原位。
+  ///
+  /// 顺序是「先标活、再让 view 重建」：`_alive` 守卫与 `_windows.byId` 都读快照，
+  /// 先标活才不会把重建过程中的回调当成「标签已关闭」丢掉。
+  void _wakeTab(String id) {
+    final w = _windows.byId(id);
+    if (w == null || !w.isFrozen) return;
+    if (w.scrollY > 0) _restoreScroll[id] = w.scrollY;
+    _windows.markLive(id);
+    logD('Tabs', 'wake $id url=${w.url}');
+    if (mounted) setState(() {});
   }
 
   /// 向标签 view 要一张缩略图；取不到就把旧的那张清掉，让卡片走降级。
@@ -462,14 +560,19 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     final active = state.active;
     _syncUrlBar(active);
 
+    // 0.7.1：IndexedStack 只装**活着的**标签。冻结的标签没有 WebView，
+    // 也就不该出现在这棵树上——这正是把「标签数」与「活的 WebView 数」解耦的地方。
+    final liveTabs = windows.where((w) => !w.isFrozen).toList();
     final children = <Widget>[
-      for (final w in windows)
+      for (final w in liveTabs)
         BrowserWindowView(
           // key 必须按标签 id：IndexedStack 按位置复用 child，移除中间一个标签时
           // 没有 key 会把旧标签的 State / controller 错配到新标签上
           key: ValueKey<String>('browser-window-${w.id}'),
           windowId: w.id,
           initialUrl: w.url,
+          // 唤醒后要滚回切走时的位置（只消费一次）
+          restoreScrollY: _restoreScroll.remove(w.id),
           onControllerReady: _onControllerReady,
           onControllerReleased: _onControllerReleased,
           onSessionReady: _onSessionReady,
@@ -478,12 +581,17 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           },
           onCaptureReady: (id, capture) => _capturers[id] = capture,
           onCaptureGone: _capturers.remove,
+          onScrollReaderReady: (id, read) => _scrollReaders[id] = read,
+          onScrollReaderGone: _scrollReaders.remove,
         ),
     ];
-    final index = state.activeIndex;
-    final stackIndex = index < 0
+    // 活动标签在「活列表」里的下标；活动标签本身被冻结时回到 0，
+    // 由下面的唤醒流程把它救回来。
+    final stackIndex = active == null
         ? 0
-        : (index < children.length ? index : children.length - 1);
+        : liveTabs
+            .indexWhere((w) => w.id == active.id)
+            .clamp(0, children.isEmpty ? 0 : children.length - 1);
     final showHome = active != null && active.isHome;
 
     return PopScope(
@@ -507,10 +615,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                   for (final entry in _sessions.entries)
                     entry.key: entry.value.store.count,
                 },
-                onOpen: (id) {
-                  setState(() => _showGrid = false);
-                  _windows.activate(id);
-                },
+                onOpen: _openTab,
                 onClose: _closeWindow,
                 onNew: () {
                   setState(() => _showGrid = false);
@@ -894,6 +999,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     }
     // 在某个标签里导航：它本来就是「进入的标签」，离开的标签由
     // `_onActiveWindowChanged` 统一停声。
+    _wakeTab(id);
     _windows.activate(id);
     _windows.markStarted(id, url);
     unawaited(_performLoad(id, controller, uri));
@@ -929,6 +1035,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         return;
       }
       _urlCtrl.clear();
+      _afterOpenTab();
       return;
     }
     final parsed = normalizeWindowInput(raw);
@@ -941,6 +1048,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       _toast(op.message ?? '无法新建标签');
     } else if (op.reused && op.message != null) {
       _toast(op.message!);
+    } else {
+      _afterOpenTab();
     }
   }
 
@@ -997,6 +1106,26 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       }
     } catch (_) {}
   }
+
+  /// 切到某个标签：冻结的先唤醒，再激活，最后把超出 5 个的活标签冻掉。
+  ///
+  /// 冻结标签的唤醒是异步的（要重建 WebView 并 reload），但 `activate` 是同步的——
+  /// 先把快照标活、再激活，界面立刻切过去，页面在底下重新加载。
+  void _openTab(String id) {
+    if (_disposed || !mounted) return;
+    if (_showGrid) setState(() => _showGrid = false);
+    _wakeTab(id);
+    _windows.activate(id);
+    unawaited(_freezeOverflow());
+  }
+
+  /// 新建标签后立刻按 LRU 冻掉超额的：新建本身会把活标签数推到 6。
+  void _afterOpenTab() {
+    unawaited(_freezeOverflow());
+  }
+
+  /// 正在跑冻结：防止同一轮被两条路径同时触发。
+  bool _freezing = false;
 
   /// 打开标签页总览。先给当前标签截一张快照，卡片才有图可看。
   Future<void> _openGrid() async {
@@ -1086,6 +1215,9 @@ class BrowserWindowView extends StatefulWidget {
     required this.onSessionChanged,
     required this.onCaptureReady,
     required this.onCaptureGone,
+    required this.onScrollReaderReady,
+    required this.onScrollReaderGone,
+    this.restoreScrollY,
   });
 
   final String windowId;
@@ -1110,6 +1242,16 @@ class BrowserWindowView extends StatefulWidget {
 
   /// 标签 view 销毁时注销，避免父级向一个已卸载的 WebView 要图。
   final void Function(String id) onCaptureGone;
+
+  /// 登记「读页面滚动位置」的方法：冻结 / 切走时父级记一次。
+  final void Function(String id, Future<double?> Function() read)
+      onScrollReaderReady;
+
+  /// 同上，view 销毁时注销。
+  final void Function(String id) onScrollReaderGone;
+
+  /// 唤醒后要滚回的位置（父级传进来，只消费一次）。
+  final double? restoreScrollY;
 
   @override
   State<BrowserWindowView> createState() => _BrowserWindowViewState();
@@ -1164,6 +1306,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     _app.browserHost.register(_session);
     widget.onSessionReady(widget.windowId, _session);
     widget.onCaptureReady(widget.windowId, captureThumbnail);
+    widget.onScrollReaderReady(widget.windowId, readScrollY);
     final url = widget.initialUrl;
     if (url != null && url.isNotEmpty) unawaited(_load(Uri.tryParse(url)));
   }
@@ -1182,6 +1325,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   void dispose() {
     _disposed = true;
     widget.onCaptureGone(widget.windowId);
+    widget.onScrollReaderGone(widget.windowId);
     _app.browserHost.unregister(widget.windowId);
     widget.onControllerReleased(widget.windowId, _controller);
     super.dispose();
@@ -1233,6 +1377,8 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             await _recordHistory(url, title);
             unawaited(_inject());
             unawaited(_syncIconFromJs());
+            // 唤醒重建的标签：页面加载完再滚回原位
+            unawaited(_restoreScrollIfAny());
           },
           onUrlChange: (change) {
             final url = change.url;
@@ -1268,6 +1414,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   }
 
   static const String _kBlank = 'about:blank';
+
 
   bool _isBlank(String? url) => url == null || url.isEmpty || url == _kBlank;
 
@@ -1351,6 +1498,44 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     } finally {
       _capturing = false;
     }
+  }
+
+  /// 读当前页面的滚动位置（`window.scrollY`）。
+  ///
+  /// 读不到就返回 null，让父级保留旧值——记成 0 会把用户原来的位置抹掉。
+  Future<double?> readScrollY() async {
+    try {
+      final raw = await _controller.runJavaScriptReturningResult(kReadScrollJs);
+      final text = raw.toString().replaceAll('"', '').trim();
+      final value = double.tryParse(text);
+      logD('Tabs', 'read scroll ${widget.windowId} -> $value (raw=$text)');
+      return value;
+    } catch (e) {
+      logD('Tabs', 'read scroll ${widget.windowId} failed: $e');
+      return null;
+    }
+  }
+
+  /// 唤醒后滚回切走时的位置。
+  ///
+  /// 页面刚 reload 时可能还没长到目标高度，滚不动；所以等一帧后再试一次。
+  Future<void> _restoreScrollIfAny() async {
+    final target = widget.restoreScrollY;
+    logD('Tabs', 'restore scroll ${widget.windowId} target=$target');
+    if (target == null || target <= 0) return;
+    final js = kRestoreScrollJs(target);
+    for (final delay in const <int>[0, 320]) {
+      if (delay > 0) {
+        await Future<void>.delayed(Duration(milliseconds: delay));
+      }
+      if (_disposed || !_alive) return;
+      try {
+        await _controller.runJavaScript(js);
+      } catch (_) {
+        return;
+      }
+    }
+    logD('Tabs', 'restored scroll ${widget.windowId} -> ${target.toStringAsFixed(0)}');
   }
 
   /// 读页面声明的站点图标，记进窗口快照（标签卡片用）。
@@ -1521,4 +1706,59 @@ class _WindowErrorView extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 读页面滚动位置。
+///
+/// 只读 `window.scrollY` 不够：相当一部分站点（含 bing 移动版）把内容放在
+/// `documentElement` 或独立的滚动容器里，`window.scrollY` 一直是 0。
+/// 这里取「三处里最大的那个」，读不到就是 0。
+const String kReadScrollJs = r'''
+(function () {
+  try {
+    var d = document.documentElement;
+    var b = document.body;
+    var best = Math.max(
+      window.scrollY || 0,
+      (d && d.scrollTop) || 0,
+      (b && b.scrollTop) || 0
+    );
+    // 内层滚动容器：取屏内可见、可滚动元素里滚得最远的那个
+    try {
+      var all = document.querySelectorAll('div,main,section,article');
+      for (var i = 0; i < all.length; i++) {
+        var e = all[i];
+        if (e.scrollTop > best && e.clientHeight > 200 &&
+            e.scrollHeight > e.clientHeight + 40) {
+          best = e.scrollTop;
+        }
+      }
+    } catch (e2) {}
+    return Math.round(best);
+  } catch (e) {
+    return 0;
+  }
+})();
+''';
+
+/// 滚回 [y]。与 [kReadScrollJs] 对应：window 滚不动时找内层容器一起设。
+String kRestoreScrollJs(double y) {
+  final v = y.toStringAsFixed(0);
+  return '''
+(function () {
+  var y = $v;
+  try { window.scrollTo(0, y); } catch (e) {}
+  try { document.documentElement.scrollTop = y; } catch (e) {}
+  try { document.body.scrollTop = y; } catch (e) {}
+  try {
+    var all = document.querySelectorAll('div,main,section,article');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (el.clientHeight > 200 && el.scrollHeight > y + 40) {
+        el.scrollTop = y;
+      }
+    }
+  } catch (e) {}
+})();
+''';
 }
