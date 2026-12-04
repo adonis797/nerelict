@@ -12,6 +12,7 @@
 library;
 
 import '../models/browser_window.dart';
+import '../services/tab_freeze.dart';
 
 /// 一次窗口操作的结果。`ok` 为假时 [message] 是给用户看的中文提示。
 class WindowOp {
@@ -26,9 +27,15 @@ class WindowOp {
 }
 
 class WindowRegistry {
-  /// 同时保活的 WebView 上限。每个窗口都是一个真实的 Android WebView 实例，
-  /// 无节制开窗会直接推高内存，低端机还可能被系统回收后台实例。
-  static const int maxWindows = 5;
+  /// 标签总数上限（0.7.1）。超过就拒绝新建，不静默失败。
+  ///
+  /// 与「活的 WebView 数」是两件事：真正占内存的是 [maxLive]，
+  /// 多出来的标签只占一份快照。
+  static const int maxWindows = maxTabs;
+
+  /// 同时持有 WebView 的上限。每个都是真实实例，无节制常驻会推高内存，
+  /// 低端机还会被系统回收后台实例。
+  static const int maxLiveTabs = maxLive;
 
   final List<BrowserWindow> _windows = <BrowserWindow>[];
   final Set<String> _released = <String>{};
@@ -44,6 +51,15 @@ class WindowRegistry {
   Set<String> get releasedIds => Set.unmodifiable(_released);
   int get count => _windows.length;
   bool get isFull => _windows.length >= maxWindows;
+
+  /// 当前持有 WebView 的标签数。
+  int get liveCount => _windows.where((w) => !w.isFrozen).length;
+
+  /// 活的标签 id，按最久未用在前；冻结策略直接吃这个顺序。
+  List<String> get liveIdsLeastRecentlyUsed =>
+      leastRecentlyUsed.where((id) => byId(id)?.isFrozen == false).toList();
+
+  bool get isLiveFull => liveCount >= maxLiveTabs;
   String? get activeId => _activeId;
 
   BrowserWindow? get active => byId(_activeId);
@@ -198,6 +214,26 @@ class WindowRegistry {
     return update(id, (w) => w.copyWith(iconUrl: iconUrl));
   }
 
+  /// 标记冻结（WebView 已被卸载）。标签本身还在，地址与标题都保留。
+  bool markFrozen(String id) {
+    return update(id, (w) => w.copyWith(tabState: TabState.frozen));
+  }
+
+  /// 标记唤醒（WebView 已重建）。
+  bool markLive(String id) {
+    return update(id, (w) => w.copyWith(tabState: TabState.live));
+  }
+
+  /// 记下滚动位置，冻结 / 唤醒时用来滚回去。
+  ///
+  /// 负数与 NaN 直接忽略：那不是「滚到顶部」，是取错了值——
+  /// 记成 0 会把用户原来的位置抹掉。
+  bool setScrollY(String id, double y) {
+    if (y.isNaN || y.isInfinite || y < 0) return false;
+    if (byId(id)?.scrollY == y) return false;
+    return update(id, (w) => w.copyWith(scrollY: y));
+  }
+
   bool setProgress(String id, double progress) {
     final value = progress.clamp(0.0, 1.0).toDouble();
     return update(id, (w) => w.copyWith(progress: value));
@@ -235,11 +271,16 @@ class WindowRegistry {
     );
   }
 
-  /// 回到首页：清掉地址、标题与导航状态，但保留窗口本身（WebView 不销毁）。
+  /// 回到首页：清掉地址、标题与导航状态，滚动位置归零，
+  /// 但保留窗口本身与它的冻结状态。
   bool goHome(String id) {
     return update(
       id,
-      (w) => BrowserWindow(id: w.id, createdAt: w.createdAt),
+      (w) => BrowserWindow(
+        id: w.id,
+        createdAt: w.createdAt,
+        tabState: w.tabState,
+      ),
     );
   }
 

@@ -26,7 +26,7 @@ import '../state/browser_host.dart';
 import '../state/history_state.dart';
 import '../state/settings_state.dart';
 import '../state/web_favorites_state.dart';
-import '../state/window_registry.dart' show WindowRegistry;
+import '../services/tab_freeze.dart' show maxTabs;
 import '../state/windows_state.dart';
 import '../ui/app_theme.dart';
 import '../ui/browser_home_view.dart';
@@ -1239,8 +1239,8 @@ class _BrowserTabState extends State<BrowserTab> {
           const Spacer(),
           IconButton(
             tooltip: windowCount > 0
-                ? '标签页 · 已开 $windowCount 个，最多 ${WindowRegistry.maxWindows} 个'
-                : '标签页 · 最多 ${WindowRegistry.maxWindows} 个',
+                ? '标签页 · 已开 $windowCount 个，最多 $maxTabs 个'
+                : '标签页 · 最多 $maxTabs 个',
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints.tightFor(width: 38, height: 38),
             padding: EdgeInsets.zero,

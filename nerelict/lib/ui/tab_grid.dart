@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../models/browser_window.dart';
-import '../state/window_registry.dart';
+import '../services/tab_freeze.dart';
 import 'app_theme.dart';
 import 'site_icon.dart';
 
@@ -79,7 +79,7 @@ class _TabGridViewState extends State<TabGridView> {
   Widget build(BuildContext context) {
     final p = paletteOf(context);
     final visible = _visible;
-    final full = widget.tabs.length >= WindowRegistry.maxWindows;
+    final full = widget.tabs.length >= maxTabs;
 
     return Container(
       color: p.bg,
@@ -225,7 +225,7 @@ class _TopRow extends StatelessWidget {
         children: <Widget>[
           IconButton(
             tooltip: onNew == null
-                ? '最多 ${WindowRegistry.maxWindows} 个标签，请先关闭一个'
+                ? tabLimitMessage()
                 : '新建标签',
             constraints: const BoxConstraints.tightFor(width: 40, height: 40),
             padding: EdgeInsets.zero,
@@ -380,10 +380,19 @@ class _TabCard extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: _TabPreview(
-                window: window,
-                thumbnail: thumbnail,
-              ),
+              // 冻结的标签降饱和：一眼能看出「点它要等一下」
+              child: window.isFrozen
+                  ? Opacity(
+                      opacity: 0.45,
+                      child: _TabPreview(
+                        window: window,
+                        thumbnail: thumbnail,
+                      ),
+                    )
+                  : _TabPreview(
+                      window: window,
+                      thumbnail: thumbnail,
+                    ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(9, 5, 9, 6),
@@ -397,7 +406,19 @@ class _TabCard extends StatelessWidget {
                       style: TextStyle(fontSize: 11, color: p.textFaint),
                     ),
                   ),
-                  if (sniffCount > 0)
+                  if (window.isFrozen)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(Icons.pause_circle_outline,
+                            size: 12, color: p.textFaint),
+                        const SizedBox(width: 3),
+                        Text(kFrozenLabel,
+                            style: TextStyle(
+                                fontSize: 10.5, color: p.textFaint)),
+                      ],
+                    )
+                  else if (sniffCount > 0)
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
@@ -457,7 +478,13 @@ class _TabRow extends StatelessWidget {
             SizedBox(
               width: 84,
               height: double.infinity,
-              child: _TabPreview(window: window, thumbnail: thumbnail),
+              child: window.isFrozen
+                  ? Opacity(
+                      opacity: 0.45,
+                      child:
+                          _TabPreview(window: window, thumbnail: thumbnail),
+                    )
+                  : _TabPreview(window: window, thumbnail: thumbnail),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -497,7 +524,15 @@ class _TabRow extends StatelessWidget {
                               TextStyle(fontSize: 11.5, color: p.textFaint),
                         ),
                       ),
-                      if (sniffCount > 0) ...<Widget>[
+                      if (window.isFrozen) ...<Widget>[
+                        const SizedBox(width: 6),
+                        Icon(Icons.pause_circle_outline,
+                            size: 12, color: p.textFaint),
+                        const SizedBox(width: 3),
+                        Text(kFrozenLabel,
+                            style: TextStyle(
+                                fontSize: 10.5, color: p.textFaint)),
+                      ] else if (sniffCount > 0) ...<Widget>[
                         const SizedBox(width: 6),
                         Icon(Icons.bolt, size: 11, color: p.accent),
                         Text('$sniffCount',
