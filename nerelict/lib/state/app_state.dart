@@ -767,7 +767,13 @@ class AppState extends ChangeNotifier {
 
   /// 离开当前网页 / 页面卸载时调用，避免上一页数据残留到后续页面。
   ///
-  /// [keepPlayer] 为 true 时保留当前播放会话（迷你小窗在切页、换页时都不该被关掉）。
+  /// [keepPlayer] 为 true 时保留当前播放会话——**只有「切底部页面」这种
+  /// 页面没被卸载的场景才用它**（0.7.4 起文件 / 设置已经是路由，
+  /// 所以实际上只剩 `enterSubPage` 一处）。
+  ///
+  /// **小窗不再受特殊保护**（0.7.4）：用户明确要求「退出该网页时应自动关掉」，
+  /// 小窗也是「这一页的播放」，退网页就该一起收掉，不然首页上挂着一个
+  /// 第一页的小窗，谁也不知道它在放什么。
   void resetPageResources({bool notify = true, bool keepPlayer = false}) {
     _resetPageData(keepPlayer: keepPlayer);
     if (notify) notifyListeners();
@@ -776,8 +782,7 @@ class AppState extends ChangeNotifier {
   void _resetPageData({bool keepPlayer = false}) {
     // 只清主界面这一份：多窗口的列表属于各自的 session，不受影响
     _mainStore.resetPage();
-    // 迷你小窗视为后台播放：任何一次页面重置都不应顶掉它
-    if (keepPlayer || _playerMode == PlayerMode.mini) {
+    if (keepPlayer) {
       logD('Page', 'reset kept player (mode=${_playerMode.name})');
       return;
     }

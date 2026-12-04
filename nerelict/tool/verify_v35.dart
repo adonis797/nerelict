@@ -202,7 +202,12 @@ void main() {
   stdout.writeln('=== 8. 迷你小窗与提示框 ===');
   final appState = read('lib/state/app_state.dart');
   check(appState.contains('keepPlayer'), '页面重置支持保留播放会话');
-  check(appState.contains('_playerMode == PlayerMode.mini'), '迷你小窗在切页时不被关闭');
+  // 0.7.4：小窗不再靠「形态判断」免死——只有显式 keepPlayer（切底部页面）才保留，
+  // 退出网页（回首页 / 换页）时一并收掉，用户要求「退出该网页时应自动关掉」
+  check(!appState.contains('keepPlayer || _playerMode == PlayerMode.mini'),
+      '小窗不再按形态自动豁免，只有显式 keepPlayer 才保留');
+  check(appState.contains('if (keepPlayer) {'),
+      '保留播放会话只取决于 keepPlayer 参数');
   check(appState.contains('resetPageResources(keepPlayer: true)'),
       '底部切页保留全部播放形态（不仅小窗）');
   final browser = read('lib/ui/browser_tab.dart');
@@ -1802,9 +1807,11 @@ void main() {
   check(windowsUi.contains('PopScope') &&
       windowsUi.contains('onPopInvokedWithResult: (didPop, _)'),
       '标签页接管系统返回');
-  check(windowsUi.contains('unawaited(_leaveTabs())') &&
+  // 0.7.4：系统返回改成「先回退网页 → 再关播放器 → 最后离开标签页」，
+  // 左上角箭头仍是直接离开（它是明确的「回到浏览器」动作）
+  check(windowsUi.contains('unawaited(_handleTabsBack())') &&
       windowsUi.contains('onPressed: _leaveTabs'),
-      '系统返回与左上角箭头都走「离开标签页」，标签保留');
+      '系统返回走统一优先级，左上角箭头直接离开标签页');
   check(windowsUi.contains('_confirmCloseAll') &&
       windowsUi.contains('将关闭') &&
       windowsUi.contains('页面与进度不会保留'),
@@ -2178,6 +2185,67 @@ void main() {
       'README 写明首页两段的名称');
   check(readme074.contains('地址栏'),
       'README 提到地址栏形态');
+
+  stdout.writeln('=== 49. 返回键优先级与播放器生命周期 ===');
+  final main049 = read('lib/main.dart');
+  final tabs049 = read('lib/ui/browser_windows_page.dart');
+  final browser049 = read('lib/ui/browser_tab.dart');
+  final state049 = read('lib/state/app_state.dart');
+
+  String bodyOf(String src, String needle, [int len = 1200]) {
+    final i = src.indexOf(needle);
+    return i < 0 ? '' : src.substring(i, (i + len).clamp(0, src.length));
+  }
+
+  // 顺序：先关播放器 → 再退网页 → 再回首页
+  final hb = bodyOf(main049, 'Future<void> _handleBack(');
+  final closeIdx = hb.indexOf('state.closePlayer()');
+  final pageIdx = hb.indexOf('await state.handleBack()');
+  check(closeIdx > 0 && pageIdx > 0 && closeIdx < pageIdx,
+      '主界面返回先关播放器，再让页面后退');
+  check(!hb.contains('setPlayerMode(PlayerMode.panel)') ||
+      hb.indexOf('setPlayerMode') > pageIdx,
+      '全屏不再只缩成浮层：一次关干净，不用按第二下');
+
+  final hbT = bodyOf(tabs049, 'Future<void> _handleTabsBack()');
+  final closeT = hbT.indexOf('app.closePlayer()');
+  final backT = hbT.indexOf('await controller.canGoBack()');
+  check(closeT > 0 && backT > 0 && closeT < backT,
+      '标签页返回同样先关播放器，再问网页能不能后退');
+
+  // 问题 1：标签页不再无条件离开
+  check(tabs049.contains('Future<void> _handleTabsBack()') &&
+      tabs049.contains('unawaited(_handleTabsBack());'),
+      '标签页系统返回走统一优先级');
+  check(!tabs049.contains('unawaited(_leaveTabs());') ||
+      tabs049.lastIndexOf('unawaited(_leaveTabs());') <
+          tabs049.indexOf('unawaited(_handleTabsBack());'),
+      'PopScope 不再无条件走 _leaveTabs');
+  check(hbT.contains('await controller.goBack()'),
+      '能后退就退一页，而不是把标签页关掉');
+
+  // 问题 2：小窗也不受保护
+  check(!state049.contains('keepPlayer || _playerMode == PlayerMode.mini'),
+      '小窗不再被 keepPlayer 保护：退出网页时一并关掉');
+  check(main049.contains('state.closePlayer()') &&
+      !bodyOf(main049, 'Future<void> _handleBack(')
+          .contains('_playerMode == PlayerMode.mini'),
+      '返回时不再区分形态，浮层 / 全屏 / 小窗都关');
+
+  // 问题 3：退出网页（回首页）时收掉播放器
+  check(bodyOf(browser049, '  void _goHome() {', 700)
+          .contains('_state.resetPageResources()'),
+      '主界面回首页时一并收播放器');
+  check(bodyOf(tabs049, 'void _goHomeActive()', 700)
+          .contains('resetPageResources()'),
+      '标签页回首页时一并收播放器');
+
+  // 退无可退时不要和「关播放器」抢：交回上层处理
+  final sb = bodyOf(browser049, 'Future<bool> _handleSystemBack() async');
+  check(sb.contains('if (_canGoBack)') && sb.contains('_goHome()'),
+      '网页还能后退就退页，退到底才回首页');
+  check(!sb.contains('closePlayer()'),
+      '关播放器不在页面拦截器里做（由 HomeScreen 统一先关）');
 
   stdout.writeln();
   if (failures.isEmpty) {

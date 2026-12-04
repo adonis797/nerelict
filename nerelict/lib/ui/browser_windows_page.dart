@@ -429,6 +429,39 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     }
   }
 
+  /// 系统返回的优先级（0.7.4）：**先关播放器 → 再回退网页 → 最后离开标签页**。
+  ///
+  /// 与主界面 [HomeScreen._handleBack] 同一条规矩：
+  /// - 播放器压在最上层，返回第一个关掉的是它（浮层 / 全屏 / 小窗都一样）；
+  /// - 然后才退网页：还能后退就退一页，而不是把整个标签页关掉
+  ///   （以前这里无条件 `_leaveTabs()`，翻了两页按一下返回就跳回浏览器）；
+  /// - 都退完了才离开标签页，且标签保留（0.7.0 起的语义）。
+  Future<void> _handleTabsBack() async {
+    if (!mounted) return;
+    // 1) 播放器
+    final app = context.read<AppState>();
+    if (app.player != null) {
+      app.closePlayer();
+      return;
+    }
+    // 2) 网页历史：只在当前标签已经加载过网址时才算
+    final active = _windows.active;
+    if (active != null && !active.isHome) {
+      final controller = _controllers[active.id];
+      if (controller != null) {
+        try {
+          if (await controller.canGoBack()) {
+            await controller.goBack();
+            await _refreshNav(active.id, controller);
+            return;
+          }
+        } catch (_) {}
+      }
+    }
+    // 3) 退完了：离开标签页（标签保留）
+    await _leaveTabs();
+  }
+
   /// 离开标签页回到浏览器。
   ///
   /// 0.7.0 起标签状态在应用级，退出标签页**不关标签**——它们还在，回到浏览器后
@@ -695,12 +728,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     final showHome = active != null && active.isHome;
 
     return PopScope(
-      // 一律接管：系统返回与左上角箭头都走 `_leaveTabs`（标签保留），
+      // 系统返回先问网页能不能后退（0.7.4 修）：能退就退一页，
+      // 退无可退才离开标签页。以前这里无条件 `_leaveTabs()`，
+      // 在标签里翻了两页按一下返回就直接跳回浏览器，用户以为「回退坏了」。
       // 命令式 `pop()` 仍会触发回调（`didPop == true`），那里直接放行。
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        unawaited(_leaveTabs());
+        unawaited(_handleTabsBack());
       },
       child: Scaffold(
         backgroundColor: p.bg,
@@ -1256,6 +1291,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _goHomeActive() {
     final id = _windows.activeId;
     if (id == null) return;
+    // 0.7.4：退出网页时把播放器一起收掉（小窗除外——它本来就是「离开页面继续播」）。
+    _pauseWindowMedia(id);
+    context.read<AppState>().resetPageResources();
     _windows.goHome(id);
     final controller = _controllers[id];
     if (controller != null) {
