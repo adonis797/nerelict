@@ -116,6 +116,13 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   final Map<String, Future<double?> Function()> _scrollReaders =
       <String, Future<double?> Function()>{};
 
+  /// 标签 id → 「重新加载快照里的地址」的方法。
+  ///
+  /// 唤醒时不能指望 view 重跑 `initState`：`IndexedStack` 会复用旧 State，
+  /// 所以由父级显式让它加载一次。
+  final Map<String, Future<void> Function()> _loaders =
+      <String, Future<void> Function()>{};
+
   /// 标签 id → 唤醒后要滚回的位置。view 重建时取走，只消费一次。
   final Map<String, double> _restoreScroll = <String, double>{};
 
@@ -130,9 +137,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _windows.addListener(_onActiveWindowChanged);
     // 放在首帧之后：`open()` / `openBlank()` 会 notifyListeners，
     // 不能在 build 阶段改状态
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || _initialOpened) return;
       _initialOpened = true;
+      // 0.7.2：先等盘上的标签读完，再决定要不要新建。
+      // 读取是异步的（shared_preferences），不等就会在空列表上抢先生成一个，
+      // 结果是「恢复出来的 N 个 + 多出来一个首页标签」。
+      await _windows.ensureRestored();
+      if (!mounted) return;
       // 0.7.0：标签状态在应用级，上次留下的标签还在。只有一个标签都没有时才新建——
       // 否则每次进来都多一个，旧标签的 WebView 反而被挤掉。
       if (_windows.count == 0) {
@@ -144,9 +156,31 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           // 没有可接管的地址就开一个首页标签，用户进来就有地方输入
           _newWindow();
         }
+      } else {
+        // 0.7.2 冷启动恢复：标签都还在，但只有当前那个有资格立刻建 WebView。
+        // 其余的保持冻结——一进来就并发建 5 个 WebView 既慢又费内存，
+        // 用户点哪个再建哪个。
+        _keepOnlyActiveLive();
+        final active = _windows.active;
+        if (active != null && !active.isHome && active.isFrozen) {
+          _wakeTab(active.id);
+        }
       }
       _lastActiveId = _windows.activeId;
     });
+  }
+
+  /// 恢复出来的一批标签里，只让当前标签保持活的，其余先冻回去。
+  ///
+  /// 冷启动时 `TabCodec.applyLiveBudget` 会按预算标出 5 个活的，但那只是
+  /// 「有资格」——真建 5 个 WebView 要几秒，用户多半只会看当前这一个。
+  void _keepOnlyActiveLive() {
+    final activeId = _windows.activeId;
+    if (activeId == null) return;
+    for (final w in _windows.windows) {
+      if (w.id == activeId || w.isFrozen) continue;
+      _windows.markFrozen(w.id);
+    }
   }
 
   /// 活动窗口变了：暂停被离开的那个窗口里的网页媒体。
@@ -157,7 +191,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _onActiveWindowChanged() {
     if (_disposed) return;
     final current = _windows.activeId;
-    final previous = _lastActiveId;
+    // 优先用状态层记下的「上一个」：页面反复进出时它才是准的；
+    // 页面自己的 `_lastActiveId` 只在同一次进入里兜底（比如首次建标签）。
+    final previous = _windows.previousActiveId ?? _lastActiveId;
     _lastActiveId = current;
     if (previous == null || previous == current) return;
     _pauseWindowMedia(previous);
@@ -252,6 +288,19 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _windows.markLive(id);
     logD('Tabs', 'wake $id url=${w.url}');
     if (mounted) setState(() {});
+    // view 复用旧 State，不会重跑 initState：这里显式让它按快照的地址加载
+    unawaited(_loaders[id]?.call() ?? Future<void>.value());
+  }
+
+  /// 恢复出来的标签：用户点进去时才真正加载（0.7.2）。
+  ///
+  /// 冷启动恢复的标签都是「冻结快照」，`BrowserWindowView` 在 `initState` 里会
+  /// 按 `initialUrl` 自己加载一次；这里只需要把它标活、把滚动位置递过去。
+  /// 刻意**不预加载**：一上来并发 5 个请求既慢又费流量，用户看哪一个再加载哪一个。
+  void _openRestoredTab(String id) {
+    final w = _windows.byId(id);
+    if (w == null) return;
+    if (w.isFrozen) _wakeTab(id);
   }
 
   /// 向标签 view 要一张缩略图；取不到就把旧的那张清掉，让卡片走降级。
@@ -571,8 +620,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           key: ValueKey<String>('browser-window-${w.id}'),
           windowId: w.id,
           initialUrl: w.url,
-          // 唤醒后要滚回切走时的位置（只消费一次）
-          restoreScrollY: _restoreScroll.remove(w.id),
+          // 唤醒后要滚回切走时的位置：view 加载完成时自己来取（取走即清）
+          takeRestoreScroll: () => _restoreScroll.remove(w.id),
           onControllerReady: _onControllerReady,
           onControllerReleased: _onControllerReleased,
           onSessionReady: _onSessionReady,
@@ -583,6 +632,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           onCaptureGone: _capturers.remove,
           onScrollReaderReady: (id, read) => _scrollReaders[id] = read,
           onScrollReaderGone: _scrollReaders.remove,
+          onLoaderReady: (id, load) => _loaders[id] = load,
+          onLoaderGone: _loaders.remove,
         ),
     ];
     // 活动标签在「活列表」里的下标；活动标签本身被冻结时回到 0，
@@ -1114,7 +1165,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _openTab(String id) {
     if (_disposed || !mounted) return;
     if (_showGrid) setState(() => _showGrid = false);
-    _wakeTab(id);
+    _openRestoredTab(id);
     _windows.activate(id);
     unawaited(_freezeOverflow());
   }
@@ -1217,7 +1268,9 @@ class BrowserWindowView extends StatefulWidget {
     required this.onCaptureGone,
     required this.onScrollReaderReady,
     required this.onScrollReaderGone,
-    this.restoreScrollY,
+    required this.onLoaderReady,
+    required this.onLoaderGone,
+    required this.takeRestoreScroll,
   });
 
   final String windowId;
@@ -1250,8 +1303,16 @@ class BrowserWindowView extends StatefulWidget {
   /// 同上，view 销毁时注销。
   final void Function(String id) onScrollReaderGone;
 
-  /// 唤醒后要滚回的位置（父级传进来，只消费一次）。
-  final double? restoreScrollY;
+  /// 登记「按快照里的地址重新加载」的方法（唤醒时父级调它）。
+  final void Function(String id, Future<void> Function() load) onLoaderReady;
+
+  /// 同上，view 销毁时注销。
+  final void Function(String id) onLoaderGone;
+
+  /// 取走「唤醒后要滚回的位置」。父级持有这份数据，**由 view 主动来取**：
+  /// `IndexedStack` 会复用旧 State，`widget.restoreScrollY` 这种一次性参数
+  /// 在重建时不会刷新到已经存在的实例里（只会停在 null）。
+  final double? Function() takeRestoreScroll;
 
   @override
   State<BrowserWindowView> createState() => _BrowserWindowViewState();
@@ -1268,10 +1329,14 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   Color? _appliedWebBg;
   bool _disposed = false;
 
-  /// 缩略图用的重绘边界。可行性见 `docs/tab-thumbnails.md`：
+  /// 缩略图用的重绘边界。可行性见 `docs/SPECS/v0.7.0-tab-thumbnails.md`：
   /// `toImage()` 能截到 WebView 的纹理层，离屏时也一样。
   final GlobalKey _previewKey = GlobalKey();
   bool _capturing = false;
+
+  /// 这份滚动位置是否已经用过一次：同一个 view 只恢复一次，
+  /// 之后用户自己翻页不该被拽回去。
+  bool _restoredOnce = false;
 
   /// 所有平台回调统一先过这个门：窗口已关闭或页面已销毁时，晚到的回调
   /// 不许再把状态写回一个已经不存在的窗口。
@@ -1307,6 +1372,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     widget.onSessionReady(widget.windowId, _session);
     widget.onCaptureReady(widget.windowId, captureThumbnail);
     widget.onScrollReaderReady(widget.windowId, readScrollY);
+    widget.onLoaderReady(widget.windowId, reloadFromSnapshot);
     final url = widget.initialUrl;
     if (url != null && url.isNotEmpty) unawaited(_load(Uri.tryParse(url)));
   }
@@ -1326,6 +1392,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     _disposed = true;
     widget.onCaptureGone(widget.windowId);
     widget.onScrollReaderGone(widget.windowId);
+    widget.onLoaderGone(widget.windowId);
     _app.browserHost.unregister(widget.windowId);
     widget.onControllerReleased(widget.windowId, _controller);
     super.dispose();
@@ -1500,6 +1567,16 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     }
   }
 
+  /// 按窗口快照里的地址重新加载一次（唤醒冻结标签时用）。
+  ///
+  /// 没地址（首页标签）就什么都不做——首页是 UI 画的，没有可加载的东西。
+  Future<void> reloadFromSnapshot() async {
+    if (_disposed) return;
+    final url = _windows.byId(widget.windowId)?.url;
+    if (url == null || !url.startsWith('http')) return;
+    await _load(Uri.parse(url));
+  }
+
   /// 读当前页面的滚动位置（`window.scrollY`）。
   ///
   /// 读不到就返回 null，让父级保留旧值——记成 0 会把用户原来的位置抹掉。
@@ -1520,9 +1597,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   ///
   /// 页面刚 reload 时可能还没长到目标高度，滚不动；所以等一帧后再试一次。
   Future<void> _restoreScrollIfAny() async {
-    final target = widget.restoreScrollY;
+    if (_restoredOnce) return;
+    final target = widget.takeRestoreScroll();
     logD('Tabs', 'restore scroll ${widget.windowId} target=$target');
     if (target == null || target <= 0) return;
+    // 同一个 view 只恢复一次：之后用户自己翻页不该被拽回来
+    _restoredOnce = true;
     final js = kRestoreScrollJs(target);
     for (final delay in const <int>[0, 320]) {
       if (delay > 0) {

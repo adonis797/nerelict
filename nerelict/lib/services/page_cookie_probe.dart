@@ -6,7 +6,7 @@
 /// - 该域确实没有 Cookie（用户没在 App 里过挑战 / 分片在另一个域）；
 /// - Cookie 存在但都是 `HttpOnly`，读取通道看不到。
 ///
-/// 判读表见 `docs/download-auth-and-challenge.md` §4。
+/// 判读表见 `docs/SPECS/v0.4.12-download-auth-recap.md` §4。
 ///
 /// 刻意保持极简且无副作用：不参与鉴权判断、不缓存 Cookie 值、不落盘。
 /// 纯 Dart（无 Flutter 依赖），下载器可以在同步的错误文案里直接读 [lastLength]。

@@ -102,7 +102,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - **回源请求的身份要一致**：UA 统一读 `UserAgent.current`（WebView 建好后采纳真实 UA），
   浏览器等效头统一走 `lib/services/browser_headers.dart`。下载器与播放代理必须用同一份，
   否则同一个地址在站点眼里是两个客户端——这就是 0.4.4 之前「能播不能下」的根因。
-  方案与取舍见 `nerelict/docs/download-auth-and-challenge.md`。
+  方案与取舍见 `nerelict/docs/SPECS/v0.4.12-download-auth-recap.md`。
 - **路径一律走 `lib/services/app_paths.dart`**：`joinPath` 拼接、环境变量键 `NERELICT_DOWNLOAD_DIR` / `NERELICT_INSTALL_SKILL_DIR` / `NERELICT_PROJECT_ROOT` / `NERELICT_HLS_HOST` / `NERELICT_HLS_PORT`。**禁止硬编码盘符、`Directory.current` 或固定项目位置**；下载目录名统一用 `kDownloadDirName`（`Nerelict`）。
 - **MP4 转换只做无重编码转封装**（`MediaExtractor` + `MediaMuxer`，`Mp4Converter.kt`），不引入 FFmpeg；只搬 H.264/HEVC + AAC 样本，其它编码明确报不支持。
 - **播放器分层不要打穿**：`media_source` → `player_core`（抽象接口，UI 只依赖它）→ `player_ui`；`download_cache`（本地代理）与 `media_session`（原生通知/音频焦点）是两条可独立关闭的旁路。
