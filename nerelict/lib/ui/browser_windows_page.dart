@@ -213,8 +213,17 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     // 优先用状态层记下的「上一个」：页面反复进出时它才是准的；
     // 页面自己的 `_lastActiveId` 只在同一次进入里兜底（比如首次建标签）。
     final previous = _windows.previousActiveId ?? _lastActiveId;
+    final switched = _lastActiveId != null && _lastActiveId != current;
     _lastActiveId = current;
-    if (previous == null || previous == current) return;
+
+    // 0.7.6：活动标签变了就**自己**重建一次，不等 `context.watch`。
+    // 只靠 watch 会漏：点「+」新建标签时，`openBlank()` 的通知与随后的
+    // `_freezeOverflow()` / 地址栏同步挤在同一帧，重建被合并掉，
+    // 界面停在旧标签上——表现就是「点了 + 没反应」，
+    // 而总览里的标签数已经涨了（用户截图里「地址栏 + 空白 + 标签 3」就是这个）。
+    if (mounted) setState(() {});
+
+    if (!switched || previous == null || previous == current) return;
     _pauseWindowMedia(previous);
     // 离开的标签留一张快照给总览卡片（异步，不阻塞切换）
     unawaited(_captureThumbnail(previous));
@@ -1236,6 +1245,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _wakeTab(id);
     _windows.activate(id);
     _windows.markStarted(id, url);
+    // 切到目标标签 + 进入网页形态：自己重建一次
+    if (mounted) setState(() {});
     unawaited(_performLoad(id, controller, uri));
   }
 
@@ -1270,6 +1281,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       }
       _urlCtrl.clear();
       _afterOpenTab();
+      if (mounted) setState(() {});
       return;
     }
     final parsed = normalizeWindowInput(raw);
@@ -1285,6 +1297,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     } else {
       _afterOpenTab();
     }
+    if (mounted) setState(() {});
   }
 
   /// 当前窗口回到首页：清掉地址与标题，WebView 停到 about:blank 等着下一次导航。
@@ -1300,6 +1313,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       unawaited(_reloadOnly(controller, Uri.parse('about:blank')));
     }
     _urlCtrl.clear();
+    // 0.7.6：回首页必须**自己**重建一次。
+    // 只靠 `context.watch` 会漏（同 `_onActiveWindowChanged` 那处）：
+    // `goHome()` 的通知与 `_reloadOnly` 的导航回调挤在同一帧时，
+    // 重建被合并掉，界面停在「地址栏 + 空白」——就是用户报的「点首页回不去」。
+    if (mounted) setState(() {});
   }
 
   /// 关闭一个标签。关到 0 个就回到浏览器首页（标签页留着也是空的）。
@@ -1309,6 +1327,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _closeWindow(String id) {
     _forgetTab(id);
     _windows.close(id);
+    // 关掉当前标签会换一个活动标签：自己重建一次（见 _onActiveWindowChanged 的说明）
+    if (mounted) setState(() {});
     if (_windows.count == 0) {
       // `pop()` 是命令式的：PopScope 的 `canPop: false` 只拦系统返回，不会重复弹确认
       Navigator.of(context).pop();
@@ -1354,6 +1374,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       _forgetTab(id);
     }
     _windows.closeGroup(groupId);
+    // 整组关掉可能把活动标签换走：自己重建一次
+    if (mounted) setState(() {});
     if (_windows.count == 0 && mounted) Navigator.of(context).pop();
   }
 
@@ -1374,6 +1396,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       _windows.unarchiveTab(id);
     }
     if (ids.isNotEmpty) _openTab(ids.first);
+    if (mounted) setState(() {});
   }
 
   /// 归档区「删除全部」：这些标签的页面已经卸了，直接关掉即可。

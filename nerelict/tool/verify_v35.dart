@@ -217,16 +217,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.5+46'), 'pubspec 基础版本为 0.7.5 / code 46');
+  check(pubspec.contains('version: 0.7.6+47'), 'pubspec 基础版本为 0.7.6 / code 47');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.5 ');
-  final prevEntry = historyText.indexOf('> v0.7.4 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.5 插在 0.7.4 之前');
+  final newEntry = historyText.indexOf('> v0.7.6 ');
+  final prevEntry = historyText.indexOf('> v0.7.5 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.6 插在 0.7.5 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -251,7 +251,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.5'"), '设置页版本为 0.7.5');
+  check(settingsFile.contains("appVersion = '0.7.6'"), '设置页版本为 0.7.6');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -527,7 +527,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 45;
+  const int publishedVersionCode = 46;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -538,7 +538,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.5', '当前展示版本为 0.7.5');
+  check(semver == '0.7.6', '当前展示版本为 0.7.6');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1791,7 +1791,8 @@ void main() {
   check(windowsUi.contains('_windows.addListener(_onActiveWindowChanged)') &&
       windowsUi.contains('_windows.removeListener(_onActiveWindowChanged)'),
       '停声收口在「活动窗口变化」一个监听上，订阅与注销成对');
-  check(windowsUi.contains('if (previous == null || previous == current) return;') &&
+  // 0.7.6 起先 `setState` 再判断要不要停声，所以守卫写成 `!switched || ...`
+  check(windowsUi.contains('if (!switched || previous == null || previous == current) return;') &&
       windowsUi.contains('_pauseWindowMedia(previous)'),
       '暂停的是「离开的那个窗口」，不是进入的那个');
   check(!windowsUi.contains('_activateWindow'),
@@ -2246,6 +2247,36 @@ void main() {
       '网页还能后退就退页，退到底才回首页');
   check(!sb.contains('closePlayer()'),
       '关播放器不在页面拦截器里做（由 HomeScreen 统一先关）');
+
+  stdout.writeln('=== 50. 0.7.6 标签页切标签必须重建 ===');
+  final tabs076 = read('lib/ui/browser_windows_page.dart');
+
+  String seg(String needle, [int len = 1600]) {
+    final i = tabs076.indexOf(needle);
+    return i < 0 ? '' : tabs076.substring(i, (i + len).clamp(0, tabs076.length));
+  }
+
+  // 根因：只靠 context.watch 时，同一帧里的多次状态变动会把重建合并掉，
+  // 界面停在旧标签上（用户报的「点 + 没反应」「点首页回不去」）
+  check(seg('void _onActiveWindowChanged()').contains('setState'),
+      '活动标签变化时自己重建，不等 context.watch');
+  final newWin = seg('void _newWindow(');
+  check(newWin.contains('setState'), '新建标签后重建（点 + 立刻切到新标签）');
+  final goHome = seg('void _goHomeActive()');
+  check(goHome.contains('setState'), '回首页后重建（点首页真的回到主页形态）');
+  check(seg('void _closeWindow(').contains('setState'),
+      '关闭标签后重建（换到相邻标签）');
+  check(seg('void _loadInWindow(').contains('setState'),
+      '在标签里导航后重建（切到网页形态）');
+  check(seg('void _closeGroup(').contains('setState'),
+      '整组关闭后重建');
+  check(seg('void _restoreAllArchived()').contains('setState'),
+      '全部恢复归档后重建');
+
+  // 首页形态与地址栏形态由 isHome 决定，两者不能同时出现
+  check(tabs076.contains('final showHome = active != null && active.isHome;') &&
+      tabs076.contains('if (windows.isNotEmpty && !showHome)'),
+      '主页形态不出地址栏、也不出底部工具条');
 
   stdout.writeln();
   if (failures.isEmpty) {
