@@ -153,6 +153,9 @@ class BrowserWindow {
     this.iconUrl,
     this.tabState = TabState.live,
     this.scrollY = 0,
+    this.groupId,
+    this.archivedAt,
+    this.lastUsedAt = 0,
   });
 
   final String id;
@@ -182,8 +185,22 @@ class BrowserWindow {
   /// 切走时的页面滚动位置，唤醒后滚回去。0 表示顶部或没记过。
   final double scrollY;
 
+  /// 所属分组 id（0.7.3）；null 或空串是「未分组」。
+  final String? groupId;
+
+  /// 归档时刻（毫秒，0.7.3）；非空即在归档区。
+  final int? archivedAt;
+
+  /// 最后一次被用到的时刻（毫秒，0.7.3）。闲置归档按它算。
+  final int lastUsedAt;
+
   /// 冻结标签：WebView 已卸载，点它要 reload。
   bool get isFrozen => tabState == TabState.frozen;
+
+  /// 归档标签：不在主网格里，收在底部一行。
+  bool get isArchived => archivedAt != null;
+
+  bool get hasGroup => groupId != null && groupId!.isNotEmpty;
 
   /// 是不是停在首页（新窗口，或点了「首页」）。
   ///
@@ -218,6 +235,9 @@ class BrowserWindow {
     Object? iconUrl = _kUnset,
     TabState? tabState,
     double? scrollY,
+    Object? groupId = _kUnset,
+    Object? archivedAt = _kUnset,
+    int? lastUsedAt,
   }) {
     return BrowserWindow(
       id: id ?? this.id,
@@ -233,6 +253,10 @@ class BrowserWindow {
       iconUrl: identical(iconUrl, _kUnset) ? this.iconUrl : iconUrl as String?,
       tabState: tabState ?? this.tabState,
       scrollY: scrollY ?? this.scrollY,
+      groupId: identical(groupId, _kUnset) ? this.groupId : groupId as String?,
+      archivedAt:
+          identical(archivedAt, _kUnset) ? this.archivedAt : archivedAt as int?,
+      lastUsedAt: lastUsedAt ?? this.lastUsedAt,
     );
   }
 
@@ -250,6 +274,9 @@ class BrowserWindow {
         'iconUrl': iconUrl,
         'tabState': tabState.index,
         'scrollY': scrollY,
+        'group': groupId,
+        'archivedAt': archivedAt,
+        'lastUsedAt': lastUsedAt,
       };
 
   factory BrowserWindow.fromJson(Map<String, Object?> json) {
@@ -272,6 +299,9 @@ class BrowserWindow {
       iconUrl: json['iconUrl'] as String?,
       tabState: _tabStateFromJson(json['tabState']),
       scrollY: (json['scrollY'] as num?)?.toDouble() ?? 0,
+      groupId: json['group'] as String?,
+      archivedAt: (json['archivedAt'] as num?)?.toInt(),
+      lastUsedAt: (json['lastUsedAt'] as num?)?.toInt() ?? 0,
     );
   }
 

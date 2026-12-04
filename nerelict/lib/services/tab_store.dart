@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/browser_window.dart';
 import 'tab_codec.dart';
+import 'tab_groups.dart';
 
 export 'tab_codec.dart';
 
@@ -30,7 +31,11 @@ class TabStore {
   }
 
   /// 写盘。列表为空时**删掉键**，不留一个空数组在盘上。
-  Future<void> save(List<BrowserWindow> tabs, {String? activeId}) async {
+  Future<void> save(
+    List<BrowserWindow> tabs, {
+    String? activeId,
+    List<TabGroup> groups = const <TabGroup>[],
+  }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (tabs.isEmpty) {
@@ -39,7 +44,7 @@ class TabStore {
       }
       await prefs.setString(
         kStorageKey,
-        TabCodec.encodeList(tabs, activeId: activeId),
+        TabCodec.encodeList(tabs, activeId: activeId, groups: groups),
       );
     } catch (_) {}
   }

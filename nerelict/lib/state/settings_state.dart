@@ -92,6 +92,9 @@ class SettingsState extends ChangeNotifier {
   /// 应用在前台时保持屏幕常亮（默认开启，避免下载/转换被息屏打断）
   bool _keepScreenOn = true;
 
+  /// 自动归档闲置标签（0.7.3）。关掉后只能手动归档。
+  bool _autoArchiveTabs = true;
+
   /// 同时进行的下载任务数（1-3，默认 2）
   int _downloadConcurrency = 2;
 
@@ -152,6 +155,9 @@ class SettingsState extends ChangeNotifier {
   /// 屏幕常亮：前台运行时阻止系统自动息屏
   bool get keepScreenOn => _keepScreenOn;
 
+  /// 自动归档闲置标签（0.7.3）。
+  bool get autoArchiveTabs => _autoArchiveTabs;
+
   int get downloadConcurrency => _downloadConcurrency;
   bool get wifiOnly => _wifiOnly;
   int get downloadRetries => _downloadRetries;
@@ -184,6 +190,7 @@ class SettingsState extends ChangeNotifier {
           : kDefaultCacheLimitMb;
       _playerSpeed = prefs.getDouble(_kPlayerSpeed) ?? 1.0;
       _keepScreenOn = prefs.getBool(_kKeepScreenOn) ?? true;
+      _autoArchiveTabs = prefs.getBool(_kAutoArchiveTabs) ?? true;
       _downloadConcurrency =
           (prefs.getInt(_kDownloadConcurrency) ?? 2).clamp(1, 3);
       _wifiOnly = prefs.getBool(_kWifiOnly) ?? false;
@@ -341,6 +348,19 @@ class SettingsState extends ChangeNotifier {
     _keepScreenOn = value;
     notifyListeners();
     await _save(_kKeepScreenOn, value);
+  }
+
+  static const String _kAutoArchiveTabs = 'auto_archive_tabs';
+
+  /// 自动归档闲置标签（0.7.3）：默认开。关掉后只能手动收进归档。
+  Future<void> setAutoArchiveTabs(bool value) async {
+    if (_autoArchiveTabs == value) return;
+    _autoArchiveTabs = value;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kAutoArchiveTabs, value);
+    } catch (_) {}
   }
 
   Future<void> setDownloadConcurrency(int value) async {
