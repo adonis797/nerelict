@@ -55,7 +55,6 @@ import 'neon_progress_bar.dart';
 import 'tab_grid.dart';
 import 'web_favorites_page.dart';
 import 'settings_tab.dart';
-import 'history_page.dart';
 
 /// 标签页的入口（0.7.0 起就是「多标签页」）。
 ///
@@ -489,7 +488,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 每个标签的首页都有文件入口（0.7.0）：开一个新标签等于多开一张完整首页。
   /// 首页「常用功能」的一格：按动作 id 派发（0.7.4）。
   ///
-  /// 六个动作都在应用内；文件 / 设置 / 下载与顶部 ⋮ 菜单共用同一条路。
+  /// 只有三格：文件 / 下载 / 设置——历史与收藏在首页第三段本来就有入口。
+  /// 其中文件 / 设置 / 下载与顶部 ⋮ 菜单共用同一条路。
   Future<void> _runHomeAction(HomeActionId id) async {
     if (!mounted) return;
     switch (id) {
@@ -498,18 +498,6 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         break;
       case HomeActionId.downloads:
         await _openDownloadTasks();
-        break;
-      case HomeActionId.history:
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(builder: (_) => const HistoryPage()),
-        );
-        break;
-      case HomeActionId.favorites:
-        await _openFavoritesForQuickAccess();
-        break;
-      case HomeActionId.tabs:
-        // 已经在标签页里了：把总览打开就是「标签」这个功能
-        await _openGrid();
         break;
       case HomeActionId.settings:
         await Navigator.of(context).push<void>(

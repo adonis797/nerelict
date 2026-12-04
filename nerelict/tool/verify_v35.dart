@@ -2121,7 +2121,12 @@ void main() {
       actions074.contains('HomeActionId.files') &&
       actions074.contains('HomeActionId.downloads') &&
       actions074.contains('HomeActionId.settings'),
-      '常用功能六格是纯 Dart 常量表');
+      '常用功能三格是纯 Dart 常量表');
+  // 0.7.4 收尾：历史 / 收藏在第三段已有入口，标签在标签页里是冗余——三格只留文件 / 下载 / 设置
+  check(!actions074.contains('HomeActionId.history') &&
+      !actions074.contains('HomeActionId.favorites') &&
+      !actions074.contains('HomeActionId.tabs'),
+      '常用功能不重复第三段的历史 / 收藏，也不放冗余的标签入口');
   check(actions074.contains('const int kQuickSitesMax = 8'),
       '常用站点上限 8');
   check(actions074.contains('quickSitesFullMessage'),

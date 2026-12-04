@@ -4,9 +4,14 @@
 /// 桌面式首页先给手段更顺手。功能格全部指向应用内页面，不依赖网络，
 /// 也不会因为某个站点挂了而变成一张破图。
 ///
-/// 与常用站点的分工：
-/// - 常用功能：固定几格，指向文件 / 下载 / 历史 / 收藏 / 设置 / 多标签；
-/// - 常用站点：用户从收藏里挑出来的网页，最多 [kQuickSitesMax] 个，挪到第二段。
+/// 与下方内容的分工：
+/// - 常用功能：只放**下面没有入口**的三件事——文件 / 下载 / 设置；
+/// - 常用站点：用户从收藏里挑出来的网页，最多 [kQuickSitesMax] 个；
+/// - 收藏 / 历史：首页第三段本来就有，功能格不再重复放一遍。
+///
+/// 为什么砍到三格：第一版放了六格（文件 / 下载 / 历史 / 收藏 / 标签 / 设置），
+/// 其中历史与收藏与第三段重复、标签是「当前就在标签页里」的冗余入口，
+/// 用户明确要求只留文件 / 下载 / 设置。
 library;
 
 /// 常用站点的上限：两行四列刚好，再多会挤掉后面的内容。
@@ -20,17 +25,8 @@ enum HomeActionId {
   /// 下载队列。
   downloads,
 
-  /// 浏览历史。
-  history,
-
-  /// 全部网页收藏。
-  favorites,
-
   /// 设置。
   settings,
-
-  /// 标签页。
-  tabs,
 }
 
 /// 一格常用功能的定义。
@@ -56,13 +52,12 @@ class HomeAction {
   String toString() => 'HomeAction(${id.name}, $label)';
 }
 
-/// 首页固定六格。顺序按使用频率排：文件与下载最高，设置在最后。
+/// 首页固定三格。顺序按使用频率排：文件与下载最高，设置在最后。
+///
+/// 历史与收藏不在这里——它们就在下面第三段，再放一遍是重复入口。
 const List<HomeAction> kHomeActions = <HomeAction>[
   HomeAction(id: HomeActionId.files, label: '文件', icon: 0xe2c7),
   HomeAction(id: HomeActionId.downloads, label: '下载', icon: 0xe171),
-  HomeAction(id: HomeActionId.history, label: '历史', icon: 0xe889),
-  HomeAction(id: HomeActionId.favorites, label: '收藏', icon: 0xe866),
-  HomeAction(id: HomeActionId.tabs, label: '标签', icon: 0xe8d4),
   HomeAction(id: HomeActionId.settings, label: '设置', icon: 0xe8b8),
 ];
 

@@ -29,8 +29,8 @@ WebFavorite fav(String url, {String title = '', bool quick = false, String? icon
     );
 
 void main() {
-  stdout.writeln('=== 1. 常用功能六格 ===');
-  check(kHomeActions.length == 6, '固定 6 格');
+  stdout.writeln('=== 1. 常用功能三格 ===');
+  check(kHomeActions.length == 3, '固定 3 格（只留下面没有入口的）');
   final ids = kHomeActions.map((a) => a.id).toSet();
   check(ids.length == kHomeActions.length, '动作 id 不重复');
   final labels = kHomeActions.map((a) => a.label).toSet();
@@ -42,6 +42,11 @@ void main() {
       '有「下载」格');
   check(kHomeActions.map((a) => a.id).contains(HomeActionId.settings),
       '有「设置」格');
+  check(HomeActionId.values.length == 3,
+      '动作枚举只剩三格（历史 / 收藏 / 标签 已删除）');
+  check(HomeActionId.values.map((e) => e.name).toSet()
+          .containsAll(<String>['files', 'downloads', 'settings']),
+      '三格正好是文件 / 下载 / 设置');
   check(kHomeActions.first.id == HomeActionId.files,
       '第一格是文件（频率最高）');
   check(kHomeActions.last.id == HomeActionId.settings,
