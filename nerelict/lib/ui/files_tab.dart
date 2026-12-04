@@ -107,18 +107,21 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   }
 
   /// AppState 的通知很密（下载进度 8Hz），这里只做一次廉价的判断：
-  /// 切到「文件」页且索引确实过期时才发起扫描。
+  /// 文件页挂在路由上（0.7.0 起不再是底部导航的一个 tab），只在它可见时
+  /// 才在索引过期后补一轮扫描。
   void _onAppNotify() {
     if (_view != _FilesView.storage) return;
-    if (_app.tabIndex != 1) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
     if (_externalRoot == null) return;
     if (!_index.needsScan || _index.scanning) return;
     _ensureIndex();
   }
 
-  /// 系统返回的优先级：退多选 → 退搜索 → 退筛选 → 退下载目录视图 → 交给 HomeScreen。
+  /// 系统返回的优先级：退多选 → 退搜索 → 退筛选 → 退下载目录视图 → pop 回浏览器。
+  ///
+  /// 文件页现在是 push 在浏览器上面的路由：返回键先问这些子状态，
+  /// 都退完了才 `Navigator.pop` 回浏览器（路由自己完成，不需要 HomeScreen 切 tab）。
   Future<bool> _handleSystemBack() async {
-    if (_app.tabIndex != 1) return false;
     if (_selecting) {
       _clearSelection();
       return true;
@@ -132,9 +135,16 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       _switchToStorage();
       return true;
     }
-    if (_filter == null) return false;
-    setState(() => _filter = null);
-    return true;
+    if (_filter != null) {
+      setState(() => _filter = null);
+      return true;
+    }
+    // 子状态都退完了：关掉这一层路由，回到浏览器
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+      return true;
+    }
+    return false;
   }
 
   @override
@@ -852,7 +862,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
                             p: p,
                             hasTasks: hasTasks,
                             isStorage: isStorage,
-                            onBrowse: () => state.setTab(0),
+                            onBrowse: () => Navigator.of(context).maybePop(),
                             onOpenDownloads: _openDownloads,
                           )
                         : visible.isEmpty

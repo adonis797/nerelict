@@ -12,14 +12,13 @@ import 'services/screen_awake.dart';
 import 'state/app_state.dart';
 import 'state/history_state.dart';
 import 'state/settings_state.dart';
+import 'state/windows_state.dart';
 import 'state/web_favorites_state.dart';
 import 'ui/app_theme.dart';
 import 'ui/browser_tab.dart';
 import 'ui/cyber_backdrop.dart';
 import 'ui/download_tasks_page.dart';
-import 'ui/files_tab.dart';
 import 'ui/player_page.dart';
-import 'ui/settings_tab.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -78,6 +77,9 @@ class M8BrowserApp extends StatelessWidget {
             return favorites;
           },
         ),
+        // 0.7.0：标签状态提到应用级。退出标签页不再销毁标签，
+        // 首页的窗口按钮也能读到真实标签数。
+        ChangeNotifierProvider(create: (_) => WindowsState()),
       ],
       child: Consumer<SettingsState>(
         builder: (context, s, _) => _ScreenAwake(
@@ -132,8 +134,9 @@ class _PlayerLayerState extends State<_PlayerLayer> {
   /// 小窗贴边留白
   static const double _sideMargin = 8;
 
-  /// 底部导航高度：小窗要避让，别盖住切换入口
-  static const double _navBarHeight = 62;
+  /// 底部避让高度：0.7.0 去掉底部导航后，小窗与面板只需要避开系统手势条。
+  /// 原来这里是 62（导航栏高），留着会让小窗悬空 62dp。
+  static const double _navBarHeight = 0;
 
   /// 面板顶部的安全间距（状态栏下沿再留一点）
   static const double _topInset = 6;
@@ -349,7 +352,7 @@ class _PlayerLayerState extends State<_PlayerLayer> {
       children.add(Positioned(
         left: 0,
         right: 0,
-        bottom: player == null ? 92 : 104,
+        bottom: media.padding.bottom + (player == null ? 92 : 104),
         child: IgnorePointer(
           child: Center(
             child: _HintToast(
@@ -531,10 +534,11 @@ class _HintToastState extends State<_HintToast> {
   }
 }
 
-/// 主界面：三页 IndexedStack + 底部导航，同时统一处理系统返回键。
+/// 主界面：单页浏览器（0.7.0 起没有底部导航），同时统一处理系统返回键。
 ///
-/// 返回顺序：收播放器 → 回浏览器页 → 交给页面拦截器（网页回退 / 收起筛选）
-/// → 首页再按一次退出。所有判断集中在一处，页面只注册自己的能力。
+/// 返回顺序：收播放器 → 页面拦截器（网页回退 / 收起筛选）→ 首页再按一次退出。
+/// 文件与设置现在是首页与右上角菜单 push 出来的路由，返回键由路由自己 pop，
+/// 不再需要「先切回浏览器标签」这一步。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -548,8 +552,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // 点「下载完成」通知要落在下载页：原生侧发 `openDownloads`，
-    // 由这里拿到 Navigator 之后切页 + 打开下载任务页。
+    // 点「下载完成」通知要落在下载页：原生侧发 `openDownloads`，由这里 push 下载任务页。
     DownloadNotify.instance.onOpenDownloads = _openDownloadsFromNotice;
   }
 
@@ -561,9 +564,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openDownloadsFromNotice() async {
     if (!mounted) return;
-    final state = context.read<AppState>();
-    // 先切到「文件」页：下载任务页是它上面的一层路由，返回时不该回到浏览器
-    state.setTab(1);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const DownloadTasksPage()),
     );
@@ -579,13 +579,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       return;
     }
-    // 页面自己的返回优先级优先：退多选、退搜索、退到上一级目录……
-    // 以前先无条件切回「浏览器」标签，导致文件页这些状态根本轮不到处理。
+    // 页面自己的返回优先级：退网页历史、退多选、退搜索、退到上一级目录……
     if (await state.handleBack()) return;
-    if (state.tabIndex != 0) {
-      state.setTab(0);
-      return;
-    }
 
     final now = DateTime.now();
     if (_lastBackAt != null &&
@@ -599,8 +594,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final index = context.select<AppState, int>((s) => s.tabIndex);
-    final active = context.select<AppState, int>((s) => s.activeCount);
     final state = context.read<AppState>();
     final p = paletteOf(context);
 
@@ -618,47 +611,7 @@ class _HomeScreenState extends State<HomeScreen> {
               const Positioned.fill(
                 child: IgnorePointer(child: CyberBackdrop()),
               ),
-            IndexedStack(
-              index: index,
-              children: const [
-                BrowserTab(),
-                FilesTab(),
-                SettingsTab(),
-              ],
-            ),
-          ],
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: index,
-          height: 62,
-          backgroundColor: p.navBg,
-          surfaceTintColor: Colors.transparent,
-          indicatorColor: p.accent.withValues(alpha: p.isCyber ? 0.30 : 0.18),
-          onDestinationSelected: state.setTab,
-          destinations: [
-            const NavigationDestination(
-              icon: Icon(Icons.public_outlined),
-              selectedIcon: Icon(Icons.public),
-              label: '浏览器',
-            ),
-            NavigationDestination(
-              icon: Badge(
-                isLabelVisible: active > 0,
-                label: Text('$active'),
-                child: const Icon(Icons.folder_outlined),
-              ),
-              selectedIcon: Badge(
-                isLabelVisible: active > 0,
-                label: Text('$active'),
-                child: const Icon(Icons.folder),
-              ),
-              label: '文件',
-            ),
-            const NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: '设置',
-            ),
+            const BrowserTab(),
           ],
         ),
       ),

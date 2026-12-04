@@ -138,6 +138,7 @@ class BrowserWindow {
     this.canGoBack = false,
     this.canGoForward = false,
     this.error,
+    this.iconUrl,
   });
 
   final String id;
@@ -156,6 +157,10 @@ class BrowserWindow {
 
   /// 主框架加载失败时的人话提示；非空即显示错误页。
   final String? error;
+
+  /// 页面声明的站点图标（`<link rel="icon">` 等），标签卡片用；取不到时卡片退化成
+  /// 「站点主色 + 首字」。0.7.0 新增。
+  final String? iconUrl;
 
   /// 是不是停在首页（新窗口，或点了「首页」）。
   ///
@@ -187,6 +192,7 @@ class BrowserWindow {
     bool? canGoBack,
     bool? canGoForward,
     Object? error = _kUnset,
+    Object? iconUrl = _kUnset,
   }) {
     return BrowserWindow(
       id: id ?? this.id,
@@ -199,6 +205,7 @@ class BrowserWindow {
       canGoBack: canGoBack ?? this.canGoBack,
       canGoForward: canGoForward ?? this.canGoForward,
       error: identical(error, _kUnset) ? this.error : error as String?,
+      iconUrl: identical(iconUrl, _kUnset) ? this.iconUrl : iconUrl as String?,
     );
   }
 
@@ -213,6 +220,7 @@ class BrowserWindow {
         'canGoBack': canGoBack,
         'canGoForward': canGoForward,
         'error': error,
+        'iconUrl': iconUrl,
       };
 
   factory BrowserWindow.fromJson(Map<String, Object?> json) {
@@ -232,6 +240,7 @@ class BrowserWindow {
       canGoBack: json['canGoBack'] as bool? ?? false,
       canGoForward: json['canGoForward'] as bool? ?? false,
       error: json['error'] as String?,
+      iconUrl: json['iconUrl'] as String?,
     );
   }
 

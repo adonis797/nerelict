@@ -35,6 +35,11 @@ class WindowRegistry {
   String? _activeId;
   int _seq = 0;
 
+  /// 每个标签最近一次被用到的序号（0.7.0 预留，0.7.1 的 LRU 冻结按它挑）。
+  /// 打开与激活都会自动记一次，所以这个表不需要 UI 层手动维护。
+  final Map<String, int> _lastUsed = <String, int>{};
+  int _useSeq = 0;
+
   List<BrowserWindow> get windows => List.unmodifiable(_windows);
   Set<String> get releasedIds => Set.unmodifiable(_released);
   int get count => _windows.length;
@@ -56,6 +61,23 @@ class WindowRegistry {
     return null;
   }
 
+  /// 记一次「这个标签刚被用过」。返回 false 表示标签不存在。
+  bool markUsed(String id) {
+    if (byId(id) == null) return false;
+    _lastUsed[id] = ++_useSeq;
+    return true;
+  }
+
+  /// 某个标签最近一次被用到的序号；没记录过为 0。
+  int useOrderOf(String id) => _lastUsed[id] ?? 0;
+
+  /// 按「最久未用」排好的标签 id（最久未用的在前）。0.7.1 的冻结策略直接用它。
+  List<String> get leastRecentlyUsed {
+    final ids = _windows.map((w) => w.id).toList();
+    ids.sort((a, b) => useOrderOf(a).compareTo(useOrderOf(b)));
+    return ids;
+  }
+
   /// 打开一个指定地址的窗口。同地址已经有窗口时只激活它，不产生第二个实例。
   WindowOp open(String url, {String? title}) {
     final key = windowUrlKey(url);
@@ -69,7 +91,7 @@ class WindowRegistry {
     if (isFull) {
       return const WindowOp(
         false,
-        message: '最多同时打开 $maxWindows 个窗口，请先关闭一个',
+        message: '最多同时打开 $maxWindows 个标签，请先关闭一个',
       );
     }
     final id = 'w${++_seq}';
@@ -82,7 +104,8 @@ class WindowRegistry {
       loading: true,
     ));
     _activeId = id;
-    return WindowOp(true, id: id, message: '已打开新窗口');
+    markUsed(id);
+    return WindowOp(true, id: id, message: '已打开新标签');
   }
 
   /// 打开一个空白窗口，由用户随后在地址栏输入网址。空白窗口不参与去重。
@@ -90,18 +113,20 @@ class WindowRegistry {
     if (isFull) {
       return const WindowOp(
         false,
-        message: '最多同时打开 $maxWindows 个窗口，请先关闭一个',
+        message: '最多同时打开 $maxWindows 个标签，请先关闭一个',
       );
     }
     final id = 'w${++_seq}';
     _windows.add(BrowserWindow(id: id, createdAt: DateTime.now()));
     _activeId = id;
+    markUsed(id);
     return WindowOp(true, id: id, message: '已打开空白窗口');
   }
 
   bool activate(String id) {
     if (byId(id) == null || _activeId == id) return false;
     _activeId = id;
+    markUsed(id);
     return true;
   }
 
@@ -113,6 +138,7 @@ class WindowRegistry {
     final wasActive = _activeId == id;
     _windows.removeAt(index);
     _released.add(id);
+    _lastUsed.remove(id);
     if (wasActive) {
       _activeId = _windows.isEmpty
           ? null
@@ -127,6 +153,7 @@ class WindowRegistry {
   List<String> closeAll() {
     final ids = _windows.map((w) => w.id).toList();
     _released.addAll(ids);
+    _lastUsed.clear();
     _windows.clear();
     _activeId = null;
     return ids;
@@ -164,6 +191,11 @@ class WindowRegistry {
 
   bool setUrl(String id, String url) {
     return update(id, (w) => w.copyWith(url: url));
+  }
+
+  /// 记下页面声明的站点图标（标签卡片用）。
+  bool setIconUrl(String id, String? iconUrl) {
+    return update(id, (w) => w.copyWith(iconUrl: iconUrl));
   }
 
   bool setProgress(String id, double progress) {

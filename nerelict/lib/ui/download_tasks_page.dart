@@ -71,10 +71,8 @@ class DownloadTasksPage extends StatelessWidget {
       body: tasks.isEmpty
           ? _DownloadEmpty(
               p: p,
-              onBrowse: () {
-                Navigator.of(context).pop();
-                state.setTab(0);
-              },
+              // 0.7.0 起下载页是 push 在浏览器上面的路由：回到浏览器就是 pop
+              onBrowse: () => Navigator.of(context).maybePop(),
             )
           : ListView(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
