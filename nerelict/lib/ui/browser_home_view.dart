@@ -4,8 +4,10 @@
 /// 两套实现能力不同——开一个新标签，等于少开一张能通往全部功能的首页。
 /// 抽成共用组件后，两处一起改，不会再各改各的。
 ///
-/// 首屏只有一个焦点——搜索框。内容自上而下是「搜索 → 继续上次 → 常用站点
-/// （末尾固定一格「文件」）→ 快速访问 / 收藏 / 历史」，越往下越低频。
+/// 首屏只有一个焦点——搜索框。0.7.4 起内容自上而下是
+/// 「搜索 → 继续上次 → **常用功能** → 常用站点 → 收藏 / 历史」：
+/// 功能是手段、站点是目标，先给手段更顺手；站点改为从收藏里挑出来的，
+/// 不再是写死的四个。
 ///
 /// 间距与圆角只从 [kHomePad] / [kHomeGap] / [kHomeRadius] 取值，
 /// 不要在子组件里散落 10 / 14 / 18 / 22 / 24。
@@ -16,6 +18,7 @@ import 'package:provider/provider.dart';
 
 import '../models/history_item.dart';
 import '../models/web_favorite.dart';
+import '../services/home_actions.dart';
 import '../state/history_state.dart';
 import '../state/web_favorites_state.dart';
 import 'app_theme.dart';
@@ -83,14 +86,19 @@ class BrowserHomeView extends StatefulWidget {
   const BrowserHomeView({
     super.key,
     required this.onOpen,
-    this.onOpenFiles,
+    this.onAction,
+    this.onAddSite,
   });
 
   /// 打开一个地址（搜索词由调用方转成地址）。
   final void Function(String) onOpen;
 
-  /// 打开文件页。标签里的首页与主界面同一份能力，文件入口不能只在主界面有。
-  final VoidCallback? onOpenFiles;
+  /// 点了「常用功能」里的一格（文件 / 下载 / 历史 / 收藏 / 标签 / 设置）。
+  /// 首页与标签共用这一份，能力不能只在主界面有。
+  final void Function(HomeActionId id)? onAction;
+
+  /// 常用站点空状态与「从收藏添加」的入口。
+  final VoidCallback? onAddSite;
 
   @override
   State<BrowserHomeView> createState() => _BrowserHomeViewState();
@@ -119,10 +127,13 @@ class _BrowserHomeViewState extends State<BrowserHomeView> {
                 onTap: () => widget.onOpen(last.url),
               );
 
+        final actions = HomeActionsSection(
+          onAction: (id) => widget.onAction?.call(id),
+        );
         final shortcuts = ShortcutSection(
-      onOpen: widget.onOpen,
-      onOpenFiles: widget.onOpenFiles,
-    );
+          onOpen: widget.onOpen,
+          onAddSite: widget.onAddSite,
+        );
 
         if (wide) {
           return SingleChildScrollView(
@@ -139,6 +150,8 @@ class _BrowserHomeViewState extends State<BrowserHomeView> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           HomeSearchBox(onSubmit: widget.onOpen),
+                          const SizedBox(height: kHomeGap),
+                          actions,
                           const SizedBox(height: kHomeGap),
                           shortcuts,
                         ],
@@ -178,6 +191,8 @@ class _BrowserHomeViewState extends State<BrowserHomeView> {
                     const SizedBox(height: kHomeGap),
                     continueCard,
                   ],
+                  const SizedBox(height: kHomeGap),
+                  actions,
                   const SizedBox(height: kHomeGap),
                   shortcuts,
                   const SizedBox(height: kHomeGap),
@@ -275,79 +290,86 @@ class ContinueCard extends StatelessWidget {
   }
 }
 
-/// 常用站点：4 列图标宫格。
+/// 常用功能：4 列图标宫格，六格固定（文件 / 下载 / 历史 / 收藏 / 标签 / 设置）。
 ///
-/// chip 只能横着排，站点一多就换行成一条参差不齐的长条；宫格让每一格都是
-/// 稳定的点击目标（约 72×84），拇指扫一格就是一格。
-class ShortcutSection extends StatelessWidget {
-  const ShortcutSection({super.key,required this.onOpen, this.onOpenFiles});
+/// 与常用站点的分工：这一格全是应用内功能，不依赖网络，也不会因为某个站点挂了
+/// 变成一张破图。站点挪到下一段，由用户从收藏里挑。
+class HomeActionsSection extends StatelessWidget {
+  const HomeActionsSection({
+    super.key,
+    required this.onAction,
+  });
 
-  final void Function(String) onOpen;
+  /// 点了某一格。UI 层按 [HomeActionId] 派发，常量表里不塞回调。
+  final void Function(HomeActionId id) onAction;
 
-  /// 宫格末尾的「文件」格：0.7.0 起文件不再是底部导航的一个 tab，
-  /// 入口就放在与常用站点同一层级的最后一格，不新增一段、不挤压首屏。
-  final VoidCallback? onOpenFiles;
+  /// 动作 → 图标。常量表里存码点是为了让数据层保持纯 Dart（不引 material），
+  /// 这里用查表换成 `IconData`——`IconData.codePoint` 必须是编译期常量，
+  /// 不能拿运行时的 int 去构造。
+  static const Map<HomeActionId, IconData> _icons = <HomeActionId, IconData>{
+    HomeActionId.files: Icons.folder_outlined,
+    HomeActionId.downloads: Icons.download_outlined,
+    HomeActionId.history: Icons.history,
+    HomeActionId.favorites: Icons.bookmarks_outlined,
+    HomeActionId.tabs: Icons.tab,
+    HomeActionId.settings: Icons.settings_outlined,
+  };
 
-  static const List<(String, String)> _sites = <(String, String)>[
-    ('hls.js', 'https://hlsjs.video-dev.org/demo/'),
-    ('Bing', 'https://www.bing.com'),
-    ('百度', 'https://m.baidu.com'),
-    ('谷歌', 'https://www.google.com'),
-  ];
+  static IconData iconOf(HomeAction action) =>
+      _icons[action.id] ?? Icons.circle_outlined;
 
   @override
   Widget build(BuildContext context) {
-    final p = paletteOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text('常用站点', style: homeSection(p)),
+        Text('常用功能', style: homeSection(paletteOf(context))),
         const SizedBox(height: 12),
-        // 固定 4 个站点 + 末尾一格「文件」：用等宽 Row 而不是 GridView。
-        // GridView 会按 childAspectRatio 定出整块视口，图标在格子里居中后
-        // 标题与图标之间会多出一段说不清来源的空白；等宽 Row 的高度就是内容高度。
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            for (var i = 0; i < _sites.length; i++) ...<Widget>[
-              if (i > 0) const SizedBox(width: 10),
-              Expanded(
-                child: ShortcutTile(
-                  palette: p,
-                  label: _sites[i].$1,
-                  url: _sites[i].$2,
-                  onTap: () => onOpen(_sites[i].$2),
+        // 6 格分两行三列？不：一行 3 格太宽，两行 3 列又会让第二行只剩 3 格空一半。
+        // 用 3 列 × 2 行等宽，每格约 100dp，拇指够得到。
+        for (var row = 0; row < 2; row++) ...<Widget>[
+          if (row > 0) const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              for (var col = 0; col < 3; col++) ...<Widget>[
+                if (col > 0) const SizedBox(width: 10),
+                Expanded(
+                  child: Builder(builder: (context) {
+                    final index = row * 3 + col;
+                    if (index >= kHomeActions.length) {
+                      return const SizedBox.shrink();
+                    }
+                    final action = kHomeActions[index];
+                    return _ActionTile(
+                      palette: paletteOf(context),
+                      action: action,
+                      icon: iconOf(action),
+                      onTap: () => onAction(action.id),
+                    );
+                  }),
                 ),
-              ),
+              ],
             ],
-            if (onOpenFiles != null) ...<Widget>[
-              const SizedBox(width: 10),
-              Expanded(
-                child: _FilesTile(
-                  palette: p,
-                  onTap: onOpenFiles!,
-                ),
-              ),
-            ],
-          ],
-        ),
+          ),
+        ],
       ],
     );
   }
 }
 
-/// 宫格里的一个站点：46dp 图标方块 + 11.5 标签，整格可点。
-class ShortcutTile extends StatelessWidget {
-  const ShortcutTile({super.key,
+/// 一格常用功能：46dp 图标方块 + 11.5 标签，与站点格同尺寸。
+class _ActionTile extends StatelessWidget {
+  const _ActionTile({
     required this.palette,
-    required this.label,
-    required this.url,
+    required this.action,
+    required this.icon,
     required this.onTap,
   });
 
   final AppPalette palette;
-  final String label;
-  final String url;
+  final HomeAction action;
+  final IconData icon;
   final VoidCallback onTap;
 
   @override
@@ -365,11 +387,11 @@ class ShortcutTile extends StatelessWidget {
               height: 46,
               alignment: Alignment.center,
               decoration: homeCard(p, radius: 14),
-              child: SiteIcon(url: url, size: 28, radius: 8),
+              child: Icon(icon, size: 24, color: p.accent),
             ),
             const SizedBox(height: 8),
             Text(
-              label,
+              action.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
@@ -382,12 +404,104 @@ class ShortcutTile extends StatelessWidget {
   }
 }
 
-/// 宫格末尾的「文件」格：与站点格同一套尺寸，图标换成文件夹。
-class _FilesTile extends StatelessWidget {
-  const _FilesTile({required this.palette, required this.onTap});
+/// 常用站点：4 列图标宫格，数据来自「收藏里加进常用站点的那些」。
+///
+/// 0.7.4 之前是写死的四个站点；现在与收藏共用 `quickAccess` 字段，
+/// 图标沿用收藏时抓到的 `iconUrl`（取不到由 `SiteIcon` 退化成主色首字）。
+class ShortcutSection extends StatelessWidget {
+  const ShortcutSection({super.key, required this.onOpen, this.onAddSite});
+
+  final void Function(String) onOpen;
+
+  /// 空状态里「从收藏添加」的入口。
+  final VoidCallback? onAddSite;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = paletteOf(context);
+    final favorites = context.watch<WebFavoritesState>();
+    final sites = favorites.quickAccessItems;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Text('常用站点', style: homeSection(p)),
+            const Spacer(),
+            if (sites.isNotEmpty)
+              TextButton(
+                onPressed: onAddSite,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 28),
+                ),
+                child: Text('从收藏添加',
+                    style: TextStyle(fontSize: 12, color: p.accent)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (sites.isEmpty)
+          DashedHint(
+            palette: p,
+            icon: Icons.bookmark_add_outlined,
+            text: '在「全部收藏」里点「加到常用站点」，这里的格子就填上了',
+            onTap: onAddSite,
+          )
+        else
+          // 用等宽 Row 而不是 GridView：Grid 会按 childAspectRatio 定出整块视口，
+          // 图标在格子里居中后，标题与图标之间会多出一段说不清来源的空白。
+          for (var row = 0; row * 4 < sites.length; row++) ...<Widget>[
+            if (row > 0) const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (var col = 0; col < 4; col++) ...<Widget>[
+                  if (col > 0) const SizedBox(width: 10),
+                  Expanded(
+                    child: Builder(builder: (context) {
+                      final index = row * 4 + col;
+                      if (index >= sites.length) {
+                        return const SizedBox.shrink();
+                      }
+                      final site = sites[index];
+                      return ShortcutTile(
+                        palette: p,
+                        label: site.displayTitle,
+                        url: site.url,
+                        iconUrl: site.iconUrl,
+                        onTap: () => onOpen(site.url),
+                      );
+                    }),
+                  ),
+                ],
+              ],
+            ),
+          ],
+      ],
+    );
+  }
+}
+
+/// 宫格里的一个站点：46dp 图标方块 + 11.5 标签，整格可点。
+class ShortcutTile extends StatelessWidget {
+  const ShortcutTile({super.key,
+    required this.palette,
+    required this.label,
+    required this.url,
+    required this.onTap,
+    this.iconUrl,
+  });
 
   final AppPalette palette;
+  final String label;
+  final String url;
   final VoidCallback onTap;
+
+  /// 收藏时抓到的站点图标；取不到由 `SiteIcon` 退化成主色首字。
+  final String? iconUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -404,11 +518,16 @@ class _FilesTile extends StatelessWidget {
               height: 46,
               alignment: Alignment.center,
               decoration: homeCard(p, radius: 14),
-              child: Icon(Icons.folder_outlined, size: 24, color: p.accent),
+              child: SiteIcon(
+                url: url,
+                iconUrl: iconUrl,
+                size: 28,
+                radius: 8,
+              ),
             ),
             const SizedBox(height: 8),
             Text(
-              '文件',
+              label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
@@ -450,17 +569,13 @@ class _HomeContentState extends State<HomeContent> {
     final p = paletteOf(context);
     final favorites = context.watch<WebFavoritesState>();
     final history = context.watch<HistoryState>().items;
-    final quick = favorites.quickAccessItems;
     final all = favorites.items;
 
-    const labels = <String>['快速访问', '收藏', '历史'];
-    final counts = <int>[quick.length, all.length, history.length];
-    final actions = <IconData>[
-      Icons.tune,
-      Icons.bookmarks_outlined,
-      Icons.list_alt,
-    ];
-    final hints = <String>['管理快速访问', '全部收藏', '全部历史'];
+    // 0.7.4：去掉「快速访问」——它与常用站点重复。收藏条目可以「加到常用站点」。
+    const labels = <String>['收藏', '历史'];
+    final counts = <int>[all.length, history.length];
+    final actions = <IconData>[Icons.bookmarks_outlined, Icons.list_alt];
+    final hints = <String>['全部收藏', '全部历史'];
 
     return Container(
       decoration: homeCard(p),
@@ -489,7 +604,7 @@ class _HomeContentState extends State<HomeContent> {
                   padding: EdgeInsets.zero,
                   icon: Icon(actions[_index], size: 18, color: p.accent),
                   onPressed: () => _openPage(
-                    _index == 2 ? const HistoryPage() : const WebFavoritesPage(),
+                    _index == 1 ? const HistoryPage() : const WebFavoritesPage(),
                   ),
                 ),
               ],
@@ -499,13 +614,7 @@ class _HomeContentState extends State<HomeContent> {
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
             child: switch (_index) {
-              0 => QuickAccessBody(
-                  palette: p,
-                  items: quick,
-                  onOpen: widget.onOpen,
-                  onManage: () => _openPage(const WebFavoritesPage()),
-                ),
-              1 => FavoritesBody(
+              0 => FavoritesBody(
                   palette: p,
                   items: all,
                   onOpen: widget.onOpen,
@@ -589,78 +698,6 @@ class HomeSegment extends StatelessWidget {
   }
 }
 
-/// 快速访问：4 列宫格，与首屏的常用站点同一套视觉。
-class QuickAccessBody extends StatelessWidget {
-  const QuickAccessBody({super.key,
-    required this.palette,
-    required this.items,
-    required this.onOpen,
-    required this.onManage,
-  });
-
-  final AppPalette palette;
-  final List<WebFavorite> items;
-  final void Function(String) onOpen;
-  final VoidCallback onManage;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = palette;
-    if (items.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-        child: DashedHint(
-          palette: p,
-          icon: Icons.bolt_outlined,
-          text: '在全部收藏里点 ☆，常用网页就会出现在这里',
-          onTap: onManage,
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-      child: LayoutBuilder(
-        builder: (context, c) {
-          // 和上方常用站点同一套网格：4 列、列距 10，格子宽度按可用宽度算
-          final cell = (c.maxWidth - 30) / 4;
-          return Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: <Widget>[
-              for (final item in items)
-                SizedBox(
-                  width: cell,
-                  child: InkWell(
-                    onTap: () => onOpen(item.url),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Column(
-                      children: <Widget>[
-                        SiteIcon(
-                          url: item.url,
-                          iconUrl: item.iconUrl,
-                          size: 30,
-                          radius: 9,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          item.displayTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 11.5, color: p.textSub),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
 /// 收藏：只列最近 4 条，删除与排序都在「全部收藏」里做。
 class FavoritesBody extends StatelessWidget {
   const FavoritesBody({super.key,
@@ -730,7 +767,7 @@ class FavoritesBody extends StatelessWidget {
                   if (shown[i].quickAccess)
                     Padding(
                       padding: const EdgeInsets.only(left: 6),
-                      child: Icon(Icons.bolt, size: 14, color: p.accent),
+                      child: Icon(Icons.bookmark, size: 14, color: p.accent),
                     ),
                 ],
               ),

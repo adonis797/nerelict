@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/web_favorite.dart';
+import '../services/home_actions.dart';
 import '../state/app_state.dart';
 import '../state/web_favorites_state.dart';
 import 'app_theme.dart';
@@ -474,7 +475,7 @@ class _FavoriteRow extends StatelessWidget {
         style: TextStyle(fontSize: 13, color: p.text),
       ),
       subtitle: Text(
-        '${item.host}${item.quickAccess ? ' · 快速访问' : ''}',
+        '${item.host}${item.quickAccess ? ' · 常用站点' : ''}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 10.5, color: p.textFaint),
@@ -487,15 +488,23 @@ class _FavoriteRow extends StatelessWidget {
               padding: const EdgeInsets.only(right: 2),
               child: Icon(Icons.bolt, size: 15, color: p.accent),
             ),
+          // 常用站点：加到首页第二段（图标沿用收藏时抓到的 iconUrl）
           IconButton(
             visualDensity: VisualDensity.compact,
-            tooltip: item.quickAccess ? '移出快速访问' : '加入快速访问',
+            tooltip: item.quickAccess ? '从常用站点移除' : '加到常用站点',
             icon: Icon(
-              item.quickAccess ? Icons.star : Icons.star_border,
+              item.quickAccess ? Icons.bookmark : Icons.bookmark_add_outlined,
               size: 16,
               color: item.quickAccess ? p.accent : p.textFaint,
             ),
-            onPressed: () => state.toggleQuickAccess(item.url),
+            onPressed: () {
+              if (!item.quickAccess &&
+                  !canAddQuickSite(state.quickAccessItems.length)) {
+                context.read<AppState>().showToast(quickSitesFullMessage());
+                return;
+              }
+              state.toggleQuickAccess(item.url);
+            },
           ),
           Builder(
             builder: (menuContext) => IconButton(
@@ -517,8 +526,10 @@ class _FavoriteRow extends StatelessWidget {
                     ),
                     AppMenuItem<String>(
                       value: 'quick',
-                      label: item.quickAccess ? '移出快速访问' : '加入快速访问',
-                      icon: item.quickAccess ? Icons.star : Icons.star_border,
+                      label: item.quickAccess ? '从常用站点移除' : '加到常用站点',
+                      icon: item.quickAccess
+                          ? Icons.bookmark
+                          : Icons.bookmark_add_outlined,
                     ),
                     const AppMenuItem<String>(
                       value: 'top',
@@ -537,7 +548,16 @@ class _FavoriteRow extends StatelessWidget {
                 if (action == 'edit') {
                   await _edit(context);
                 } else if (action == 'quick') {
-                  await state.toggleQuickAccess(item.url);
+                  if (!item.quickAccess &&
+                      !canAddQuickSite(state.quickAccessItems.length)) {
+                    if (context.mounted) {
+                      context
+                          .read<AppState>()
+                          .showToast(quickSitesFullMessage());
+                    }
+                  } else {
+                    await state.toggleQuickAccess(item.url);
+                  }
                 } else if (action == 'top') {
                   final first =
                       state.items.isEmpty ? null : state.items.first.url;
