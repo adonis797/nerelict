@@ -167,7 +167,23 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         }
       }
       _lastActiveId = _windows.activeId;
+      // 0.7.3：进来时按闲置规则收一次（默认 7 天；设置里可以关）
+      _runAutoArchive();
     });
+  }
+
+  /// 按闲置规则归档（0.7.3）。只收「很久没动」的、不属于任何组的、非当前标签。
+  void _runAutoArchive() {
+    if (!mounted) return;
+    final settings = context.read<SettingsState>();
+    if (!settings.autoArchiveTabs) return;
+    final ids = _windows.archiveIdleTabs(autoEnabled: true);
+    if (ids.isEmpty) return;
+    for (final id in ids) {
+      _forgetTab(id);
+    }
+    logD('Tabs', 'auto archived ${ids.length} tab(s)');
+    _toast('已归档 ${ids.length} 个闲置标签');
   }
 
   /// 恢复出来的一批标签里，只让当前标签保持活的，其余先冻回去。
@@ -675,6 +691,24 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 onCloseAll: _confirmCloseAll,
                 onOpenDownloads: _openDownloadTasks,
                 onExit: _leaveTabs,
+                // 0.7.3：分组与归档
+                groups: state.groups,
+                archived: state.archivedWindows,
+                autoArchive: context.read<SettingsState>().autoArchiveTabs,
+                onToggleAutoArchive: (enabled) =>
+                    context.read<SettingsState>().setAutoArchiveTabs(enabled),
+                onAddGroup: (name) => state.addGroup(name).id,
+                onRenameGroup: state.renameGroup,
+                onDeleteGroup: state.deleteGroup,
+                onCloseGroup: _closeGroup,
+                onSetGroup: state.moveToGroup,
+                onArchive: (id) => _archiveTab(id),
+                onUnarchive: (id) {
+                  state.unarchiveTab(id);
+                  _openTab(id);
+                },
+                onRestoreArchived: _restoreAllArchived,
+                onDeleteArchived: _deleteAllArchived,
               )
             : SafeArea(
           bottom: false,
@@ -1156,6 +1190,48 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         await controller.reload();
       }
     } catch (_) {}
+  }
+
+  /// 整组关闭：把组里的标签逐个释放（缩略图与截取方法一并清），再关标签。
+  void _closeGroup(String groupId) {
+    final ids = _windows.windows
+        .where((w) => w.groupId == groupId)
+        .map((w) => w.id)
+        .toList(growable: false);
+    for (final id in ids) {
+      _forgetTab(id);
+    }
+    _windows.closeGroup(groupId);
+    if (_windows.count == 0 && mounted) Navigator.of(context).pop();
+  }
+
+  /// 收进归档：先记一张缩略图（归档区的卡片要用），再归档。
+  Future<void> _archiveTab(String id) async {
+    await _captureThumbnail(id);
+    if (!mounted) return;
+    _windows.archiveTab(id);
+    _forgetTab(id);
+    logD('Tabs', 'archived $id');
+    if (mounted) setState(() {});
+  }
+
+  /// 归档区「全部恢复」：逐个取回，只唤醒第一个（其余保持冻结，由预算决定）。
+  void _restoreAllArchived() {
+    final ids = _windows.archivedWindows.map((w) => w.id).toList();
+    for (final id in ids) {
+      _windows.unarchiveTab(id);
+    }
+    if (ids.isNotEmpty) _openTab(ids.first);
+  }
+
+  /// 归档区「删除全部」：这些标签的页面已经卸了，直接关掉即可。
+  void _deleteAllArchived() {
+    final ids = _windows.archivedWindows.map((w) => w.id).toList();
+    for (final id in ids) {
+      _windows.close(id);
+      _forgetTab(id);
+    }
+    if (mounted) setState(() {});
   }
 
   /// 切到某个标签：冻结的先唤醒，再激活，最后把超出 5 个的活标签冻掉。

@@ -12,7 +12,9 @@
 library;
 
 import '../models/browser_window.dart';
+import '../services/tab_archive.dart';
 import '../services/tab_freeze.dart';
+import '../services/tab_groups.dart';
 
 /// 一次窗口操作的结果。`ok` 为假时 [message] 是给用户看的中文提示。
 class WindowOp {
@@ -47,10 +49,37 @@ class WindowRegistry {
   final Map<String, int> _lastUsed = <String, int>{};
   int _useSeq = 0;
 
+  /// 用户建的标签组（0.7.3）。组只影响「标签页里怎么摆」，不碰 WebView。
+  final List<TabGroup> _groups = <TabGroup>[];
+  List<TabGroup> get groups => List.unmodifiable(_groups);
+
+  /// 归档顺序：最近的在前。归档的标签**不占 [maxWindows]** 名额。
+  final List<String> _archiveOrder = <String>[];
+
   List<BrowserWindow> get windows => List.unmodifiable(_windows);
   Set<String> get releasedIds => Set.unmodifiable(_released);
-  int get count => _windows.length;
-  bool get isFull => _windows.length >= maxWindows;
+
+  /// 主网格里的标签（不含归档）。标签数上限只约束它们。
+  List<BrowserWindow> get activeWindows =>
+      _windows.where((w) => !w.isArchived).toList(growable: false);
+
+  /// 归档区的标签，最近的在前。
+  List<BrowserWindow> get archivedWindows {
+    final list = _windows.where((w) => w.isArchived).toList();
+    list.sort((a, b) => (b.archivedAt ?? 0).compareTo(a.archivedAt ?? 0));
+    return list;
+  }
+
+  /// 标签总数（含归档）。
+  int get totalCount => _windows.length;
+
+  /// 活动标签数：`[N]` 显示的就是它。
+  int get count => activeWindows.length;
+
+  int get archivedCount => _windows.where((w) => w.isArchived).length;
+
+  /// 活动标签是否已到上限。归档的不算名额——那正是归档的用处。
+  bool get isFull => count >= maxWindows;
 
   /// 当前持有 WebView 的标签数。
   int get liveCount => _windows.where((w) => !w.isFrozen).length;
@@ -78,9 +107,17 @@ class WindowRegistry {
   }
 
   /// 记一次「这个标签刚被用过」。返回 false 表示标签不存在。
+  ///
+  /// 同时把时刻写进快照（0.7.3 的闲置归档要跨进程判，序号关掉应用就没了）。
   bool markUsed(String id) {
     if (byId(id) == null) return false;
     _lastUsed[id] = ++_useSeq;
+    update(
+      id,
+      (w) => w.copyWith(
+        lastUsedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
     return true;
   }
 
@@ -144,7 +181,16 @@ class WindowRegistry {
   /// [tabs] 的 id / createdAt / tabState 都按原样收下，只把内部序号接上，
   /// 避免之后 `open()` 生成的新 id 与恢复出来的撞车。
   /// 只在启动阶段调用一次；已有标签时先清空。
-  void adopt(List<BrowserWindow> tabs, {String? activeId}) {
+  void adopt(
+    List<BrowserWindow> tabs, {
+    String? activeId,
+    List<TabGroup>? groups,
+  }) {
+    if (groups != null && groups.isNotEmpty) {
+      _groups
+        ..clear()
+        ..addAll(groups);
+    }
     _windows
       ..clear()
       ..addAll(tabs);
@@ -162,7 +208,9 @@ class WindowRegistry {
     _seq = maxSeq;
     _activeId = activeId != null && byId(activeId) != null
         ? activeId
-        : (tabs.isEmpty ? null : tabs.first.id);
+        : (tabs.where((t) => !t.isArchived).isEmpty
+            ? null
+            : tabs.firstWhere((t) => !t.isArchived).id);
   }
 
   bool activate(String id) {
@@ -196,6 +244,7 @@ class WindowRegistry {
     final ids = _windows.map((w) => w.id).toList();
     _released.addAll(ids);
     _lastUsed.clear();
+    _archiveOrder.clear();
     _windows.clear();
     _activeId = null;
     return ids;
@@ -258,6 +307,144 @@ class WindowRegistry {
     if (y.isNaN || y.isInfinite || y < 0) return false;
     if (byId(id)?.scrollY == y) return false;
     return update(id, (w) => w.copyWith(scrollY: y));
+  }
+
+  // ---- 标签组（0.7.3）----
+
+  /// 建一个组。同名允许（靠 id 识别），id 自动避开已用的。
+  TabGroup addGroup(String name, {int? color}) {
+    final group = TabGroup(
+      id: nextGroupId(_groups.map((g) => g.id).toSet()),
+      name: name.trim().isEmpty ? '未命名分组' : name.trim(),
+      color: color ?? kTabGroupColors[_groups.length % kTabGroupColors.length],
+    );
+    _groups.add(group);
+    return group;
+  }
+
+  bool renameGroup(String groupId, String name) {
+    final index = _groups.indexWhere((g) => g.id == groupId);
+    if (index < 0) return false;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return false;
+    _groups[index] = _groups[index].copyWith(name: trimmed);
+    return true;
+  }
+
+  bool recolorGroup(String groupId, int color) {
+    final index = _groups.indexWhere((g) => g.id == groupId);
+    if (index < 0) return false;
+    _groups[index] = _groups[index].copyWith(color: color);
+    return true;
+  }
+
+  /// 删组：组里的标签回到未分组，标签本身不删。
+  bool removeGroup(String groupId) {
+    final index = _groups.indexWhere((g) => g.id == groupId);
+    if (index < 0) return false;
+    _groups.removeAt(index);
+    for (var i = 0; i < _windows.length; i++) {
+      if (_windows[i].groupId == groupId) {
+        _windows[i] = _windows[i].copyWith(groupId: null);
+      }
+    }
+    return true;
+  }
+
+  /// 把标签移进组；[groupId] 为空表示移出分组。
+  bool moveToGroup(String tabId, String? groupId) {
+    final gid = (groupId == null || groupId.trim().isEmpty)
+        ? null
+        : groupId.trim();
+    if (gid != null && !_groups.any((g) => g.id == gid)) return false;
+    return update(tabId, (w) => w.copyWith(groupId: gid));
+  }
+
+  /// 整组关闭：返回被关闭的标签 id。
+  List<String> closeGroup(String groupId) {
+    final ids = _windows
+        .where((w) => w.groupId == groupId)
+        .map((w) => w.id)
+        .toList(growable: false);
+    for (final id in ids) {
+      close(id);
+    }
+    // 组一定要删掉：哪怕这组原本是空的，用户点「关闭分组」就是在删它
+    _groups.removeWhere((g) => g.id == groupId);
+    return ids;
+  }
+
+  /// 只删组、留下标签（标签回到未分组）。界面上「删除分组」走这条，
+  /// 「关闭分组」走 [closeGroup]——两者不能混，否则删个组会连页面一起关掉。
+  bool deleteGroupKeepTabs(String groupId) => removeGroup(groupId);
+
+  // ---- 归档（0.7.3）----
+
+  /// 把标签收进归档区。归档的标签同时被冻结（不占活的预算）。
+  bool archive(String id, {int? at}) {
+    final w = byId(id);
+    if (w == null || w.isArchived) return false;
+    final changed = update(
+      id,
+      (cur) => cur.copyWith(
+        archivedAt: at ?? DateTime.now().millisecondsSinceEpoch,
+        tabState: TabState.frozen,
+      ),
+    );
+    if (changed) {
+      _archiveOrder.remove(id);
+      _archiveOrder.insert(0, id);
+    }
+    return changed;
+  }
+
+  /// 从归档区取回（只是取消归档，真正加载由唤醒流程做）。
+  bool unarchive(String id) {
+    final w = byId(id);
+    if (w == null || !w.isArchived) return false;
+    _archiveOrder.remove(id);
+    return update(id, (cur) => cur.copyWith(archivedAt: null));
+  }
+
+  /// 按闲置规则自动归档，返回被归档的 id。
+  List<String> archiveIdle({
+    required DateTime now,
+    Duration idleFor = kArchiveIdleFor,
+    bool autoEnabled = true,
+    int limit = kArchiveMax,
+  }) {
+    final candidates = <ArchiveCandidate>[
+      for (final w in _windows)
+        ArchiveCandidate(
+          id: w.id,
+          lastUsedAt: w.lastUsedAt,
+          isActive: w.id == _activeId,
+          archived: w.isArchived,
+          isHome: w.isHome,
+          hasGroup: w.hasGroup,
+        ),
+    ];
+    final ids = pickArchivable(
+      candidates,
+      now: now,
+      idleFor: idleFor,
+      autoEnabled: autoEnabled,
+    );
+    for (final id in ids) {
+      archive(id, at: now.millisecondsSinceEpoch);
+    }
+    // 超上限时丢掉最久没用的那些（直接关掉，不是只从归档列表里藏起来）
+    final trimmed = trimArchive(
+      _archiveOrder,
+      lastUsedAt: <String, int>{
+        for (final w in _windows) w.id: w.lastUsedAt,
+      },
+      limit: limit,
+    );
+    for (final id in trimmed) {
+      close(id);
+    }
+    return ids;
   }
 
   bool setProgress(String id, double progress) {

@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import '../models/browser_window.dart';
 import 'tab_freeze.dart';
+import 'tab_groups.dart';
 
 /// 一次恢复的结果。
 class TabRestoreResult {
@@ -19,15 +20,18 @@ class TabRestoreResult {
     required this.tabs,
     required this.activeId,
     required this.status,
+    this.groups = const <TabGroup>[],
   });
 
   const TabRestoreResult.empty()
       : tabs = const <BrowserWindow>[],
         activeId = null,
+        groups = const <TabGroup>[],
         status = TabRestoreStatus.empty;
 
   final List<BrowserWindow> tabs;
   final String? activeId;
+  final List<TabGroup> groups;
   final TabRestoreStatus status;
 
   bool get restored => status == TabRestoreStatus.restored && tabs.isNotEmpty;
@@ -50,6 +54,7 @@ class TabCodec {
   /// 用对象而不是裸数组：活动标签也要记住，不然重开之后用户得自己找刚才那一页。
   static const String _kTabs = 'tabs';
   static const String _kActiveIndex = 'activeIndex';
+  static const String _kGroups = 'groups';
 
   // ---- 纯函数部分：编解码，不碰 IO，方便 dart run 直接验 ----
 
@@ -63,6 +68,9 @@ class TabCodec {
         'createdAt': w.createdAt.millisecondsSinceEpoch,
         // 首页标签没有地址也没有标题，只靠这个字段才认得出是一条合法记录
         if (w.isHome) 'home': true,
+        if (w.hasGroup) 'group': w.groupId,
+        if (w.isArchived) 'archivedAt': w.archivedAt,
+        if (w.lastUsedAt > 0) 'lastUsedAt': w.lastUsedAt,
       };
 
   /// 反序列化一条。坏条目返回 null（缺地址又没有标题的，恢复出来也没意义）。
@@ -95,6 +103,11 @@ class TabCodec {
         title: hasTitle ? title : null,
         iconUrl: m['iconUrl'] as String?,
         scrollY: scroll.isFinite && scroll > 0 ? scroll : 0,
+        groupId: (m['group'] as String?)?.trim().isEmpty ?? true
+            ? null
+            : (m['group'] as String?)?.trim(),
+        archivedAt: (m['archivedAt'] as num?)?.toInt(),
+        lastUsedAt: (m['lastUsedAt'] as num?)?.toInt() ?? 0,
         // 恢复时一律先标冻结，由调用方按预算把前几个标活
         tabState: TabState.frozen,
       );
@@ -104,7 +117,11 @@ class TabCodec {
   }
 
   /// 把整个列表编码成一个 JSON 字符串。
-  static String encodeList(List<BrowserWindow> tabs, {String? activeId}) {
+  static String encodeList(
+    List<BrowserWindow> tabs, {
+    String? activeId,
+    List<TabGroup> groups = const <TabGroup>[],
+  }) {
     // 存下标而不是 id：恢复时 id 会重新编号，存 id 一定对不上
     final index = activeId == null
         ? -1
@@ -112,6 +129,8 @@ class TabCodec {
     return jsonEncode(<String, Object?>{
       _kTabs: tabs.map(encodeTab).toList(),
       _kActiveIndex: index,
+      if (groups.isNotEmpty)
+        _kGroups: groups.map((g) => g.toJson()).toList(),
     });
   }
 
@@ -135,15 +154,23 @@ class TabCodec {
       final activeId = index >= 0 && index < tabs.length
           ? tabs[index].id
           : tabs.first.id;
+      final rawGroups = decoded[_kGroups];
+      final groups = <TabGroup>[
+        if (rawGroups is List)
+          for (final g in rawGroups)
+            if (TabGroup.fromJson(g) != null) TabGroup.fromJson(g)!,
+      ];
       return TabRestoreResult(
         tabs: tabs,
         activeId: activeId,
+        groups: groups,
         status: TabRestoreStatus.restored,
       );
     } catch (_) {
       return const TabRestoreResult(
         tabs: <BrowserWindow>[],
         activeId: null,
+        groups: <TabGroup>[],
         status: TabRestoreStatus.failed,
       );
     }

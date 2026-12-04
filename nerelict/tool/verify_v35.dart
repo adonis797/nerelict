@@ -212,16 +212,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.2+43'), 'pubspec 基础版本为 0.7.2 / code 43');
+  check(pubspec.contains('version: 0.7.3+44'), 'pubspec 基础版本为 0.7.3 / code 44');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.2 ');
-  final prevEntry = historyText.indexOf('> v0.7.1 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.2 插在 0.7.1 之前');
+  final newEntry = historyText.indexOf('> v0.7.3 ');
+  final prevEntry = historyText.indexOf('> v0.7.2 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.3 插在 0.7.2 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -246,7 +246,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.2'"), '设置页版本为 0.7.2');
+  check(settingsFile.contains("appVersion = '0.7.3'"), '设置页版本为 0.7.3');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -520,7 +520,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 42;
+  const int publishedVersionCode = 43;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -531,7 +531,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.2', '当前展示版本为 0.7.2');
+  check(semver == '0.7.3', '当前展示版本为 0.7.3');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -2041,6 +2041,70 @@ void main() {
       '滚动位置由 view 主动取，不靠一次性 widget 参数');
   check(read('README.md').contains('不预加载'),
       'README 写明恢复不预加载');
+
+  stdout.writeln('=== 47. 0.7.3 标签分组与闲置归档 ===');
+  final groups073 = read('lib/services/tab_groups.dart');
+  final archive073 = read('lib/services/tab_archive.dart');
+  final registry073 = read('lib/state/window_registry.dart');
+  final grid073 = read('lib/ui/tab_grid.dart');
+  final readme073 = read('README.md');
+
+  check(groups073.contains('class TabGroup') &&
+      groups073.contains('List<TabGroupBucket> bucketize'),
+      '分组是纯 Dart：组模型 + 按组聚合');
+  check(groups073.contains('kTabGroupColors') &&
+      groups073.contains('String nextGroupId'),
+      '组有预设色，新组 id 不与已有冲突');
+  check(groups073.contains('kUngroupedLabel'),
+      '未分组有固定展示名');
+  check(groups073.contains('collapsedGroupIds'),
+      '折叠状态由调用方传入，聚合函数不持有状态');
+
+  check(archive073.contains('const Duration kArchiveIdleFor') &&
+      archive073.contains('Duration(days: 7)'),
+      '闲置阈值是 7 天');
+  check(archive073.contains('List<String> pickArchivable') &&
+      archive073.contains('isActive') &&
+      archive073.contains('hasGroup'),
+      '归档判定跳过当前 / 上组 / 首页标签');
+  check(archive073.contains('const int kArchiveMax'),
+      '归档有上限，不做无限堆积');
+  check(archive073.contains('String archiveSummary'),
+      '归档区文案统一');
+
+  check(registry073.contains('List<TabGroup> get groups') &&
+      registry073.contains('TabGroup addGroup('),
+      '注册表管组');
+  check(registry073.contains('bool removeGroup(String groupId)') &&
+      registry073.contains('closeGroup'),
+      '能只删组（标签留下）与整组关闭（连标签）');
+  check(registry073.contains('List<BrowserWindow> get activeWindows') &&
+      registry073.contains('int get archivedCount'),
+      '活动与归档是两个口径');
+  check(registry073.contains('bool get isFull => count >= maxWindows') &&
+      registry073.contains('count => activeWindows.length'),
+      '20 个上限只算活动标签（归档不占名额）');
+  check(registry073.contains('bool archive(String id') &&
+      registry073.contains('TabState.frozen'),
+      '归档的标签同时被冻结（不占活的预算）');
+  check(registry073.contains('lastUsedAt: DateTime.now().millisecondsSinceEpoch'),
+      '使用时间写进快照（跨进程判闲置）');
+
+  check(grid073.contains('class _GroupBar') &&
+      grid073.contains('ArchiveSection'),
+      'UI 有分组条与归档区');
+  check(grid073.contains('class _GroupHeader') &&
+      grid073.contains('_collapsed'),
+      '组可折叠（折叠只出组头）');
+  check(grid073.contains('class _CardMenu') &&
+      grid073.contains("收进归档"),
+      '卡片菜单能移组与收进归档');
+  check(grid073.contains('kFrozenLabel') || grid073.contains('isFrozen'),
+      '冻结状态在卡片上仍可见');
+  check(read('lib/state/settings_state.dart').contains('autoArchiveTabs'),
+      '自动归档可在设置里关');
+  check(readme073.contains('不占 20 个名额'),
+      'README 写明归档不占名额');
 
   stdout.writeln();
   if (failures.isEmpty) {

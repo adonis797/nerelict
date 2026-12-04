@@ -22,7 +22,7 @@ import 'widgets/app_menu.dart';
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
 
-  static const String appVersion = '0.7.2';
+  static const String appVersion = '0.7.3';
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -275,7 +275,13 @@ class _SettingsTabState extends State<SettingsTab> {
                 _CategoryTile(
                   icon: Icons.lightbulb_outline,
                   title: '运行',
-                  value: settings.keepScreenOn ? '屏幕常亮 开' : '屏幕常亮 关',
+                  value: settings.autoArchiveTabs
+                      ? (settings.keepScreenOn
+                          ? '常亮开 · 自动归档开'
+                          : '常亮关 · 自动归档开')
+                      : (settings.keepScreenOn
+                          ? '常亮开 · 自动归档关'
+                          : '常亮关 · 自动归档关'),
                   p: p,
                   onTap: () => _open(context, '运行', _runtimePage),
                 ),
@@ -592,7 +598,7 @@ List<Widget> _runtimePage(
 ) {
   return <Widget>[
     _SettingCard(
-      titles: ['屏幕常亮'],
+      titles: ['屏幕常亮', '自动归档闲置标签'],
       children: <Widget>[
         SwitchListTile(
           value: settings.keepScreenOn,
@@ -604,6 +610,20 @@ List<Widget> _runtimePage(
                 : '已关闭 · 交给系统息屏策略，长时间任务可能被休眠打断',
           ),
           secondary: Icon(Icons.lightbulb_outline, color: p.accent),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        ),
+        Divider(height: 1, color: p.border),
+        // 0.7.3：超过 7 天没动过、没分组、非当前的标签收进归档区
+        SwitchListTile(
+          value: settings.autoArchiveTabs,
+          onChanged: settings.setAutoArchiveTabs,
+          title: const Text('自动归档闲置标签'),
+          subtitle: Text(
+            settings.autoArchiveTabs
+                ? '已开启 · 超过 7 天没打开的标签会收进标签页底部「已归档」，不占 20 个名额'
+                : '已关闭 · 标签一直留在主网格里，可手动「收进归档」',
+          ),
+          secondary: Icon(Icons.inventory_2_outlined, color: p.accent),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
         ),
       ],

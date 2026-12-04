@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/browser_window.dart';
+import '../services/tab_archive.dart';
+import '../services/tab_groups.dart';
 import '../services/tab_store.dart';
 import 'window_registry.dart';
 
@@ -55,7 +57,11 @@ class WindowsState extends ChangeNotifier {
       if (result.tabs.isNotEmpty) {
         final tabs =
             TabCodec.applyLiveBudget(result.tabs, activeId: result.activeId);
-        _registry.adopt(tabs, activeId: result.activeId);
+        _registry.adopt(
+          tabs,
+          activeId: result.activeId,
+          groups: result.groups,
+        );
       }
     } catch (_) {
       _restoreStatus = TabRestoreStatus.failed;
@@ -78,7 +84,11 @@ class WindowsState extends ChangeNotifier {
   Future<void> persistNow() async {
     _persistTimer?.cancel();
     _persistTimer = null;
-    await _store.save(_registry.windows, activeId: _registry.activeId);
+    await _store.save(
+      _registry.windows,
+      activeId: _registry.activeId,
+      groups: _registry.groups,
+    );
   }
 
   /// 清掉盘上的记录（关光标签 / 用户主动清空）。
@@ -88,7 +98,20 @@ class WindowsState extends ChangeNotifier {
     await _store.clear();
   }
 
-  List<BrowserWindow> get windows => _registry.windows;
+  /// 主网格里的标签（不含归档）。`[N]` 与网格都读它。
+  List<BrowserWindow> get windows => _registry.activeWindows;
+
+  /// 全部标签（含归档）。
+  List<BrowserWindow> get allWindows => _registry.windows;
+
+  /// 归档区，最近的在前。
+  List<BrowserWindow> get archivedWindows => _registry.archivedWindows;
+
+  int get archivedCount => _registry.archivedCount;
+  int get totalCount => _registry.totalCount;
+
+  /// 用户建的组。
+  List<TabGroup> get groups => _registry.groups;
   Set<String> get releasedIds => _registry.releasedIds;
   int get count => _registry.count;
   bool get isFull => _registry.isFull;
@@ -200,6 +223,71 @@ class WindowsState extends ChangeNotifier {
   List<String> get leastRecentlyUsed => _registry.leastRecentlyUsed;
 
   /// 进度是纯运行时状态，不落盘（0.7.2）。
+  // ---- 分组与归档（0.7.3）----
+
+  TabGroup addGroup(String name, {int? color}) {
+    final group = _registry.addGroup(name, color: color);
+    _changed();
+    return group;
+  }
+
+  bool renameGroup(String groupId, String name) {
+    final changed = _registry.renameGroup(groupId, name);
+    if (changed) _changed();
+    return changed;
+  }
+
+  bool recolorGroup(String groupId, int color) {
+    final changed = _registry.recolorGroup(groupId, color);
+    if (changed) _changed();
+    return changed;
+  }
+
+  /// 删组但留下标签（标签回到未分组）。
+  bool deleteGroup(String groupId) {
+    final changed = _registry.removeGroup(groupId);
+    if (changed) _changed();
+    return changed;
+  }
+
+  bool moveToGroup(String tabId, String? groupId) {
+    final changed = _registry.moveToGroup(tabId, groupId);
+    if (changed) _changed();
+    return changed;
+  }
+
+  List<String> closeGroup(String groupId) {
+    final ids = _registry.closeGroup(groupId);
+    if (ids.isNotEmpty) _changed();
+    return ids;
+  }
+
+  bool archiveTab(String id) {
+    final changed = _registry.archive(id);
+    if (changed) _changed();
+    return changed;
+  }
+
+  bool unarchiveTab(String id) {
+    final changed = _registry.unarchive(id);
+    if (changed) _changed();
+    return changed;
+  }
+
+  /// 按闲置规则批量归档，返回被归档的 id。
+  List<String> archiveIdleTabs({
+    Duration idleFor = kArchiveIdleFor,
+    bool autoEnabled = true,
+  }) {
+    final ids = _registry.archiveIdle(
+      now: DateTime.now(),
+      idleFor: idleFor,
+      autoEnabled: autoEnabled,
+    );
+    if (ids.isNotEmpty) _changed();
+    return ids;
+  }
+
   bool setProgress(String id, double progress) {
     final changed = _registry.setProgress(id, progress);
     if (changed) _changedNoPersist();

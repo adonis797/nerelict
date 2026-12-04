@@ -3,7 +3,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import '../models/browser_window.dart';
+import '../services/tab_archive.dart';
 import '../services/tab_freeze.dart';
+import '../services/tab_groups.dart';
 import 'app_theme.dart';
 import 'site_icon.dart';
 
@@ -30,6 +32,19 @@ class TabGridView extends StatefulWidget {
     required this.onCloseAll,
     required this.onOpenDownloads,
     this.onExit,
+    this.groups = const <TabGroup>[],
+    this.archived = const <BrowserWindow>[],
+    this.onSetGroup,
+    this.onAddGroup,
+    this.onRenameGroup,
+    this.onCloseGroup,
+    this.onDeleteGroup,
+    this.onArchive,
+    this.onUnarchive,
+    this.onRestoreArchived,
+    this.onDeleteArchived,
+    this.autoArchive = true,
+    this.onToggleAutoArchive,
   });
 
   final List<BrowserWindow> tabs;
@@ -50,6 +65,40 @@ class TabGridView extends StatefulWidget {
   /// 回到主界面（标签保留）。
   final VoidCallback? onExit;
 
+  // ---- 分组与归档（0.7.3）----
+
+  final List<TabGroup> groups;
+
+  /// 归档区（最近的在前）。
+  final List<BrowserWindow> archived;
+
+  /// 把标签移进组；[groupId] 为 null 表示移出分组。
+  final void Function(String tabId, String? groupId)? onSetGroup;
+
+  /// 新建组，返回新组的 id。
+  final String? Function(String name)? onAddGroup;
+
+  /// 改名。
+  final void Function(String groupId, String name)? onRenameGroup;
+
+  /// 整组关闭（连标签一起关）。
+  final void Function(String groupId)? onCloseGroup;
+
+  /// 只删分组，标签回到未分组。
+  final void Function(String groupId)? onDeleteGroup;
+
+  /// 收进归档 / 从归档取回。
+  final void Function(String id)? onArchive;
+  final void Function(String id)? onUnarchive;
+
+  /// 归档区整体操作。
+  final VoidCallback? onRestoreArchived;
+  final VoidCallback? onDeleteArchived;
+
+  /// 自动归档开关（设置里那个）。
+  final bool autoArchive;
+  final void Function(bool enabled)? onToggleAutoArchive;
+
   @override
   State<TabGridView> createState() => _TabGridViewState();
 }
@@ -59,6 +108,15 @@ class _TabGridViewState extends State<TabGridView> {
   String _query = '';
   bool _listMode = false;
 
+  /// 折叠的组（0.7.3）：折叠后只出一张组卡。
+  final Set<String> _collapsed = <String>{};
+
+  /// 当前筛的组：null = 全部；'' = 只看未分组。
+  String? _groupFilter;
+
+  /// 归档区是否展开。
+  bool _archiveOpen = false;
+
   @override
   void dispose() {
     _searchCtrl.dispose();
@@ -66,13 +124,205 @@ class _TabGridViewState extends State<TabGridView> {
   }
 
   List<BrowserWindow> get _visible {
+    var list = widget.tabs;
+    // 组筛选（0.7.3）：'' 是未分组，null 是全部
+    final gf = _groupFilter;
+    if (gf != null) {
+      list = gf.isEmpty
+          ? list.where((t) => !t.hasGroup).toList()
+          : list.where((t) => t.groupId == gf).toList();
+    }
     final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return widget.tabs;
-    return widget.tabs.where((w) {
-      final host = w.url == null ? '' : (Uri.tryParse(w.url!)?.host ?? '');
-      return w.displayTitle.toLowerCase().contains(q) ||
-          host.toLowerCase().contains(q);
-    }).toList();
+    if (q.isNotEmpty) {
+      list = list.where((w) {
+        final host = w.url == null ? '' : (Uri.tryParse(w.url!)?.host ?? '');
+        return w.displayTitle.toLowerCase().contains(q) ||
+            host.toLowerCase().contains(q);
+      }).toList();
+    }
+    return list;
+  }
+
+  /// 按组把可见标签归拢；折叠的组只留一个「组头」标记。
+  List<TabGroupBucket> get _buckets {
+    final visible = _visible;
+    return bucketize(
+      tabIds: visible.map((t) => t.id).toList(),
+      tabGroupIds: <String, String?>{
+        for (final t in visible) t.id: t.groupId,
+      },
+      groups: widget.groups,
+      collapsedGroupIds: _collapsed,
+    );
+  }
+
+  /// 组管理：改名 / 换色 / 整组关闭 / 删组。
+  Future<void> _showGroupSheet() async {
+    final p = paletteOf(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.7,
+          ),
+          child: StatefulBuilder(
+            builder: (ctx2, setSheet) {
+              final groups = widget.groups;
+              return ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Text('分组', style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: p.text)),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () async {
+                          final name = await _promptText(ctx2, '新建分组', '分组名');
+                          if (name == null || name.trim().isEmpty) return;
+                          widget.onAddGroup?.call(name.trim());
+                          if (ctx2.mounted) setSheet(() {});
+                          if (mounted) setState(() {});
+                        },
+                        icon: const Icon(Icons.add, size: 17),
+                        label: const Text('新建', style: TextStyle(fontSize: 12.5)),
+                      ),
+                    ],
+                  ),
+                  if (groups.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Text('还没有分组 · 点右上角「新建」把标签归拢起来',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12.5, color: p.textFaint)),
+                    )
+                  else
+                    for (final g in groups)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Container(
+                          width: 14,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            color: Color(g.color),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        title: Text(g.name,
+                            style: TextStyle(fontSize: 13.5, color: p.text)),
+                        subtitle: Text(
+                          '${widget.tabs.where((t) => t.groupId == g.id).length} 个标签',
+                          style: TextStyle(fontSize: 11.5, color: p.textFaint),
+                        ),
+                        trailing: PopupMenuButton<String>(
+                          tooltip: '分组操作',
+                          icon: Icon(Icons.more_vert,
+                              size: 18, color: p.textFaint),
+                          onSelected: (value) async {
+                            if (value == 'rename') {
+                              final name =
+                                  await _promptText(ctx2, '重命名分组', '分组名', initial: g.name);
+                              if (name == null || name.trim().isEmpty) return;
+                              widget.onRenameGroup?.call(g.id, name.trim());
+                            } else if (value == 'close') {
+                              final ok = await _confirm(
+                                ctx2,
+                                '关闭分组「${g.name}」',
+                                '组里的标签会一起关闭，页面与进度不保留。',
+                              );
+                              if (ok != true) return;
+                              widget.onCloseGroup?.call(g.id);
+                            } else if (value == 'delete') {
+                              final ok = await _confirm(
+                                ctx2,
+                                '删除分组「${g.name}」',
+                                '组里的标签会回到「未分组」，标签本身保留。',
+                              );
+                              if (ok != true) return;
+                              widget.onDeleteGroup?.call(g.id);
+                            }
+                            if (ctx2.mounted) setSheet(() {});
+                            if (mounted) setState(() {});
+                          },
+                          itemBuilder: (_) => const <PopupMenuEntry<String>>[
+                            PopupMenuItem<String>(
+                                value: 'rename', child: Text('重命名')),
+                            PopupMenuItem<String>(
+                                value: 'close', child: Text('关闭分组（连标签）')),
+                            PopupMenuItem<String>(
+                                value: 'delete', child: Text('只删分组')),
+                          ],
+                        ),
+                      ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<String?> _promptText(
+    BuildContext ctx,
+    String title,
+    String hint, {
+    String initial = '',
+  }) async {
+    final ctrl = TextEditingController(text: initial);
+    final result = await showDialog<String>(
+      context: ctx,
+      builder: (dctx) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(hintText: hint),
+          onSubmitted: (v) => Navigator.of(dctx).pop(v),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dctx).pop(ctrl.text),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return result;
+  }
+
+  Future<bool?> _confirm(BuildContext ctx, String title, String body) {
+    return showDialog<bool>(
+      context: ctx,
+      builder: (dctx) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontSize: 16)),
+        content: Text(body, style: const TextStyle(fontSize: 13)),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dctx).pop(true),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -142,52 +392,210 @@ class _TabGridViewState extends State<TabGridView> {
                 ),
               ),
             ),
+            // 分组条（只在有组或正在筛组时出现）：一排可点的组标签
+            if (widget.groups.isNotEmpty || _groupFilter != null)
+              _GroupBar(
+                p: p,
+                groups: widget.groups,
+                selected: _groupFilter,
+                ungroupedCount:
+                    widget.tabs.where((t) => !t.hasGroup).length,
+                onSelect: (gid) => setState(() {
+                  _groupFilter = _groupFilter == gid ? null : gid;
+                }),
+                onManage: _showGroupSheet,
+              ),
             Expanded(
               child: widget.tabs.isEmpty
                   ? _EmptyTabs(p: p, onNew: widget.onNew)
                   : visible.isEmpty
                       ? _NoMatch(p: p, query: _query.trim())
-                      : _listMode
-                          ? ListView.separated(
-                              padding:
-                                  const EdgeInsets.fromLTRB(12, 0, 12, 24),
-                              itemCount: visible.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(height: 8),
-                              itemBuilder: (context, i) => _TabRow(
-                                window: visible[i],
-                                selected: visible[i].id == widget.activeId,
-                                thumbnail: widget.thumbnails[visible[i].id],
-                                sniffCount:
-                                    widget.sniffCounts[visible[i].id] ?? 0,
-                                onTap: () => widget.onOpen(visible[i].id),
-                                onClose: () => widget.onClose(visible[i].id),
-                              ),
-                            )
-                          : GridView.builder(
-                              padding:
-                                  const EdgeInsets.fromLTRB(12, 0, 12, 24),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 2,
-                                mainAxisSpacing: 10,
-                                crossAxisSpacing: 10,
-                                childAspectRatio: 0.92,
-                              ),
-                              itemCount: visible.length,
-                              itemBuilder: (context, i) => _TabCard(
-                                window: visible[i],
-                                selected: visible[i].id == widget.activeId,
-                                thumbnail: widget.thumbnails[visible[i].id],
-                                sniffCount:
-                                    widget.sniffCounts[visible[i].id] ?? 0,
-                                onTap: () => widget.onOpen(visible[i].id),
-                                onClose: () => widget.onClose(visible[i].id),
-                              ),
-                            ),
+                      : _buildBody(visible),
+            ),
+            // 归档区（0.7.3）：有归档才出现，默认折叠成一行
+            ArchiveSection(
+              p: p,
+              items: widget.archived,
+              open: _archiveOpen,
+              onToggle: () => setState(() => _archiveOpen = !_archiveOpen),
+              onRestore: () {
+                widget.onRestoreArchived?.call();
+                setState(() => _archiveOpen = false);
+              },
+              onDelete: () => widget.onDeleteArchived?.call(),
+              onUnarchive: (id) => widget.onUnarchive?.call(id),
+              autoArchive: widget.autoArchive,
+              onToggleAuto: widget.onToggleAutoArchive,
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// 主体：有分组时按组分段（折叠的组只出一张组头），没有分组时沿用原来的平铺。
+  Widget _buildBody(List<BrowserWindow> visible) {
+    final p = paletteOf(context);
+    final buckets = _buckets;
+    final grouped = buckets.any((b) => !b.isUngrouped);
+    if (!grouped) {
+      return _listMode ? _buildList(visible) : _buildGrid(visible);
+    }
+    // 分组模式：一段一段往下排，组头下面跟这个组的卡片
+    final rows = <Widget>[];
+    for (final b in buckets) {
+      final inGroup = visible
+          .where((t) => b.tabIds.contains(t.id))
+          .toList(growable: false);
+      rows.add(_GroupHeader(
+        p: p,
+        bucket: b,
+        collapsed: b.isCollapsed,
+        onToggle: () => setState(() {
+          if (_collapsed.contains(b.groupId)) {
+            _collapsed.remove(b.groupId);
+          } else {
+            _collapsed.add(b.groupId);
+          }
+        }),
+        onCloseGroup:
+            b.isUngrouped ? null : () => widget.onCloseGroup?.call(b.groupId),
+      ));
+      if (!b.isCollapsed) {
+        rows.add(inGroup.isEmpty
+            ? const SizedBox.shrink()
+            : (_listMode ? _buildList(inGroup) : _buildGrid(inGroup)));
+      }
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+      children: rows,
+    );
+  }
+
+  Widget _buildGrid(List<BrowserWindow> items) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.only(bottom: 10),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+        childAspectRatio: 0.92,
+      ),
+      itemCount: items.length,
+      itemBuilder: (context, i) => _TabCard(
+        window: items[i],
+        selected: items[i].id == widget.activeId,
+        thumbnail: widget.thumbnails[items[i].id],
+        sniffCount: widget.sniffCounts[items[i].id] ?? 0,
+        groups: widget.groups,
+        onTap: () => widget.onOpen(items[i].id),
+        onClose: () => widget.onClose(items[i].id),
+        onSetGroup: widget.onSetGroup == null
+            ? null
+            : (gid) => widget.onSetGroup!(items[i].id, gid),
+        onArchive:
+            widget.onArchive == null ? null : () => widget.onArchive!(items[i].id),
+        onAddGroup: widget.onAddGroup,
+      ),
+    );
+  }
+
+  Widget _buildList(List<BrowserWindow> items) {
+    return Column(
+      children: <Widget>[
+        for (var i = 0; i < items.length; i++) ...<Widget>[
+          if (i > 0) const SizedBox(height: 8),
+          _TabRow(
+            window: items[i],
+            selected: items[i].id == widget.activeId,
+            thumbnail: widget.thumbnails[items[i].id],
+            sniffCount: widget.sniffCounts[items[i].id] ?? 0,
+            onTap: () => widget.onOpen(items[i].id),
+            onClose: () => widget.onClose(items[i].id),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 分组头：色点 + 组名 + 数量 + 折叠箭头 + 整组关闭。
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({
+    required this.p,
+    required this.bucket,
+    required this.collapsed,
+    required this.onToggle,
+    this.onCloseGroup,
+  });
+
+  final AppPalette p;
+  final TabGroupBucket bucket;
+  final bool collapsed;
+  final VoidCallback onToggle;
+  final VoidCallback? onCloseGroup;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Row(
+        children: <Widget>[
+          InkWell(
+            onTap: onToggle,
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    collapsed
+                        ? Icons.chevron_right
+                        : Icons.keyboard_arrow_down,
+                    size: 18,
+                    color: p.textFaint,
+                  ),
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: Color(bucket.color),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    bucket.name,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: p.textSub,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '${bucket.count}',
+                    style: TextStyle(fontSize: 11.5, color: p.textDisabled),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const Spacer(),
+          if (onCloseGroup != null)
+            InkWell(
+              onTap: onCloseGroup,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Icon(Icons.close, size: 15, color: p.textDisabled),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -313,6 +721,10 @@ class _TabCard extends StatelessWidget {
     required this.sniffCount,
     required this.onTap,
     required this.onClose,
+    this.groups = const <TabGroup>[],
+    this.onSetGroup,
+    this.onArchive,
+    this.onAddGroup,
   });
 
   final BrowserWindow window;
@@ -321,6 +733,14 @@ class _TabCard extends StatelessWidget {
   final int sniffCount;
   final VoidCallback onTap;
   final VoidCallback onClose;
+
+  /// 可选的组（0.7.3）。
+  final List<TabGroup> groups;
+
+  /// 移到分组；`null` 是移出分组。
+  final void Function(String? groupId)? onSetGroup;
+  final VoidCallback? onArchive;
+  final String? Function(String name)? onAddGroup;
 
   @override
   Widget build(BuildContext context) {
@@ -367,6 +787,15 @@ class _TabCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (onSetGroup != null || onArchive != null)
+                    _CardMenu(
+                      p: p,
+                      window: window,
+                      groups: groups,
+                      onSetGroup: onSetGroup,
+                      onArchive: onArchive,
+                      onAddGroup: onAddGroup,
+                    ),
                   InkWell(
                     customBorder: const CircleBorder(),
                     onTap: onClose,
@@ -406,6 +835,17 @@ class _TabCard extends StatelessWidget {
                       style: TextStyle(fontSize: 11, color: p.textFaint),
                     ),
                   ),
+                  if (window.hasGroup && groupNameOf(window.id, <String, String?>{
+                    window.id: window.groupId,
+                  }, groups) != null) ...<Widget>[
+                    Text(
+                      groupNameOf(window.id, <String, String?>{
+                            window.id: window.groupId,
+                          }, groups)!,
+                      style: TextStyle(fontSize: 10.5, color: p.accent),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
                   if (window.isFrozen)
                     Row(
                       mainAxisSize: MainAxisSize.min,
@@ -675,4 +1115,385 @@ Color _siteColor(String host) {
   ];
   final hash = host.codeUnits.fold<int>(0, (a, b) => (a * 31 + b) & 0x7fffffff);
   return palette[hash % palette.length];
+}
+
+/// 分组条：一排可点的组（含「未分组」「全部」），最右是组管理入口。
+class _GroupBar extends StatelessWidget {
+  const _GroupBar({
+    required this.p,
+    required this.groups,
+    required this.selected,
+    required this.ungroupedCount,
+    required this.onSelect,
+    required this.onManage,
+  });
+
+  final AppPalette p;
+  final List<TabGroup> groups;
+  final String? selected;
+  final int ungroupedCount;
+  final void Function(String? gid) onSelect;
+  final VoidCallback onManage;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 40,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(12, 0, 6, 8),
+        children: <Widget>[
+          _groupChip(
+            label: '全部',
+            color: p.textSub,
+            active: selected == null,
+            onTap: () => onSelect(null),
+          ),
+          for (final g in groups)
+            _groupChip(
+              label: g.name,
+              color: Color(g.color),
+              active: selected == g.id,
+              onTap: () => onSelect(g.id),
+            ),
+          if (ungroupedCount > 0)
+            _groupChip(
+              label: '$kUngroupedLabel $ungroupedCount',
+              color: p.textFaint,
+              active: selected == '',
+              onTap: () => onSelect(''),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(left: 2),
+            child: TextButton.icon(
+              onPressed: onManage,
+              icon: Icon(Icons.tune, size: 15, color: p.accent),
+              label: Text('管理', style: TextStyle(fontSize: 12, color: p.accent)),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 30),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _groupChip({
+    required String label,
+    required Color color,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(15),
+        child: Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active
+                ? color.withValues(alpha: 0.16)
+                : p.surfaceAlt,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: active ? color.withValues(alpha: 0.5) : p.border,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: active ? color : p.textSub,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 归档区：底部一行，展开后是紧凑列表（0.7.3）。
+class ArchiveSection extends StatelessWidget {
+  const ArchiveSection({
+    super.key,
+    required this.p,
+    required this.items,
+    required this.open,
+    required this.onToggle,
+    required this.onRestore,
+    required this.onDelete,
+    required this.onUnarchive,
+    this.autoArchive = true,
+    this.onToggleAuto,
+  });
+
+  final AppPalette p;
+  final List<BrowserWindow> items;
+  final bool open;
+  final VoidCallback onToggle;
+  final VoidCallback onRestore;
+  final VoidCallback onDelete;
+  final void Function(String id) onUnarchive;
+  final bool autoArchive;
+  final void Function(bool enabled)? onToggleAuto;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surfaceAlt,
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          InkWell(
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.inventory_2_outlined,
+                      size: 16, color: p.textFaint),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      archiveSummary(items.length),
+                      style: TextStyle(fontSize: 12.5, color: p.textSub),
+                    ),
+                  ),
+                  Icon(
+                    open ? Icons.expand_more : Icons.chevron_right,
+                    size: 18,
+                    color: p.textFaint,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (open) ...<Widget>[
+            Row(
+              children: <Widget>[
+                const Spacer(),
+                TextButton(
+                  onPressed: onRestore,
+                  child: const Text('全部恢复', style: TextStyle(fontSize: 12)),
+                ),
+                TextButton(
+                  onPressed: onDelete,
+                  child: Text('删除全部',
+                      style: TextStyle(fontSize: 12, color: p.textFaint)),
+                ),
+                const SizedBox(width: 6),
+              ],
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: ListView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                itemCount: items.length,
+                itemBuilder: (context, i) {
+                  final w = items[i];
+                  final host = w.url == null
+                      ? ''
+                      : (Uri.tryParse(w.url!)?.host ?? '');
+                  return InkWell(
+                    onTap: () => onUnarchive(w.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 8),
+                      child: Row(
+                        children: <Widget>[
+                          Icon(Icons.tab, size: 15, color: p.textFaint),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              w.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12.5, color: p.textSub),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            host.isEmpty ? '首页' : host,
+                            style: TextStyle(fontSize: 11, color: p.textDisabled),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(Icons.restore, size: 15, color: p.accent),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 卡片右上角的「更多」：移到分组 / 收进归档（0.7.3）。
+class _CardMenu extends StatelessWidget {
+  const _CardMenu({
+    required this.p,
+    required this.window,
+    required this.groups,
+    this.onSetGroup,
+    this.onArchive,
+    this.onAddGroup,
+  });
+
+  final AppPalette p;
+  final BrowserWindow window;
+  final List<TabGroup> groups;
+  final void Function(String? groupId)? onSetGroup;
+  final VoidCallback? onArchive;
+  final String? Function(String name)? onAddGroup;
+
+  Future<void> _open(BuildContext context) async {
+    final anchor = context;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: p.surface,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 12, 8),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      window.displayTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, color: p.text),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            for (final g in groups)
+              ListTile(
+                dense: true,
+                leading: Container(
+                  width: 12,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: Color(g.color),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                title: Text('移到「${g.name}」',
+                    style: TextStyle(fontSize: 13, color: p.text)),
+                trailing: window.groupId == g.id
+                    ? Icon(Icons.check, size: 16, color: p.accent)
+                    : null,
+                onTap: () => Navigator.of(ctx).pop('g:${g.id}'),
+              ),
+            ListTile(
+              dense: true,
+              leading: Icon(Icons.add, size: 18, color: p.accent),
+              title: Text('新建分组并移入',
+                  style: TextStyle(fontSize: 13, color: p.text)),
+              onTap: () => Navigator.of(ctx).pop('new'),
+            ),
+            if (window.hasGroup)
+              ListTile(
+                dense: true,
+                leading: Icon(Icons.remove_circle_outline,
+                    size: 18, color: p.textFaint),
+                title: Text('移出分组',
+                    style: TextStyle(fontSize: 13, color: p.textSub)),
+                onTap: () => Navigator.of(ctx).pop('g:'),
+              ),
+            if (onArchive != null)
+              ListTile(
+                dense: true,
+                leading: Icon(Icons.inventory_2_outlined,
+                    size: 18, color: p.textFaint),
+                title: Text('收进归档',
+                    style: TextStyle(fontSize: 13, color: p.textSub)),
+                onTap: () => Navigator.of(ctx).pop('archive'),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (action == null) return;
+    if (action == 'archive') {
+      onArchive?.call();
+      return;
+    }
+    if (action == 'new') {
+      // 弹第二个对话框前先确认这个卡片还在树上
+      if (!anchor.mounted) return;
+      final ctrl = TextEditingController();
+      final name = await showDialog<String>(
+        context: anchor,
+        builder: (dctx) => AlertDialog(
+          title: const Text('新建分组', style: TextStyle(fontSize: 16)),
+          content: TextField(controller: ctrl, autofocus: true),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dctx).pop(ctrl.text),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      );
+      ctrl.dispose();
+      final trimmed = name?.trim();
+      if (trimmed == null || trimmed.isEmpty) return;
+      final gid = onAddGroup?.call(trimmed);
+      if (gid != null) onSetGroup?.call(gid);
+      return;
+    }
+    if (action.startsWith('g:')) {
+      final gid = action.substring(2);
+      onSetGroup?.call(gid.isEmpty ? null : gid);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      customBorder: const CircleBorder(),
+      onTap: () => _open(context),
+      child: Padding(
+        padding: const EdgeInsets.all(5),
+        child: Icon(Icons.more_horiz, size: 15, color: p.textFaint),
+      ),
+    );
+  }
 }
