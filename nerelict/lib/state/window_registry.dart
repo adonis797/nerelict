@@ -139,6 +139,32 @@ class WindowRegistry {
     return WindowOp(true, id: id, message: '已打开空白窗口');
   }
 
+  /// 直接把一批「恢复出来的」标签装进注册表（0.7.2 冷启动用）。
+  ///
+  /// [tabs] 的 id / createdAt / tabState 都按原样收下，只把内部序号接上，
+  /// 避免之后 `open()` 生成的新 id 与恢复出来的撞车。
+  /// 只在启动阶段调用一次；已有标签时先清空。
+  void adopt(List<BrowserWindow> tabs, {String? activeId}) {
+    _windows
+      ..clear()
+      ..addAll(tabs);
+    _lastUsed.clear();
+    _useSeq = 0;
+    // 从恢复顺序里挑一个够大的起点，保证新标签不会复用已有 id
+    var maxSeq = 0;
+    for (final t in tabs) {
+      final m = RegExp(r'w(\d+)$').firstMatch(t.id);
+      final n = m == null ? 0 : (int.tryParse(m.group(1)!) ?? 0);
+      if (n > maxSeq) maxSeq = n;
+      // 恢复出来的标签也算「刚用过一次」，按数组顺序排先后
+      _lastUsed[t.id] = ++_useSeq;
+    }
+    _seq = maxSeq;
+    _activeId = activeId != null && byId(activeId) != null
+        ? activeId
+        : (tabs.isEmpty ? null : tabs.first.id);
+  }
+
   bool activate(String id) {
     if (byId(id) == null || _activeId == id) return false;
     _activeId = id;

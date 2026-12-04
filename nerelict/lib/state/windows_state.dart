@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../models/browser_window.dart';
+import '../services/tab_store.dart';
 import 'window_registry.dart';
 
 /// 多窗口的 provider 状态：只负责「状态变了通知 UI」，转换逻辑全在 [WindowRegistry]。
@@ -9,8 +12,81 @@ import 'window_registry.dart';
 /// 但窗口快照保留下来，下次进入页面按 `BrowserWindow.url` 恢复加载，
 /// 既不会留下后台常驻的 WebView，也不会出现「窗口还在、页面是空的」僵尸状态。
 class WindowsState extends ChangeNotifier {
+  WindowsState({TabStore? store}) : _store = store ?? TabStore();
+
   final WindowRegistry _registry = WindowRegistry();
+  final TabStore _store;
   bool _disposed = false;
+
+  /// 上一次的活动标签：用来判断「切走了」。
+  ///
+  /// 放在状态层而不是页面层：标签页可以反复进出，页面 State 会被重建，
+  /// 挂在页面上的 `_lastActiveId` 每次都重置成当前值，切走事件就被吞掉了。
+  String? _previousActiveId;
+  String? get previousActiveId => _previousActiveId;
+
+  /// 冷启动恢复的状态：UI 用它在必要时给一句提示。
+  TabRestoreStatus _restoreStatus = TabRestoreStatus.empty;
+  TabRestoreStatus get restoreStatus => _restoreStatus;
+
+  /// 恢复是否已经跑完（成功 / 没有记录 / 失败都算跑完）。
+  ///
+  /// UI 必须等这个为 true 再决定「要不要新建一个首页标签」，
+  /// 否则会在读盘完成前看到空列表，抢先生成一个，变成「恢复 + 新建」多一个。
+  bool _restoreDone = false;
+  bool get restoreDone => _restoreDone;
+
+  /// 等恢复完成（已经在跑就直接等它）。
+  Future<void>? _restoreFuture;
+  Future<void> ensureRestored() => _restoreFuture ??= restore();
+
+  /// 落盘的合并窗口：标题 / 图标 / 滚动位置会连续变，逐个写没必要。
+  static const Duration _persistGap = Duration(milliseconds: 600);
+  Timer? _persistTimer;
+
+  /// 从盘上恢复标签（0.7.2）。
+  ///
+  /// 恢复出来一律先按「前 5 个活、其余冻结」排一遍——冷启动不能一次建 20 个 WebView，
+  /// 也不预加载：活标签只是「有资格持有 WebView」，真正建是在用户点进去时。
+  Future<void> restore() async {
+    try {
+      final result = await _store.load();
+      _restoreStatus = result.status;
+      if (result.tabs.isNotEmpty) {
+        final tabs =
+            TabCodec.applyLiveBudget(result.tabs, activeId: result.activeId);
+        _registry.adopt(tabs, activeId: result.activeId);
+      }
+    } catch (_) {
+      _restoreStatus = TabRestoreStatus.failed;
+    } finally {
+      _restoreDone = true;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// 安排一次落盘（合并 [_persistGap] 内的多次变化）。
+  void _schedulePersist() {
+    if (_persistTimer != null) return;
+    _persistTimer = Timer(_persistGap, () {
+      _persistTimer = null;
+      unawaited(persistNow());
+    });
+  }
+
+  /// 立刻落盘。切后台时调用，避免用户划掉进程丢掉最后一次改动。
+  Future<void> persistNow() async {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    await _store.save(_registry.windows, activeId: _registry.activeId);
+  }
+
+  /// 清掉盘上的记录（关光标签 / 用户主动清空）。
+  Future<void> clearPersisted() async {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    await _store.clear();
+  }
 
   List<BrowserWindow> get windows => _registry.windows;
   Set<String> get releasedIds => _registry.releasedIds;
@@ -22,8 +98,9 @@ class WindowsState extends ChangeNotifier {
 
   BrowserWindow? byId(String? id) => _registry.byId(id);
 
-  void _changed() {
+  void _changed({bool persist = true}) {
     if (!_disposed) notifyListeners();
+    if (persist) _schedulePersist();
   }
 
   WindowOp open(String url, {String? title}) {
@@ -39,8 +116,12 @@ class WindowsState extends ChangeNotifier {
   }
 
   bool activate(String id) {
+    final before = _registry.activeId;
     final changed = _registry.activate(id);
-    if (changed) _changed();
+    if (changed) {
+      _previousActiveId = before;
+      _changed();
+    }
     return changed;
   }
 
@@ -83,15 +164,17 @@ class WindowsState extends ChangeNotifier {
   }
 
   /// 标记冻结 / 唤醒（0.7.1）。标签本身还在，只是 WebView 被卸载 / 重建了。
+  ///
+  /// 冻结态**不落盘**（那是运行时预算），所以这两条只通知 UI，不排写盘。
   bool markFrozen(String id) {
     final changed = _registry.markFrozen(id);
-    if (changed) _changed();
+    if (changed) _changedNoPersist();
     return changed;
   }
 
   bool markLive(String id) {
     final changed = _registry.markLive(id);
-    if (changed) _changed();
+    if (changed) _changedNoPersist();
     return changed;
   }
 
@@ -116,9 +199,10 @@ class WindowsState extends ChangeNotifier {
   /// 按「最久未用」排好的标签 id（最久未用的在前）。
   List<String> get leastRecentlyUsed => _registry.leastRecentlyUsed;
 
+  /// 进度是纯运行时状态，不落盘（0.7.2）。
   bool setProgress(String id, double progress) {
     final changed = _registry.setProgress(id, progress);
-    if (changed) _changed();
+    if (changed) _changedNoPersist();
     return changed;
   }
 
@@ -128,15 +212,16 @@ class WindowsState extends ChangeNotifier {
     return changed;
   }
 
+  /// 错误态不落盘：下次打开重新加载时会再遇到（或已经好了）。
   bool setError(String id, String message) {
     final changed = _registry.setError(id, message);
-    if (changed) _changed();
+    if (changed) _changedNoPersist();
     return changed;
   }
 
   bool clearError(String id) {
     final changed = _registry.clearError(id);
-    if (changed) _changed();
+    if (changed) _changedNoPersist();
     return changed;
   }
 
@@ -161,9 +246,16 @@ class WindowsState extends ChangeNotifier {
     return changed;
   }
 
+  /// 哪些变化不需要落盘：纯运行时状态（进度、加载态、冻结、使用顺序）不写。
+  /// 标题 / 图标 / 地址 / 滚动位置 / 增删才写。
+  void _changedNoPersist() {
+    if (!_disposed) notifyListeners();
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    _persistTimer?.cancel();
     // 应用退出 / Provider 销毁：静默清空，销毁阶段不再通知监听者
     _registry.closeAll();
     super.dispose();

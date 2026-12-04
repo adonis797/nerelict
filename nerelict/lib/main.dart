@@ -79,7 +79,15 @@ class M8BrowserApp extends StatelessWidget {
         ),
         // 0.7.0：标签状态提到应用级。退出标签页不再销毁标签，
         // 首页的窗口按钮也能读到真实标签数。
-        ChangeNotifierProvider(create: (_) => WindowsState()),
+        // 0.7.2：启动时从盘上恢复上一次的标签；离开前台时强制写一次。
+        ChangeNotifierProvider(
+          create: (_) {
+            final windows = WindowsState();
+            // 只触发一次；标签页那边用 `ensureRestored()` 等它跑完再决定建不建新标签
+            windows.ensureRestored();
+            return windows;
+          },
+        ),
       ],
       child: Consumer<SettingsState>(
         builder: (context, s, _) => _ScreenAwake(
@@ -546,20 +554,34 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen>
+    with WidgetsBindingObserver {
   DateTime? _lastBackAt;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // 点「下载完成」通知要落在下载页：原生侧发 `openDownloads`，由这里 push 下载任务页。
     DownloadNotify.instance.onOpenDownloads = _openDownloadsFromNotice;
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     DownloadNotify.instance.onOpenDownloads = null;
     super.dispose();
+  }
+
+  /// 离开前台时把标签立刻写盘（0.7.2）。
+  ///
+  /// 用户划掉进程前最后一个动作常常就是「切走」；只靠 600ms 的合并窗口，
+  /// 那一次改动可能还没落盘就没了。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      unawaited(context.read<WindowsState>().persistNow());
+    }
   }
 
   Future<void> _openDownloadsFromNotice() async {

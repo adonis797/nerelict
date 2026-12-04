@@ -2,7 +2,7 @@
 ///
 /// 之前所有 401/403 都收敛成一句「Cookie 未取到」，把三种完全不同的故障混在一起：
 /// 该域没有 Cookie、Cookie 是 HttpOnly 读不到、带了 Cookie 仍被判自动化。
-/// 判读表见 `docs/download-auth-and-challenge.md` §4。
+/// 判读表见 `docs/SPECS/v0.4.12-download-auth-recap.md` §4。
 ///
 /// 纯 Dart + 纯函数，主机端可直接断言，不依赖平台通道与真实网络。
 library;

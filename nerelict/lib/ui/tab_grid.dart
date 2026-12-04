@@ -15,7 +15,7 @@ import 'site_icon.dart';
 /// - 2 列卡片网格（可切成单列列表）。
 ///
 /// 卡片内容区优先显示缩略图（切走标签时 `RepaintBoundary.toImage()` 截的快照，
-/// 可行性见 `docs/tab-thumbnails.md`），取不到就退化成「站点主色 + 首字」，
+/// 可行性见 `docs/SPECS/v0.7.0-tab-thumbnails.md`），取不到就退化成「站点主色 + 首字」，
 /// 不会因为一张图把整个标签页搞崩。
 class TabGridView extends StatefulWidget {
   const TabGridView({

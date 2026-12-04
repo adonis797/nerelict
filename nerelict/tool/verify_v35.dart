@@ -212,16 +212,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.1+42'), 'pubspec 基础版本为 0.7.1 / code 42');
+  check(pubspec.contains('version: 0.7.2+43'), 'pubspec 基础版本为 0.7.2 / code 43');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.1 ');
-  final prevEntry = historyText.indexOf('> v0.7.0 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.1 插在 0.7.0 之前');
+  final newEntry = historyText.indexOf('> v0.7.2 ');
+  final prevEntry = historyText.indexOf('> v0.7.1 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.2 插在 0.7.1 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -246,7 +246,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.1'"), '设置页版本为 0.7.1');
+  check(settingsFile.contains("appVersion = '0.7.2'"), '设置页版本为 0.7.2');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -520,7 +520,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 41;
+  const int publishedVersionCode = 42;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -531,7 +531,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.1', '当前展示版本为 0.7.1');
+  check(semver == '0.7.2', '当前展示版本为 0.7.2');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -771,7 +771,7 @@ void main() {
       '重试前收掉旧定时器，避免重复计费');
   check(projectFile('tool/verify_ad_filter.dart').existsSync(),
       '提供广告识别行为测试');
-  check(projectFile('docs/ad-playback-adaptation.md').existsSync(),
+  check(projectFile('docs/SPECS/v0.4.2-ad-adaptation.md').existsSync(),
       '提供广告适配的判断规则与边界说明');
 
   stdout.writeln('=== 27. 播放器触控与播放期弹窗守卫 ===');
@@ -838,7 +838,7 @@ void main() {
       '从响应体里抓媒体地址（POST/JSON 站点）');
   check(projectFile('tool/verify_v043.dart').existsSync(),
       '提供 0.4.3 行为测试');
-  check(projectFile('docs/unsniffable-and-fixes.md').existsSync(),
+  check(projectFile('docs/SPECS/v0.4.3-unsniffable-catalog.md').existsSync(),
       '提供无法嗅探场景与适配方案文档');
 
   stdout.writeln('=== 30. 0.4.4 请求头透传 ===');
@@ -1177,7 +1177,7 @@ void main() {
       '浏览器页不再判断 tabIndex（它就是最底层）');
 
   // 下载被 Cloudflare 挡下的两层原因：Cookie 读不到（可能 HttpOnly）与请求特征不像浏览器。
-  // 方案见 docs/download-auth-and-challenge.md，这里锁住「实现别走偏」：
+  // 方案见 docs/SPECS/v0.4.12-download-auth-recap.md，这里锁住「实现别走偏」：
   // 头只补浏览器必带的项、诊断三种情况不混、ExoPlayer 直连不被动过。
   stdout.writeln('=== 34. 回源请求的浏览器一致性与 403 诊断 ===');
   final bh34 = read('lib/services/browser_headers.dart');
@@ -1234,7 +1234,7 @@ void main() {
       'WebView 侧注入读数探针');
   check(projectFile('tool/verify_browser_headers.dart').existsSync(),
       '提供头映射与诊断的纯 Dart 断言');
-  check(projectFile('docs/download-auth-and-challenge.md').existsSync(),
+  check(projectFile('docs/SPECS/v0.4.12-download-auth-recap.md').existsSync(),
       '方案文档落在 docs 下');
   // 实测：master 与 media 两条 m3u8 都会因 Cookie 缺失被拦，换源绕不过这一层。
   // 提示不能再声称「换 video.m3u8 通常能过」。
@@ -1841,7 +1841,7 @@ void main() {
   final registry070 = read('lib/state/window_registry.dart');
   final model070 = read('lib/models/browser_window.dart');
   final files070 = read('lib/ui/files_tab.dart');
-  final thumbsDoc = read('docs/tab-thumbnails.md');
+  final thumbsDoc = read('docs/SPECS/v0.7.0-tab-thumbnails.md');
 
   // 去掉底部导航：单页浏览器，小窗与面板的避让不再按 62dp
   check(!main070.contains('NavigationBar') && !main070.contains('IndexedStack'),
@@ -1878,7 +1878,8 @@ void main() {
       '标签页不再有自己那套只有搜索框的首页');
 
   // 标签状态提升
-  check(main070.contains('ChangeNotifierProvider(create: (_) => WindowsState())'),
+  check(main070.contains('ChangeNotifierProvider(') &&
+      main070.contains('WindowsState()'),
       'WindowsState 提到应用级');
   check(!tabs070.contains('ChangeNotifierProvider<WindowsState>'),
       '标签页不再自建 WindowsState');
@@ -1907,7 +1908,7 @@ void main() {
 
   // 缩略图可行性有结论，且没有为此新增原生通道
   check(thumbsDoc.contains('RepaintBoundary.toImage()') && thumbsDoc.contains('可用'),
-      '缩略图可行性结论写在 docs/tab-thumbnails.md');
+      '缩略图可行性结论写在 docs/SPECS/v0.7.0-tab-thumbnails.md');
   check(!read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt')
           .contains('PixelCopy'),
       'toImage 可用，不新增原生 PixelCopy 通道');
@@ -1984,6 +1985,62 @@ void main() {
       'README 写明 20 个标签与「已暂停」');
   check(readme071.contains('reload') || readme071.contains('重新加载'),
       'README 写明唤醒必然 reload');
+
+  stdout.writeln('=== 46. 0.7.2 标签落盘与冷启动恢复 ===');
+  final codec072 = read('lib/services/tab_codec.dart');
+  final store072 = read('lib/services/tab_store.dart');
+  final state072 = read('lib/state/windows_state.dart');
+  final main072 = read('lib/main.dart');
+  final page072 = read('lib/ui/browser_windows_page.dart');
+
+  check(codec072.contains('class TabCodec') &&
+      codec072.contains('static Map<String, Object?> encodeTab'),
+      '编解码是纯 Dart（能 dart run 验）');
+  check(!codec072.contains("import 'package:shared_preferences"),
+      '纯 Dart 侧不 import shared_preferences（注释里提到不算）');
+  check(codec072.contains("if (w.isHome) 'home': true"),
+      '首页标签有可识别标记（否则恢复出来认不出）');
+  check(codec072.contains('滚动') || codec072.contains('scrollY'),
+      '滚动位置进 JSON');
+  check(!codec072.contains("'tabState': ") &&
+      codec072.contains('冻结态不进 JSON') == false,
+      '冻结态不写进 JSON（用注释与结构保证）');
+  check(codec072.contains('static List<BrowserWindow> applyLiveBudget'),
+      '有「前 5 个活」的预算函数');
+  check(codec072.contains('static TabRestoreResult decodeList') &&
+      codec072.contains('TabRestoreStatus.failed'),
+      '解析失败有独立状态，不抛异常');
+
+  check(store072.contains('kStorageKey') &&
+      store072.contains('nerelict_tabs_v1'),
+      '落盘键名是 nerelict_tabs_v1');
+  check(store072.contains('if (tabs.isEmpty)') && store072.contains('prefs.remove'),
+      '空列表时删键，不留空数组');
+  check(store072.contains('export') || store072.contains('TabCodec'),
+      '存储层复用纯编解码');
+
+  check(state072.contains('Future<void> restore()') &&
+      state072.contains('bool get restoreDone'),
+      '状态层有恢复接口与完成标记');
+  check(state072.contains('_schedulePersist') ||
+      state072.contains('void _schedulePersist()'),
+      '落盘有合并窗口');
+  check(state072.contains('Future<void> persistNow()'),
+      '有立即落盘（切后台用）');
+  check(main072.contains('WidgetsBindingObserver') &&
+      main072.contains('AppLifecycleState.paused') &&
+      main072.contains('persistNow'),
+      '切后台强制落盘');
+  check(page072.contains('ensureRestored()'),
+      '进标签页先等恢复完成，避免抢先生成一个');
+  check(page072.contains('_keepOnlyActiveLive'),
+      '恢复后只让当前标签活着（不预加载）');
+  check(page072.contains('reloadFromSnapshot'),
+      '唤醒时按快照地址重新加载（view 复用旧 State，initState 不会重跑）');
+  check(page072.contains('takeRestoreScroll'),
+      '滚动位置由 view 主动取，不靠一次性 widget 参数');
+  check(read('README.md').contains('不预加载'),
+      'README 写明恢复不预加载');
 
   stdout.writeln();
   if (failures.isEmpty) {

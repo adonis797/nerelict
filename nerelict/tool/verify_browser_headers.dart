@@ -1,7 +1,7 @@
 // 回源请求的浏览器等效头 + 403 诊断文案：不依赖 Flutter，可直接
 // `dart run tool/verify_browser_headers.dart`。
 //
-// 背景见 docs/download-auth-and-challenge.md。这里锁三件事：
+// 背景见 docs/SPECS/v0.4.12-download-auth-recap.md。这里锁三件事：
 // 1. 头映射只补浏览器必带的项，且不碰 UA / Referer / Cookie / Range（否则会覆盖真实会话）；
 // 2. Sec-Fetch-Site 的推导与浏览器一致（同源 / 跨站 / 直接访问）；
 // 3. 403 的三种情况能翻译成互不相同的文案，不再一律「Cookie 未取到」。
