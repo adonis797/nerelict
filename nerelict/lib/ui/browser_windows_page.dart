@@ -40,6 +40,7 @@ import '../services/browser_session.dart';
 import '../services/click_sniff.dart';
 import '../services/player_probe_js.dart';
 import '../services/session_policy.dart';
+import '../services/home_actions.dart';
 import '../services/sniff_store.dart';
 import '../services/tab_freeze.dart';
 import '../state/app_state.dart';
@@ -52,6 +53,9 @@ import 'download_tasks_page.dart';
 import 'files_tab.dart';
 import 'neon_progress_bar.dart';
 import 'tab_grid.dart';
+import 'web_favorites_page.dart';
+import 'settings_tab.dart';
+import 'history_page.dart';
 
 /// 标签页的入口（0.7.0 起就是「多标签页」）。
 ///
@@ -483,6 +487,47 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   }
 
   /// 每个标签的首页都有文件入口（0.7.0）：开一个新标签等于多开一张完整首页。
+  /// 首页「常用功能」的一格：按动作 id 派发（0.7.4）。
+  ///
+  /// 六个动作都在应用内；文件 / 设置 / 下载与顶部 ⋮ 菜单共用同一条路。
+  Future<void> _runHomeAction(HomeActionId id) async {
+    if (!mounted) return;
+    switch (id) {
+      case HomeActionId.files:
+        await _openFiles();
+        break;
+      case HomeActionId.downloads:
+        await _openDownloadTasks();
+        break;
+      case HomeActionId.history:
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(builder: (_) => const HistoryPage()),
+        );
+        break;
+      case HomeActionId.favorites:
+        await _openFavoritesForQuickAccess();
+        break;
+      case HomeActionId.tabs:
+        // 已经在标签页里了：把总览打开就是「标签」这个功能
+        await _openGrid();
+        break;
+      case HomeActionId.settings:
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(builder: (_) => const SettingsTab()),
+        );
+        break;
+    }
+  }
+
+  /// 常用站点的「从收藏添加」。
+  Future<void> _openFavoritesForQuickAccess() async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const WebFavoritesPage()),
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _openFiles() async {
     if (!mounted) return;
     context.read<AppState>().enterSubPage();
@@ -714,16 +759,22 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           bottom: false,
           child: Column(
             children: <Widget>[
-              _buildAddressBar(p, active),
-              SizedBox(
-                height: 1.6,
-                child: NeonProgressBar(
-                  value: active?.loading == true
-                      ? (active!.progress <= 0 ? null : active.progress)
-                      : 1.0,
-                  visible: active?.loading == true,
+              // 0.7.4：标签停在首页时**不显示地址栏**——新标签就是一张主页，
+              // 与 Chrome / 夸克一致；只有真正打开了网址才切成「地址栏在顶部」的形态。
+              if (showHome)
+                _buildHomeTopBar(p, active)
+              else ...<Widget>[
+                _buildAddressBar(p, active),
+                SizedBox(
+                  height: 1.6,
+                  child: NeonProgressBar(
+                    value: active?.loading == true
+                        ? (active!.progress <= 0 ? null : active.progress)
+                        : 1.0,
+                    visible: active?.loading == true,
+                  ),
                 ),
-              ),
+              ],
               Expanded(
                 child: Stack(
                   children: <Widget>[
@@ -738,7 +789,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                         child: BrowserHomeView(
                           key: ValueKey<String>('window-home-${active.id}'),
                           onOpen: (text) => _loadInWindow(active.id, text),
-                          onOpenFiles: _openFiles,
+                          onAction: _runHomeAction,
+                          onAddSite: _openFavoritesForQuickAccess,
                         ),
                       ),
                     if (active?.error != null && !showHome)
@@ -752,10 +804,84 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                   ],
                 ),
               ),
-              if (windows.isNotEmpty) _buildBottomBar(p, state, active),
+              // 主页形态下没有「后退 / 前进 / 关闭」可用，底部工具条一并收起
+              if (windows.isNotEmpty && !showHome)
+                _buildBottomBar(p, state, active),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// 主页形态的顶栏（0.7.4）：没有地址栏，只留「标签 N / 新建 / ⋮」。
+  ///
+  /// 与主界面首页的标题栏同一个思路：新标签就是一张主页，
+  /// 地址栏留到真正打开网址之后再出现。
+  Widget _buildHomeTopBar(AppPalette p, BrowserWindow? active) {
+    final state = context.read<WindowsState>();
+    return Container(
+      color: p.bg,
+      padding: const EdgeInsets.fromLTRB(10, 6, 4, 4),
+      child: Row(
+        children: <Widget>[
+          // 标签数：点它开总览（与底部工具条同一个入口）
+          InkWell(
+            onTap: _openGrid,
+            borderRadius: BorderRadius.circular(10),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(Icons.filter_none, size: 19, color: p.textSub),
+                  const SizedBox(width: 5),
+                  Text(
+                    '${state.count}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: p.textSub,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: '新建标签',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+            padding: EdgeInsets.zero,
+            icon: Icon(Icons.add, size: 22, color: p.textSub),
+            onPressed: _newWindow,
+          ),
+          PopupMenuButton<String>(
+            tooltip: '更多',
+            icon: Icon(Icons.more_vert, size: 20, color: p.textSub),
+            onSelected: (value) {
+              switch (value) {
+                case 'downloads':
+                  _openDownloadTasks();
+                  break;
+                case 'close_all':
+                  _confirmCloseAll();
+                  break;
+                case 'exit':
+                  _leaveTabs();
+                  break;
+              }
+            },
+            itemBuilder: (_) => const <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                  value: 'downloads', child: Text('下载任务')),
+              PopupMenuItem<String>(
+                  value: 'close_all', child: Text('关闭全部标签')),
+              PopupMenuItem<String>(value: 'exit', child: Text('回到浏览器')),
+            ],
+          ),
+        ],
       ),
     );
   }

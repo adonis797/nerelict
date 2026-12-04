@@ -9,6 +9,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../models/player_request.dart' show PlayerMode;
 import '../models/sniffed_media.dart';
 import '../services/ad_filter.dart';
+import '../services/home_actions.dart';
 import '../services/browser_session.dart';
 import '../services/app_log.dart';
 import '../services/click_sniff.dart';
@@ -31,7 +32,9 @@ import '../state/windows_state.dart';
 import '../ui/app_theme.dart';
 import '../ui/browser_home_view.dart';
 import '../ui/browser_windows_page.dart';
+import '../ui/download_tasks_page.dart';
 import '../ui/files_tab.dart';
+import '../ui/history_page.dart';
 import '../ui/settings_tab.dart';
 import '../ui/neon_progress_bar.dart';
 import '../ui/variant_picker.dart';
@@ -1047,7 +1050,8 @@ class _BrowserTabState extends State<BrowserTab> {
               else
                 BrowserHomeView(
                   onOpen: _open,
-                  onOpenFiles: _openFiles,
+                  onAction: _runHomeAction,
+                  onAddSite: _openFavoritesForQuickAccess,
                 ),
               // 加载失败：用应用自己的错误卡片盖住 WebView 的错误页。
               // WebView 的错误页只有一行 `net::ERR_*`，没有重试入口，
@@ -1398,6 +1402,50 @@ class _BrowserTabState extends State<BrowserTab> {
   ///
   /// 离开浏览器前先清本页嗅探数据但**保留播放会话**：浮层播放器挂在全局层上，
   /// 进文件页不该把正在播的视频关掉。
+  /// 首页「常用功能」的一格：按动作 id 派发（0.7.4）。
+  ///
+  /// 六个动作都在应用内，其中文件 / 设置与 ⋮ 菜单共用同一条路。
+  Future<void> _runHomeAction(HomeActionId id) async {
+    switch (id) {
+      case HomeActionId.files:
+        await _openFiles();
+        break;
+      case HomeActionId.downloads:
+        await _openDownloadTasks();
+        break;
+      case HomeActionId.history:
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(builder: (_) => const HistoryPage()),
+        );
+        break;
+      case HomeActionId.favorites:
+        await _openFavoritesForQuickAccess();
+        break;
+      case HomeActionId.tabs:
+        await _openWindows();
+        break;
+      case HomeActionId.settings:
+        await _openSettings();
+        break;
+    }
+  }
+
+  /// 常用站点的「从收藏添加」：打开全部收藏，用户在那里给条目加标记。
+  Future<void> _openFavoritesForQuickAccess() async {
+    if (!mounted) return;
+    final url = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(builder: (_) => const WebFavoritesPage()),
+    );
+    if (url != null && mounted) _open(url);
+  }
+
+  Future<void> _openDownloadTasks() async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const DownloadTasksPage()),
+    );
+  }
+
   Future<void> _openFiles() async {
     if (!mounted) return;
     _state.enterSubPage();

@@ -212,16 +212,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.3+44'), 'pubspec 基础版本为 0.7.3 / code 44');
+  check(pubspec.contains('version: 0.7.4+45'), 'pubspec 基础版本为 0.7.4 / code 45');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.3 ');
-  final prevEntry = historyText.indexOf('> v0.7.2 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.3 插在 0.7.2 之前');
+  final newEntry = historyText.indexOf('> v0.7.4 ');
+  final prevEntry = historyText.indexOf('> v0.7.3 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.4 插在 0.7.3 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -246,7 +246,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.3'"), '设置页版本为 0.7.3');
+  check(settingsFile.contains("appVersion = '0.7.4'"), '设置页版本为 0.7.4');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -390,9 +390,11 @@ void main() {
   // 0.7.0：底部导航去掉，文件入口在首页宫格末尾与右上角 ⋮ 菜单
   final homeView = read('lib/ui/browser_home_view.dart');
   final browserForFiles = read('lib/ui/browser_tab.dart');
-  check(homeView.contains("Text(\n              '文件',") &&
-          homeView.contains('Icons.folder_outlined'),
-      '首页宫格末尾有「文件」格（文件夹图标）');
+  // 0.7.4：文件从「常用站点宫格末尾」挪进「常用功能」宫格
+  check(read('lib/services/home_actions.dart')
+          .contains('HomeActionId.files, label: \'文件\'') &&
+      homeView.contains('HomeActionsSection'),
+      '首页常用功能里有「文件」格（文件夹图标在浏览器页的图标表里）');
   check(browserForFiles.contains("label: '文件'") &&
           browserForFiles.contains('const FilesTab()'),
       '右上角 ⋮ 菜单也能进文件页');
@@ -520,7 +522,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 43;
+  const int publishedVersionCode = 44;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -531,7 +533,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.3', '当前展示版本为 0.7.3');
+  check(semver == '0.7.4', '当前展示版本为 0.7.4');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1403,10 +1405,11 @@ void main() {
   final startPageAt = homeTab.indexOf('class BrowserHomeView');
   check(startPageAt >= 0 && continueIndex > startPageAt,
       '继续上次卡属于起始页，不进网页视图');
+  // 0.7.4：去掉「快速访问」——它与常用站点重复，站点改为从收藏里挑
   check(
-      homeTab.contains(
-          "const labels = <String>['快速访问', '收藏', '历史'];"),
-      '三组并列区块合并成一个分段控件');
+      homeTab.contains("const labels = <String>['收藏', '历史'];") &&
+          !homeTab.contains('QuickAccessBody'),
+      '分段只剩「收藏 / 历史」，没有重复的快速访问');
   check(homeTab.contains('class HomeSegment') &&
           homeTab.contains('AnimatedContainer'),
       '分段控件有选中态（主色淡底 + 主色文字）');
@@ -1872,8 +1875,9 @@ void main() {
       home070.contains('class ShortcutSection') &&
       home070.contains('class HomeContent'),
       '首页四段都在共用组件里');
-  check(home070.contains('class _FilesTile') && home070.contains('onOpenFiles'),
-      '宫格末尾固定一格「文件」');
+  check(home070.contains('class HomeActionsSection') &&
+      read('lib/services/home_actions.dart').contains('HomeActionId.files'),
+      '常用功能宫格含「文件」（0.7.4 从站点宫格挪过来）');
   check(!tabs070.contains('_WindowHomeView'),
       '标签页不再有自己那套只有搜索框的首页');
 
@@ -2105,6 +2109,70 @@ void main() {
       '自动归档可在设置里关');
   check(readme073.contains('不占 20 个名额'),
       'README 写明归档不占名额');
+
+  stdout.writeln('=== 48. 0.7.4 每个标签都是一张首页 ===');
+  final actions074 = read('lib/services/home_actions.dart');
+  final home074 = read('lib/ui/browser_home_view.dart');
+  final tabs074 = read('lib/ui/browser_windows_page.dart');
+  final favPage074 = read('lib/ui/web_favorites_page.dart');
+  final readme074 = read('README.md');
+
+  check(actions074.contains('const List<HomeAction> kHomeActions') &&
+      actions074.contains('HomeActionId.files') &&
+      actions074.contains('HomeActionId.downloads') &&
+      actions074.contains('HomeActionId.settings'),
+      '常用功能六格是纯 Dart 常量表');
+  check(actions074.contains('const int kQuickSitesMax = 8'),
+      '常用站点上限 8');
+  check(actions074.contains('quickSitesFullMessage'),
+      '满了有提示文案，不静默丢弃');
+  check(!actions074.contains("import 'package:flutter"),
+      '功能定义不引 Flutter（可 dart run 验）');
+
+  // 标签首页形态：isHome 时不出地址栏与底部工具条
+  check(tabs074.contains('if (showHome)') &&
+      tabs074.contains('_buildHomeTopBar(p, active)'),
+      '标签停在首页时用主页顶栏，而不是地址栏');
+  check(tabs074.contains('if (windows.isNotEmpty && !showHome)'),
+      '主页形态不显示底部工具条（没有后退 / 前进可用）');
+  check(tabs074.contains('Widget _buildHomeTopBar') &&
+      tabs074.contains("tooltip: '新建标签'"),
+      '主页顶栏只有 标签数 / 新建 / 更多');
+  check(tabs074.contains('final showHome = active != null && active.isHome;'),
+      '两态由 isHome 决定（与主界面 _hasPage 同一套判断）');
+
+  // 首页三段：功能 → 站点 → 收藏 / 历史
+  check(home074.contains('class HomeActionsSection') &&
+      home074.contains('class ShortcutSection'),
+      '首页有常用功能与常用站点两段');
+  check(home074.contains('Text(\'常用功能\'') &&
+      home074.contains('Text(\'常用站点\''),
+      '两段各有标题');
+  final actionsIdx = home074.indexOf('actions,');
+  final shortcutsIdx = home074.indexOf('shortcuts,');
+  check(actionsIdx > 0 && shortcutsIdx > actionsIdx,
+      '功能段在站点段之前（手段先于目标）');
+  check(home074.contains('final sites = favorites.quickAccessItems'),
+      '常用站点读收藏里的 quickAccess，不再写死');
+  check(!home074.contains('hlsjs.video-dev.org') &&
+      !home074.contains('www.baidu.com'),
+      '写死的四个站点已删掉');
+  check(!home074.contains('class QuickAccessBody'),
+      '「快速访问」分段已删除');
+
+  check(home074.contains('iconUrl: site.iconUrl') ||
+      home074.contains('iconUrl: iconUrl'),
+      '常用站点带收藏抓到的图标（取不到由 SiteIcon 降级）');
+  check(favPage074.contains('加到常用站点') &&
+      favPage074.contains('canAddQuickSite'),
+      '收藏页能加 / 移常用站点，并做上限判定');
+  check(favPage074.contains('bookmark_add_outlined'),
+      '收藏页用的是书签图标（与「收藏本页」的星标区分）');
+
+  check(readme074.contains('常用功能') && readme074.contains('常用站点'),
+      'README 写明首页两段的名称');
+  check(readme074.contains('地址栏'),
+      'README 提到地址栏形态');
 
   stdout.writeln();
   if (failures.isEmpty) {
