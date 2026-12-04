@@ -99,7 +99,13 @@ class WindowsState extends ChangeNotifier {
   }
 
   /// 主网格里的标签（不含归档）。`[N]` 与网格都读它。
-  List<BrowserWindow> get windows => _registry.activeWindows;
+  List<BrowserWindow> get windows {
+    final list = _registry.activeWindows;
+    debugPrint('WS.windows n=${list.length} '
+        'ids=${list.map((w) => '${w.id}:frozen=${w.isFrozen},home=${w.isHome}').toList()} '
+        'active=${_registry.activeId}');
+    return list;
+  }
 
   /// 全部标签（含归档）。
   List<BrowserWindow> get allWindows => _registry.windows;
