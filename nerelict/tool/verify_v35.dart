@@ -217,16 +217,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.4+45'), 'pubspec 基础版本为 0.7.4 / code 45');
+  check(pubspec.contains('version: 0.7.5+46'), 'pubspec 基础版本为 0.7.5 / code 46');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.4 ');
-  final prevEntry = historyText.indexOf('> v0.7.3 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.4 插在 0.7.3 之前');
+  final newEntry = historyText.indexOf('> v0.7.5 ');
+  final prevEntry = historyText.indexOf('> v0.7.4 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.5 插在 0.7.4 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -251,7 +251,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.4'"), '设置页版本为 0.7.4');
+  check(settingsFile.contains("appVersion = '0.7.5'"), '设置页版本为 0.7.5');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -527,7 +527,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 44;
+  const int publishedVersionCode = 45;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -538,7 +538,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.4', '当前展示版本为 0.7.4');
+  check(semver == '0.7.5', '当前展示版本为 0.7.5');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
