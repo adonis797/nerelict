@@ -101,7 +101,8 @@ class _StorageOverviewPageState extends State<StorageOverviewPage> {
     final hasResult = _index.hasResult;
 
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      // 从文件页 push 出来，上层没有可露的 Scaffold，必须自带底色。
+      backgroundColor: p.bg,
       appBar: AppBar(
         title: const Text('存储概览', style: TextStyle(fontSize: 17)),
       ),

@@ -224,7 +224,9 @@ class _SettingsTabState extends State<SettingsTab> {
         : entries.where((e) => e.matches(query)).toList();
 
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      // 0.7.0 起设置页是独立路由，不再叠在 HomeScreen 的 Scaffold 上。
+      // 这里必须给实色：透明会露出 Material 的底色（浅色主题下就是纯黑）。
+      backgroundColor: p.bg,
       appBar: AppBar(title: const Text('设置', style: TextStyle(fontSize: 17))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 32),

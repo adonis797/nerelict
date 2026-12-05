@@ -1935,6 +1935,23 @@ void main() {
   check(registry070.contains('static const int maxWindows = maxTabs'),
       '标签总数上限改为取 tab_freeze 的 maxTabs（0.7.1 放到 20）');
 
+  // 路由页必须自带底色：拆掉 IndexedStack 之后，没有上层 Scaffold 兜底，
+  // 透明 Scaffold 会露出 Material 的 canvasColor，浅色主题下就是纯黑（0.7.7 修复）。
+  for (final f in <String>[
+    'lib/ui/settings_tab.dart',
+    'lib/ui/files_tab.dart',
+    'lib/ui/storage_overview_page.dart',
+  ]) {
+    final src = read(f);
+    final name = f.split('/').last;
+    check(!src.contains('backgroundColor: Colors.transparent'),
+        '$name 的 Scaffold 不许用透明底（拆 tab 后会露黑）');
+    check(src.contains('backgroundColor: p.bg'),
+        '$name 的 Scaffold 必须自带 p.bg');
+  }
+  check(main070.contains('backgroundColor: p.bg'),
+      '根 Scaffold 显式给底色，不依赖 Theme 的默认值');
+
   stdout.writeln('=== 45. 0.7.1 容量：20 个标签，按需冻结 ===');
   final freeze070 = read('lib/services/tab_freeze.dart');
   final registry071 = read('lib/state/window_registry.dart');
