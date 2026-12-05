@@ -592,18 +592,25 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _handleBack(AppState state) async {
-    // 0.7.4：返回的顺序是「**先关播放器** → 再退网页 → 再回首页 → 再按退出」。
+    // 返回顺序：面板 / 全屏播放器 → 网页后退 → 回首页 → 再按退出。
     //
-    // 播放器压在最上层，用户按返回想关掉的第一个东西就是它；
-    // 以前全屏时会先 `setPlayerMode(panel)` 退回浮层，等于按一下只缩了个形态，
-    // 要按第二下才关得掉——这里改成一次关干净（浮层 / 全屏 / 小窗都一样）。
-    if (state.player != null) {
+    // 播放器压在最上层，用户按返回想关掉的第一个东西就是它；以前全屏时会先退回浮层，
+    // 等于按一下只缩了个形态，要按第二下才关得掉——这里一次关干净。
+    // 小窗（mini）是「边看边浏览」的形态：用户按返回想退的是网页，不是收起正在播的窗。
+    // 面板与全屏仍然先关播放器——它们压在最上层，退回页面才是用户的预期。
+    if (state.player != null && state.playerMode != PlayerMode.mini) {
       logD('Back', 'close player first (mode=${state.playerMode.name})');
       state.closePlayer();
       return;
     }
     // 页面自己的返回优先级：退网页历史 → 回首页 → 退多选 / 退搜索 / 退目录……
     if (await state.handleBack()) return;
+    // 小窗兜底：网页已经退无可退，这才关掉它
+    if (state.player != null) {
+      logD('Back', 'close mini player after page back');
+      state.closePlayer();
+      return;
+    }
 
     final now = DateTime.now();
     if (_lastBackAt != null &&

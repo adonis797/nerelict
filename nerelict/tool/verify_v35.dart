@@ -2295,6 +2295,26 @@ void main() {
       tabs076.contains('if (windows.isNotEmpty && !showHome)'),
       '主页形态不出地址栏、也不出底部工具条');
 
+  stdout.writeln('=== 51. 0.7.8 标签页入口与小窗返回 ===');
+  final tabs078 = read('lib/ui/browser_windows_page.dart');
+  final main078 = read('lib/main.dart');
+
+  // 点「标签页」按钮就该看到总览：默认落在当前页等于「点了没反应」
+  check(tabs078.contains('bool _showGrid = true;'),
+      '进标签页先看总览（Chrome 的形态）');
+  check(tabs078.contains('if (_showGrid) {\n      await _leaveTabs();'),
+      '总览态按返回直接离开，不先退被盖住的网页');
+  check(tabs078.contains('onNew: () {'),
+      '总览里能新建标签');
+
+  // 小窗（mini）不抢返回：先退网页，退无可退才收窗
+  check(main078.contains('state.playerMode != PlayerMode.mini'),
+      '主界面的返回对小窗让路');
+  check(main078.contains('close mini player after page back'),
+      '网页退无可退才关小窗');
+  check(tabs078.contains('app.playerMode != PlayerMode.mini'),
+      '标签页里的返回对小窗同样让路');
+
   stdout.writeln();
   if (failures.isEmpty) {
     stdout.writeln('全部通过：$passed 项断言');
