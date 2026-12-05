@@ -627,6 +627,8 @@ class _HomeScreenState extends State<HomeScreen>
         await _handleBack(state);
       },
       child: Scaffold(
+        // 浏览器页是根，底色由这里兜住；设置页 / 文件页等路由各自带 p.bg。
+        backgroundColor: p.bg,
         body: Stack(
           children: <Widget>[
             // 赛博朋克主题的装饰底：霓虹辉光 + 透视网格 + 扫描线 + 半调网点

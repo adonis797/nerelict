@@ -769,7 +769,8 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     }
 
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      // 与设置页同一个原因：文件页已是独立路由，透明会露出 Material 底色（黑）。
+      backgroundColor: p.bg,
       appBar: _selecting ? _selectionAppBar(files) : _normalAppBar(state, visible),
       body: Column(
         children: <Widget>[
