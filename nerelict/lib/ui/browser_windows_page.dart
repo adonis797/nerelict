@@ -41,6 +41,7 @@ import '../services/click_sniff.dart';
 import '../services/player_probe_js.dart';
 import '../services/session_policy.dart';
 import '../services/home_actions.dart';
+import '../models/player_request.dart' show PlayerMode;
 import '../services/sniff_store.dart';
 import '../services/tab_freeze.dart';
 import '../state/app_state.dart';
@@ -109,7 +110,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   final Map<String, ui.Image> _thumbnails = <String, ui.Image>{};
 
   /// 是否正在看「标签页总览」：整页网格，不是底部弹窗（Chrome 的形态）。
-  bool _showGrid = false;
+  ///
+  /// 0.7.8：进来就先看总览。之前默认 false 是直接落在当前标签的网页上，
+  /// 用户点「标签页」按钮期待的是「看整体」，结果只看到刚才那一页，以为点错了。
+  /// 现在与 Chrome 一致：点按钮 → 总览（含新建），再点某张卡片才进那一页。
+  bool _showGrid = true;
 
   /// 标签 id → 标签 view 登记的「截一张缩略图」方法。
   final Map<String, Future<ui.Image?> Function()> _capturers =
@@ -447,9 +452,15 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// - 都退完了才离开标签页，且标签保留（0.7.0 起的语义）。
   Future<void> _handleTabsBack() async {
     if (!mounted) return;
-    // 1) 播放器
+    // 0) 总览态（0.7.8）：返回直接离开标签页。总览盖着网页，先退网页用户也看不见，
+    //    只会「按了没反应」。
+    if (_showGrid) {
+      await _leaveTabs();
+      return;
+    }
+    // 1) 播放器：小窗（mini）不抢返回，与 main.dart 的顺序保持一致
     final app = context.read<AppState>();
-    if (app.player != null) {
+    if (app.player != null && app.playerMode != PlayerMode.mini) {
       app.closePlayer();
       return;
     }
