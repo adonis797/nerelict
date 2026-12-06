@@ -47,12 +47,14 @@ import '../services/tab_freeze.dart';
 import '../state/app_state.dart';
 import '../state/history_state.dart';
 import '../state/settings_state.dart';
+import '../state/web_favorites_state.dart';
 import '../state/windows_state.dart';
 import 'app_theme.dart';
 import 'browser_home_view.dart';
 import 'download_tasks_page.dart';
 import 'files_tab.dart';
 import 'neon_progress_bar.dart';
+import 'site_icon.dart';
 import 'tab_grid.dart';
 import 'web_favorites_page.dart';
 import 'settings_tab.dart';
@@ -177,6 +179,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       _lastActiveId = _windows.activeId;
       // 0.7.3：进来时按闲置规则收一次（默认 7 天；设置里可以关）
       _runAutoArchive();
+      // 0.7.9：把盘上的「最近关闭」读进来（失败当空表，不阻塞）
+      unawaited(_windows.loadClosedTabs());
     });
   }
 
@@ -525,6 +529,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
 
   /// 关掉全部标签：逐个释放 WebView 与缩略图。
   void _closeAllTabs() {
+    // 0.7.9：逐条入「最近关闭」再关。不这么做的话「关闭全部」是一次性删除，
+    // 误点之后连一条都找不回来——而这正是最需要恢复的场景。
+    // 栈只留 5 条，天然截断，不需要额外分支。
+    for (final w in _windows.windows) {
+      unawaited(_windows.rememberClosed(w));
+    }
     for (final id in _windows.windows.map((w) => w.id).toList()) {
       _forgetTab(id);
     }
@@ -797,6 +807,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 },
                 onRestoreArchived: _restoreAllArchived,
                 onDeleteArchived: _deleteAllArchived,
+                // 0.7.9：总览是「进标签页」看到的默认视图，最近关闭入口必须在这里
+                onShowClosedTabs: _showClosedTabs,
+                closedTabCount: state.closedTabs.length,
               )
             : SafeArea(
           bottom: false,
@@ -914,14 +927,29 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 case 'exit':
                   _leaveTabs();
                   break;
+                case 'favorite':
+                  _toggleFavorite();
+                  break;
+                case 'closed':
+                  _showClosedTabs();
+                  break;
               }
             },
-            itemBuilder: (_) => const <PopupMenuEntry<String>>[
-              PopupMenuItem<String>(
+            itemBuilder: (_) => <PopupMenuEntry<String>>[
+              const PopupMenuItem<String>(
                   value: 'downloads', child: Text('下载任务')),
+              // 0.7.9：停在首页时没有网址可收藏，置灰而不是隐藏——
+              // 隐藏会让同一份菜单在不同形态下长度不同，用户会以为是 bug
               PopupMenuItem<String>(
+                value: 'favorite',
+                enabled: active != null && !active.isHome,
+                child: Text(_favoriteLabel),
+              ),
+              const PopupMenuItem<String>(
+                  value: 'closed', child: Text('最近关闭')),
+              const PopupMenuItem<String>(
                   value: 'close_all', child: Text('关闭全部标签')),
-              PopupMenuItem<String>(value: 'exit', child: Text('回到浏览器')),
+              const PopupMenuItem<String>(value: 'exit', child: Text('回到浏览器')),
             ],
           ),
         ],
@@ -1054,11 +1082,25 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 case 'close_all':
                   _confirmCloseAll();
                   break;
+                case 'favorite':
+                  _toggleFavorite();
+                  break;
+                case 'closed':
+                  _showClosedTabs();
+                  break;
               }
             },
             itemBuilder: (_) => <PopupMenuEntry<String>>[
               const PopupMenuItem<String>(value: 'refresh', child: Text('刷新')),
               const PopupMenuItem<String>(value: 'home', child: Text('回到首页')),
+              // 0.7.9：好页面留得下来；已在收藏里时文案变成「取消收藏」
+              PopupMenuItem<String>(
+                value: 'favorite',
+                enabled: active != null && !active.isHome,
+                child: Text(_favoriteLabel),
+              ),
+              const PopupMenuItem<String>(
+                  value: 'closed', child: Text('最近关闭')),
               // 0.6.1：加入下载后要能直接看到进度，不必退出标签页回文件页
               const PopupMenuItem<String>(
                   value: 'downloads', child: Text('下载任务')),
@@ -1312,6 +1354,125 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   }
 
   /// 当前窗口回到首页：清掉地址与标题，WebView 停到 about:blank 等着下一次导航。
+  /// 当前标签是否已在收藏里（决定菜单文案）。
+  ///
+  /// `context.watch` 在 build 里已经订阅了收藏状态；这里用 read 取快照，
+  /// 只在 build 时读一次，不影响重建。
+  String get _favoriteLabel {
+    final w = _windows.active;
+    if (w == null || w.isHome || w.url == null) return '收藏本页';
+    final fav = context.read<WebFavoritesState>();
+    return fav.contains(w.url!) ? '取消收藏' : '收藏本页';
+  }
+
+  /// 收藏 / 取消收藏当前标签页（0.7.9）。
+  ///
+  /// 一个入口覆盖两个方向：`toggle` 自己判断该加还是该删，省掉一处状态判断。
+  Future<void> _toggleFavorite() async {
+    final w = _windows.active;
+    if (w == null || w.isHome || w.url == null || w.url!.isEmpty) {
+      _toast('首页没有可收藏的地址');
+      return;
+    }
+    final fav = context.read<WebFavoritesState>();
+    final nowFav = await fav.toggle(
+      url: w.url!,
+      title: w.title ?? '',
+      iconUrl: w.iconUrl,
+    );
+    if (!mounted) return;
+    _toast(nowFav ? '已收藏本页' : '已取消收藏');
+    setState(() {}); // 菜单文案跟着换（收藏本页 / 取消收藏）
+  }
+
+  /// 打开「最近关闭」弹层（0.7.9）。
+  Future<void> _showClosedTabs() async {
+    final p = paletteOf(context);
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: p.surface,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx2, setSheet) {
+          final items = _windows.closedTabs;
+          return SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 10, 6),
+                  child: Row(
+                    children: <Widget>[
+                      Text('最近关闭',
+                          style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: p.text)),
+                      const SizedBox(width: 8),
+                      Text('${items.length}',
+                          style: TextStyle(fontSize: 12, color: p.textFaint)),
+                      const Spacer(),
+                      if (items.isNotEmpty)
+                        TextButton(
+                          onPressed: () async {
+                            await _windows.clearClosedTabs();
+                            if (ctx2.mounted) setSheet(() {});
+                          },
+                          child: Text('清空',
+                              style: TextStyle(fontSize: 12, color: p.textFaint)),
+                        ),
+                    ],
+                  ),
+                ),
+                if (items.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 6, 18, 26),
+                    child: Text('还没有关闭过标签',
+                        style: TextStyle(fontSize: 12.5, color: p.textFaint)),
+                  )
+                else
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      itemBuilder: (_, i) {
+                        final t = items[i];
+                        return ListTile(
+                          dense: true,
+                          leading: SiteIcon(
+                            url: t.url,
+                            iconUrl: t.iconUrl,
+                            size: 22,
+                            radius: 6,
+                          ),
+                          title: Text(t.displayTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 13, color: p.text)),
+                          subtitle: Text(t.host,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10.5, color: p.textFaint)),
+                          trailing: Icon(Icons.restore, size: 16, color: p.accent),
+                          onTap: () => Navigator.of(ctx).pop(t.url),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 10),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (picked == null || !mounted) return;
+    // 从栈里取走这条，再按常规路径新建标签
+    await _windows.takeClosed(picked);
+    if (!mounted) return;
+    _newWindow(url: picked);
+  }
+
   void _goHomeActive() {
     final id = _windows.activeId;
     if (id == null) return;
@@ -1336,6 +1497,10 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 关掉当前标签时由注册表挑相邻的接上（优先右侧，没有则左侧）；
   /// 停声与缩略图由 `_onActiveWindowChanged` 统一处理，这里只管清本标签的快照。
   void _closeWindow(String id) {
+    // 0.7.9：关之前留一份快照进「最近关闭」，误关才找得回来。
+    // 必须在 close 之前取——关了就拿不到 url / title / iconUrl 了。
+    final snapshot = _windows.byId(id);
+    if (snapshot != null) unawaited(_windows.rememberClosed(snapshot));
     _forgetTab(id);
     _windows.close(id);
     // 关掉当前标签会换一个活动标签：自己重建一次（见 _onActiveWindowChanged 的说明）
@@ -1377,10 +1542,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
 
   /// 整组关闭：把组里的标签逐个释放（缩略图与截取方法一并清），再关标签。
   void _closeGroup(String groupId) {
-    final ids = _windows.windows
+    final groupTabs = _windows.windows
         .where((w) => w.groupId == groupId)
-        .map((w) => w.id)
         .toList(growable: false);
+    // 0.7.9：整组关闭也逐条入「最近关闭」，与单个关闭、关闭全部一致
+    for (final w in groupTabs) {
+      unawaited(_windows.rememberClosed(w));
+    }
+    final ids = groupTabs.map((w) => w.id).toList(growable: false);
     for (final id in ids) {
       _forgetTab(id);
     }

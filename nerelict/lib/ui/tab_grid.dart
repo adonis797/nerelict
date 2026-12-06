@@ -45,6 +45,8 @@ class TabGridView extends StatefulWidget {
     this.onDeleteArchived,
     this.autoArchive = true,
     this.onToggleAutoArchive,
+    this.onShowClosedTabs,
+    this.closedTabCount = 0,
   });
 
   final List<BrowserWindow> tabs;
@@ -98,6 +100,10 @@ class TabGridView extends StatefulWidget {
   /// 自动归档开关（设置里那个）。
   final bool autoArchive;
   final void Function(bool enabled)? onToggleAutoArchive;
+
+  /// 「最近关闭」入口（0.7.9）。
+  final VoidCallback? onShowClosedTabs;
+  final int closedTabCount;
 
   @override
   State<TabGridView> createState() => _TabGridViewState();
@@ -345,6 +351,8 @@ class _TabGridViewState extends State<TabGridView> {
               onCloseAll: widget.tabs.isEmpty ? null : widget.onCloseAll,
               onOpenDownloads: widget.onOpenDownloads,
               onExit: widget.onExit,
+              onShowClosed: widget.onShowClosedTabs,
+              closedCount: widget.closedTabCount,
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
@@ -612,11 +620,19 @@ class _TopRow extends StatelessWidget {
     required this.onCloseAll,
     required this.onOpenDownloads,
     this.onExit,
+    this.onShowClosed,
+    this.closedCount = 0,
   });
 
   final AppPalette p;
   final int count;
   final bool listMode;
+
+  /// 「最近关闭」入口（0.7.9）。为 null 时不显示这一项。
+  final VoidCallback? onShowClosed;
+
+  /// 最近关闭有几条：显示在菜单文案里，0 条时置灰。
+  final int closedCount;
 
   /// 达到上限时为 null：`+` 禁用并由调用方提示，不静默失败。
   final VoidCallback? onNew;
@@ -685,6 +701,9 @@ class _TopRow extends StatelessWidget {
                 case 'downloads':
                   onOpenDownloads();
                   break;
+                case 'closed':
+                  onShowClosed?.call();
+                  break;
                 case 'close_all':
                   onCloseAll?.call();
                   break;
@@ -696,6 +715,16 @@ class _TopRow extends StatelessWidget {
             itemBuilder: (_) => <PopupMenuEntry<String>>[
               const PopupMenuItem<String>(
                   value: 'downloads', child: Text('下载任务')),
+              // 0.7.9：总览是进标签页看到的默认视图（0.7.8 起），
+              // 恢复入口必须在这里也有——只在页面里加，用户根本看不到
+              if (onShowClosed != null)
+                PopupMenuItem<String>(
+                  value: 'closed',
+                  enabled: closedCount > 0,
+                  child: Text(
+                    closedCount > 0 ? '最近关闭 ($closedCount)' : '最近关闭',
+                  ),
+                ),
               PopupMenuItem<String>(
                 value: 'close_all',
                 enabled: onCloseAll != null,
