@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../models/browser_window.dart';
+import '../models/closed_tab.dart';
+import '../services/closed_tabs.dart';
 import '../services/tab_archive.dart';
 import '../services/tab_groups.dart';
 import '../services/tab_store.dart';
@@ -14,11 +16,51 @@ import 'window_registry.dart';
 /// 但窗口快照保留下来，下次进入页面按 `BrowserWindow.url` 恢复加载，
 /// 既不会留下后台常驻的 WebView，也不会出现「窗口还在、页面是空的」僵尸状态。
 class WindowsState extends ChangeNotifier {
-  WindowsState({TabStore? store}) : _store = store ?? TabStore();
+  WindowsState({TabStore? store, ClosedTabStore? closedStore})
+      : _store = store ?? TabStore(),
+        _closed = closedStore ?? ClosedTabStore();
 
   final WindowRegistry _registry = WindowRegistry();
   final TabStore _store;
+
+  /// 最近关闭（0.7.9）：与标签落盘分开的两份数据，各自一个 prefs 键。
+  final ClosedTabStore _closed;
   bool _disposed = false;
+
+  /// 最近关闭的标签快照，最新的在前。
+  List<ClosedTab> get closedTabs => _closed.items;
+
+  /// 启动时把最近关闭读进来。失败当空表，不影响启动。
+  Future<void> loadClosedTabs() async {
+    await _closed.load();
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 把一个标签推进「最近关闭」。空白首页（没有地址）不入栈。
+  Future<void> rememberClosed(BrowserWindow w) async {
+    if (w.isHome || w.url == null || w.url!.isEmpty) return;
+    await _closed.push(ClosedTab(
+      url: w.url!,
+      title: w.title ?? '',
+      closedAt: DateTime.now().millisecondsSinceEpoch,
+      iconUrl: w.iconUrl,
+      frozen: w.isFrozen,
+    ));
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 取走一条最近关闭（恢复后从栈里移除）。没有则返回 null。
+  Future<ClosedTab?> takeClosed(String url) async {
+    final taken = await _closed.take(url);
+    if (taken != null && !_disposed) notifyListeners();
+    return taken;
+  }
+
+  /// 清空最近关闭。
+  Future<void> clearClosedTabs() async {
+    await _closed.clear();
+    if (!_disposed) notifyListeners();
+  }
 
   /// 上一次的活动标签：用来判断「切走了」。
   ///

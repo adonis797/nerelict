@@ -217,16 +217,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.8+49'), 'pubspec 基础版本为 0.7.8 / code 49');
+  check(pubspec.contains('version: 0.7.9+50'), 'pubspec 基础版本为 0.7.9 / code 50');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.8 ');
-  final prevEntry = historyText.indexOf('> v0.7.7 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.8 插在 0.7.7 之前');
+  final newEntry = historyText.indexOf('> v0.7.9 ');
+  final prevEntry = historyText.indexOf('> v0.7.8 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.9 插在 0.7.8 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -251,7 +251,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.8'"), '设置页版本为 0.7.8');
+  check(settingsFile.contains("appVersion = '0.7.9'"), '设置页版本为 0.7.9');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -527,7 +527,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 48;
+  const int publishedVersionCode = 49;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -538,7 +538,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.8', '当前展示版本为 0.7.8');
+  check(semver == '0.7.9', '当前展示版本为 0.7.9');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -2314,6 +2314,100 @@ void main() {
       '网页退无可退才关小窗');
   check(tabs078.contains('app.playerMode != PlayerMode.mini'),
       '标签页里的返回对小窗同样让路');
+
+  stdout.writeln('=== 51. 0.7.9 输入与退路 ===');
+  final suggest079 = read('lib/services/url_suggest.dart');
+  final closed079 = read('lib/models/closed_tab.dart');
+  final closedStore079 = read('lib/services/closed_tabs.dart');
+  final box079 = read('lib/ui/widgets/home_search_box.dart');
+  final tabs079 = read('lib/ui/browser_windows_page.dart');
+  final ws079 = read('lib/state/windows_state.dart');
+
+  // 联想：纯 Dart、只读、收藏优先
+  check(suggest079.contains('List<UrlSuggestion> buildSuggestions') &&
+      suggest079.contains('const int kSuggestionMax = 8'),
+      '联想是纯 Dart 函数，上限 8');
+  check(!suggest079.contains("import 'package:flutter"),
+      '联想不引 Flutter（可 dart run 验）');
+  check(suggest079.contains('s.url.toLowerCase().contains(q)') &&
+      suggest079.contains('s.title.toLowerCase().contains(q)'),
+      'url 与 title 都参与不区分大小写匹配');
+  check(suggest079.contains('if (q.isEmpty) return const <UrlSuggestion>[]'),
+      '空查询返回空（不把首页内容重复一遍）');
+  check(suggest079.contains('seen.add(suggestionKey(s.url))'),
+      '同 URL 只出一条（按归一化键去重，尾斜杠 / 大小写不产生重复）');
+  check(suggest079.contains('fromFavorite: true'),
+      '收藏那条带标记（排序与图标都靠它）');
+  check(!suggest079.contains('http.get') && !suggest079.contains('dio'),
+      '不做网络搜索建议');
+
+  // 输入框：订阅 controller、点击走 onSubmit
+  check(box079.contains('_ctrl.addListener(_refreshSuggestions)') &&
+      box079.contains('_ctrl.removeListener(_refreshSuggestions)'),
+      '输入框订阅 / 注销 controller，成对');
+  check(box079.contains('widget.onSubmit(s.url)') &&
+      box079.contains('void _pick(UrlSuggestion s)'),
+      '点候选走与手输相同的 onSubmit 路径');
+  check(box079.contains('_showSuggestions = next.isNotEmpty'),
+      '没有候选时不展开下拉（不占位）');
+
+  // 最近关闭：模型纯 Dart、上限 5、同址替换
+  check(closed079.contains('class ClosedTab') &&
+      closed079.contains('const int kClosedTabsMax = 5'),
+      '最近关闭快照模型 + 上限 5');
+  check(!closed079.contains("import 'package:flutter"),
+      '快照模型不引 Flutter');
+  check(closed079.contains('List<ClosedTab> pushClosedTab') &&
+      closed079.contains('...current.where((e) => e.url != tab.url)'),
+      '同址再关替换而不是并存');
+  check(closed079.contains('static ClosedTab? fromJson'),
+      '坏数据能逐条跳过（返回 null）');
+  check(closedStore079.contains("kClosedTabsKey = 'nerelict_closed_tabs_v1'"),
+      '落盘键是版本化的 nerelict_closed_tabs_v1');
+  check(closedStore079.contains('if (tab.url.isEmpty) return'),
+      '空白首页不入栈（没有可恢复的内容）');
+  check(closedStore079.contains('catch (_)'),
+      '读写失败不抛，只丢恢复能力');
+
+  // 页面接线
+  check(tabs079.contains('unawaited(_windows.rememberClosed(snapshot))'),
+      '关闭标签时把快照推进最近关闭');
+  final closedPushIdx = tabs079.indexOf('unawaited(_windows.rememberClosed(snapshot))');
+  final forgetIdx = tabs079.indexOf('_forgetTab(id);', closedPushIdx);
+  check(closedPushIdx > 0 && forgetIdx > closedPushIdx,
+      '入栈发生在 close / forget 之前（关了就取不到 url）');
+  check(tabs079.contains('_showClosedTabs'), '有「最近关闭」弹层');
+  check(tabs079.contains('_toggleFavorite'), '有「收藏本页 / 取消收藏」');
+  check(tabs079.contains("return fav.contains(w.url!) ? '取消收藏' : '收藏本页';"),
+      '已在收藏里时文案变成「取消收藏」');
+  check(tabs079.contains('enabled: active != null && !active.isHome'),
+      '停在首页时「收藏本页」置灰（没有网址可收藏）');
+  check(ws079.contains('Future<void> loadClosedTabs()') &&
+      ws079.contains('Future<void> rememberClosed(BrowserWindow w)'),
+      '状态层负责最近关闭的读写');
+
+  // 三条关闭路径都要入栈（真机暴露过：只补了单条关闭，关闭全部没写盘）
+  String seg79(String needle, [int len = 900]) {
+    final i = tabs079.indexOf(needle);
+    return i < 0 ? '' : tabs079.substring(i, (i + len).clamp(0, tabs079.length));
+  }
+  check(seg79('void _closeAllTabs()').contains('rememberClosed'),
+      '「关闭全部」逐条入最近关闭（否则误点后一条都找不回）');
+  check(seg79('void _closeGroup(').contains('rememberClosed'),
+      '「整组关闭」也逐条入最近关闭');
+  check(seg79('void _closeWindow(').contains('rememberClosed'),
+      '单个关闭入最近关闭');
+
+  // 三套 ⋮ 菜单都要有入口：页面里两套 + 总览顶栏一套
+  check(tabs079.contains("value: 'closed'"),
+      '页面菜单（主页顶栏 / 地址栏）有最近关闭');
+  check(read('lib/ui/tab_grid.dart').contains("value: 'closed'"),
+      '总览顶栏也有最近关闭（0.7.8 起进标签页先看总览，只在页面里加等于看不到）');
+  check(read('lib/ui/tab_grid.dart').contains('closedTabCount'),
+      '总览菜单能显示最近关闭条数');
+
+  // 版本与文档
+  check(read('README.md').contains('最近关闭'), 'README 写到最近关闭');
 
   stdout.writeln();
   if (failures.isEmpty) {
