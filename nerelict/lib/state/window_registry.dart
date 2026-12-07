@@ -193,6 +193,7 @@ class WindowRegistry {
     }
     // 关完自动激活保留下来的那个
     _activeId = keepId;
+    _ensureOne();
     return victims;
   }
 
@@ -231,6 +232,8 @@ class WindowRegistry {
         : (tabs.where((t) => !t.isArchived).isEmpty
             ? null
             : tabs.firstWhere((t) => !t.isArchived).id);
+    // 0.8.0：冷启动一个标签都没恢复出来时也要有一个首页标签可画
+    _ensureOne();
   }
 
   bool activate(String id) {
@@ -249,13 +252,17 @@ class WindowRegistry {
     _windows.removeAt(index);
     _released.add(id);
     _lastUsed.remove(id);
+    _archiveOrder.remove(id);
     if (wasActive) {
+      // 关掉的若是最后一个，下标会越界：`_ensureOne` 会在下面补一个首页标签
       _activeId = _windows.isEmpty
           ? null
           : _windows[index < _windows.length ? index : _windows.length - 1].id;
     } else if (_activeId != null && byId(_activeId) == null) {
       _activeId = _windows.isEmpty ? null : _windows.last.id;
     }
+    // 0.8.0：关到 0 个活动标签时补一个首页标签
+    _ensureOne();
     return true;
   }
 
@@ -265,10 +272,45 @@ class WindowRegistry {
     _released.addAll(ids);
     _lastUsed.clear();
     _archiveOrder.clear();
+    _groups.clear();
     _windows.clear();
     _activeId = null;
+    // 0.8.0：「标签数恒 ≥1」——主界面就是标签，全关掉等于没有页面可画。
+    // 留一个空白首页标签，调用方不需要处理空态。
+    _ensureOne();
     return ids;
   }
+
+  /// 保证至少有一个活动标签（0.8.0 的不变量）。
+  ///
+  /// 没有就补一个空白首页标签并激活它。调用方在「可能把活动标签清空」的
+  /// 动作之后统一调一次：`close` / `closeAll` / `closeGroup` / `closeOthers`。
+  void _ensureOne() {
+    if (activeWindows.isNotEmpty) {
+      // 活动标签不在了（比如刚被关掉）就挑一个最近的接上
+      if (_activeId == null || byId(_activeId)?.isArchived == true) {
+        _activeId = activeWindows.first.id;
+      }
+      return;
+    }
+    // 归档区里还有标签：把它们里的第一个取回来当活动标签。
+    // 全是归档也不该让「一个活动标签都没有」——那会导致界面无从画起。
+    if (archivedWindows.isNotEmpty) {
+      final back = archivedWindows.first;
+      final i = _windows.indexWhere((w) => w.id == back.id);
+      _windows[i] = _windows[i].copyWith(archivedAt: null);
+      _archiveOrder.remove(back.id);
+      _activeId = back.id;
+      return;
+    }
+    final id = 'w${++_seq}';
+    _windows.add(BrowserWindow(id: id, createdAt: DateTime.now()));
+    _activeId = id;
+    markUsed(id);
+  }
+
+  /// 公开入口：让状态层在一次批量操作后统一保证不变量。
+  void ensureOne() => _ensureOne();
 
   /// 通用状态更新。窗口不存在时返回 false，不抛异常。
   bool update(String id, BrowserWindow Function(BrowserWindow current) transform) {
@@ -391,6 +433,7 @@ class WindowRegistry {
     }
     // 组一定要删掉：哪怕这组原本是空的，用户点「关闭分组」就是在删它
     _groups.removeWhere((g) => g.id == groupId);
+    _ensureOne();
     return ids;
   }
 

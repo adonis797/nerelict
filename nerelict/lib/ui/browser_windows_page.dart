@@ -35,17 +35,22 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../models/browser_window.dart';
 import '../models/closed_tab.dart';
-import '../models/sniffed_media.dart';
+
 import '../services/ad_filter.dart';
 import '../services/app_log.dart';
 import '../services/browser_session.dart';
 import '../services/click_sniff.dart';
+import '../services/click_sniff_js.dart';
 import '../services/player_probe_js.dart';
+import '../services/playback_guard_js.dart';
 import '../services/session_policy.dart';
 import '../services/home_actions.dart';
 import '../services/long_press.dart';
+import '../services/page_cookie_probe.dart';
+import '../services/open_external.dart';
 import '../models/player_request.dart' show PlayerMode;
 import '../services/sniff_store.dart';
+import '../services/sniffer_js.dart';
 import '../services/tab_freeze.dart';
 import '../state/app_state.dart';
 import '../state/history_state.dart';
@@ -58,7 +63,11 @@ import 'download_tasks_page.dart';
 import 'files_tab.dart';
 import 'neon_progress_bar.dart';
 import 'site_icon.dart';
+import 'sniff_sheet.dart';
+import 'history_page.dart';
 import 'tab_grid.dart';
+import 'widgets/tab_count_button.dart';
+import 'tab_page_view.dart';
 import 'web_favorites_page.dart';
 import 'settings_tab.dart';
 
@@ -67,6 +76,37 @@ import 'settings_tab.dart';
 /// [initialUrl] 由主界面传入当前地址，进入后作为第一个标签打开；为空则直接开一个
 /// 落在首页的空白标签。**标签状态由应用级 `WindowsState` 持有**（`main.dart`），
 /// 这里不再自建 Provider——退出标签页不销毁标签，主界面随时能读到标签数与列表。
+/// 一个标签浏览器的宿主（0.8.0）。
+///
+/// 0.7.x 时主界面（`browser_tab.dart`）与标签页各有各的 WebView 与页面逻辑；
+/// 0.8.0 把主界面也变成标签后，两边共用这一个组件：
+/// - 主界面：[showGridInitially] 为 false，直接显示活动标签的页面；
+/// - 标签页入口：[showGridInitially] 为 true，先看总览（0.7.8 的行为）。
+class TabBrowserHost extends StatelessWidget {
+  const TabBrowserHost({
+    super.key,
+    this.initialUrl,
+    this.showGridInitially = false,
+    this.onExit,
+  });
+
+  /// 首次进入时若一个标签都没有，用这个地址开第一个标签。
+  final String? initialUrl;
+
+  /// 进来是否先看总览。
+  final bool showGridInitially;
+
+  /// 根路由不需要「回到浏览器」，为 null 时菜单里没有这一项。
+  final VoidCallback? onExit;
+
+  @override
+  Widget build(BuildContext context) => _BrowserWindowsView(
+        initialUrl: initialUrl,
+        showGridInitially: showGridInitially,
+        onExit: onExit,
+      );
+}
+
 class BrowserWindowsPage extends StatelessWidget {
   const BrowserWindowsPage({super.key, this.initialUrl});
 
@@ -78,9 +118,19 @@ class BrowserWindowsPage extends StatelessWidget {
 }
 
 class _BrowserWindowsView extends StatefulWidget {
-  const _BrowserWindowsView({required this.initialUrl});
+  const _BrowserWindowsView({
+    required this.initialUrl,
+    this.showGridInitially = true,
+    this.onExit,
+  });
 
   final String? initialUrl;
+
+  /// 进来是否先看总览。主界面传 false（它就是页面本身）。
+  final bool showGridInitially;
+
+  /// 「回到浏览器」：只有标签页入口需要，根路由传 null。
+  final VoidCallback? onExit;
 
   @override
   State<_BrowserWindowsView> createState() => _BrowserWindowsViewState();
@@ -119,7 +169,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 0.7.8：进来就先看总览。之前默认 false 是直接落在当前标签的网页上，
   /// 用户点「标签页」按钮期待的是「看整体」，结果只看到刚才那一页，以为点错了。
   /// 现在与 Chrome 一致：点按钮 → 总览（含新建），再点某张卡片才进那一页。
-  bool _showGrid = true;
+  late bool _showGrid = widget.showGridInitially;
 
   /// 标签 id → 标签 view 登记的「截一张缩略图」方法。
   final Map<String, Future<ui.Image?> Function()> _capturers =
@@ -128,6 +178,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 标签 id → 读取页面滚动位置的方法（冻结 / 切走时记一次）。
   final Map<String, Future<double?> Function()> _scrollReaders =
       <String, Future<double?> Function()>{};
+
+  /// 标签 id → 错误卡片上的「重试」（0.8.0：卡片在父级画，重试在 view 里做）。
+  final Map<String, void Function()> _retriers = <String, void Function()>{};
+  final Map<String, void Function()?> _httpRetriers =
+      <String, void Function()?>{};
 
   /// 标签 id → 「重新加载快照里的地址」的方法。
   ///
@@ -436,19 +491,6 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   ///
   /// 停声不在这条路径上做：活动窗口一变，[_onActiveWindowChanged] 会统一处理，
   /// 这样点卡片、点「+」、`target=_blank` 开窗都不会漏。
-  void _switchWindow(int delta) {
-    if (!mounted) return;
-    final windows = context.read<WindowsState>();
-    if (windows.count < 2) return;
-    final index = windows.activeIndex;
-    if (index < 0) return;
-    final next = index + delta;
-    final target = windows.windows[next < 0 ? windows.count - 1 : next % windows.count];
-    if (_windows.activate(target.id)) {
-      _toast('标签 ${(next < 0 ? windows.count - 1 : next % windows.count) + 1}'
-          '/${windows.count}');
-    }
-  }
 
   /// 系统返回的优先级（0.7.4）：**先关播放器 → 再回退网页 → 最后离开标签页**。
   ///
@@ -457,19 +499,20 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// - 然后才退网页：还能后退就退一页，而不是把整个标签页关掉
   ///   （以前这里无条件 `_leaveTabs()`，翻了两页按一下返回就跳回浏览器）；
   /// - 都退完了才离开标签页，且标签保留（0.7.0 起的语义）。
-  Future<void> _handleTabsBack() async {
-    if (!mounted) return;
+  Future<bool> _handleTabsBack() async {
+    if (!mounted) return false;
     // 0) 总览态（0.7.8）：返回直接离开标签页。总览盖着网页，先退网页用户也看不见，
-    //    只会「按了没反应」。
+    //    只会「按了没反应」。根路由下已无可退，交给 HomeScreen 走「再按一次退出」。
     if (_showGrid) {
+      if (widget.onExit == null) return false;
       await _leaveTabs();
-      return;
+      return true;
     }
     // 1) 播放器：小窗（mini）不抢返回，与 main.dart 的顺序保持一致
     final app = context.read<AppState>();
     if (app.player != null && app.playerMode != PlayerMode.mini) {
       app.closePlayer();
-      return;
+      return true;
     }
     // 2) 网页历史：只在当前标签已经加载过网址时才算
     final active = _windows.active;
@@ -480,26 +523,35 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           if (await controller.canGoBack()) {
             await controller.goBack();
             await _refreshNav(active.id, controller);
-            return;
+            return true;
           }
         } catch (_) {}
       }
     }
-    // 3) 退完了：离开标签页（标签保留）
+    // 3) 退完了：离开标签页（标签保留）。根路由下是退回总览。
     await _leaveTabs();
+    return true;
   }
 
-  /// 离开标签页回到浏览器。
+  /// 离开标签页（0.8.0：根路由与标签页入口两种语义）。
   ///
-  /// 0.7.0 起标签状态在应用级，退出标签页**不关标签**——它们还在，回到浏览器后
-  /// 首页的窗口按钮会显示真实标签数，再进来接着用。
-  /// 离开前先给当前标签截一张快照，回到浏览器后总览卡片才有图可看。
+  /// 0.7.0 起标签状态在应用级，退出标签页**不关标签**——它们还在。
+  /// 离开前先给当前标签截一张快照，总览卡片才有图可看。
+  ///
+  /// 作为根路由时（[widget.onExit] 为 null）没有「浏览器」可回：
+  /// 退到总览，再按一次由 `HomeScreen` 走「再按一次退出」。
   Future<void> _leaveTabs() async {
     if (!mounted) return;
     final id = _windows.activeId;
     if (id != null) await _captureThumbnail(id);
     if (!mounted) return;
-    Navigator.of(context).pop();
+    final exit = widget.onExit;
+    if (exit != null) {
+      exit();
+      return;
+    }
+    // 根路由：退回总览
+    if (mounted) setState(() => _showGrid = true);
   }
 
   /// 「关闭全部标签」：这是真的关，二次确认。
@@ -526,8 +578,13 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     );
     if (ok != true || !mounted) return;
     _closeAllTabs();
-    // 标签页留着也没内容了：回到浏览器首页
-    Navigator.of(context).pop();
+    // 0.8.0：根路由下不能 pop（会把整个页面弹掉，界面变黑）；
+    // 「标签数恒 ≥1」保证还剩一个首页标签可画。标签页入口才回浏览器。
+    if (widget.onExit != null) {
+      widget.onExit!();
+    } else if (mounted) {
+      setState(() => _showGrid = false);
+    }
   }
 
   /// 关掉全部标签：逐个释放 WebView 与缩略图。
@@ -642,112 +699,32 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   }
 
   /// 当前窗口的嗅探抽屉：与主界面 ⚡ 面板同一份数据来源，只是按窗口分开。
+  /// 打开嗅探面板（0.8.0：改用 `sniff_sheet.dart` 那份完整实现）。
+  ///
+  /// 0.7.x 时标签页用的是一份简化版（只有列表），搜索 / 分类 / 浮层筛选 /
+  /// 疑似广告折叠 / 批量下载 / 跨域候选都只在主界面有；主界面变成标签后
+  /// 两处共用同一份，标签页不再能力残缺。
   Future<void> _showSniffSheet(BrowserSession session) async {
-    final p = paletteOf(context);
-    final items = session.store.items.take(30).toList();
-    if (items.isEmpty) {
-      _toast('本窗口还没有捕获到资源');
-      return;
-    }
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: p.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 12, 8),
-              child: Row(
-                children: <Widget>[
-                  Icon(Icons.bolt, size: 18, color: p.accent),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text('本窗口资源 ${session.store.count}',
-                        style: TextStyle(fontSize: 14, color: p.text)),
-                  ),
-                  IconButton(
-                    icon: Icon(Icons.close, size: 18, color: p.textFaint),
-                    onPressed: () => Navigator.of(ctx).pop(),
-                  ),
-                ],
-              ),
-            ),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: items.length,
-                separatorBuilder: (_, __) =>
-                    Divider(height: 1, color: p.border),
-                itemBuilder: (_, i) {
-                  final item = items[i];
-                  final title = item.pageTitle.isNotEmpty
-                      ? item.pageTitle
-                      : Uri.tryParse(item.url)?.pathSegments.last ?? item.url;
-                  return ListTile(
-                    dense: true,
-                    title: Text(title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: p.text)),
-                    subtitle: Text(
-                      '${item.kindLabel} · ${item.segmentCount > 0 ? '${item.segmentCount} 段' : item.source}',
-                      style: TextStyle(fontSize: 11, color: p.textFaint),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        IconButton(
-                          tooltip: '播放',
-                          icon: Icon(Icons.play_arrow, size: 20, color: p.textSub),
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            _openPlayer(item.url, item.pageTitle);
-                          },
-                        ),
-                        IconButton(
-                          tooltip: '下载',
-                          icon: Icon(Icons.download, size: 20, color: p.textSub),
-                          onPressed: () {
-                            Navigator.of(ctx).pop();
-                            _download(item);
-                          },
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
+    if (!mounted) return;
+    final app = context.read<AppState>();
+    showSniffedSheet(
+      context,
+      app,
+      (media) async {
+        app.selectResource(media.id);
+        app.openPlayer(
+          url: media.url,
+          title: media.pageTitle,
+          referer: media.pageUrl.isEmpty ? null : media.pageUrl,
+          headers: media.requestHeaders,
+        );
+      },
+      onOpenPage: (url) {
+        // 跨域播放器候选：在当前标签里打开它继续嗅探
+        final id = _windows.activeId;
+        if (id != null) _loadInWindow(id, url);
+      },
     );
-  }
-
-  void _openPlayer(String url, String title) {
-    final w = context.read<WindowsState>().active;
-    context.read<AppState>().openPlayer(
-      url: url,
-      title: title.isEmpty ? (w?.title ?? '') : title,
-      referer: w?.url,
-    );
-  }
-
-  void _download(SniffedMedia item) {
-    context.read<AppState>().startDownload(
-      url: item.url,
-      title: item.pageTitle,
-      referer: item.pageUrl,
-      segments: item.segmentUrls.isEmpty ? null : item.segmentUrls,
-      headers: item.requestHeaders,
-    );
-    _toast('已加入下载');
   }
 
   /// 卸载窗口页面。
@@ -800,6 +777,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           onScrollReaderGone: _scrollReaders.remove,
           onLoaderReady: (id, load) => _loaders[id] = load,
           onLoaderGone: _loaders.remove,
+          onRetryReady: (id, retry, retryHttp) {
+            _retriers[id] = retry;
+            _httpRetriers[id] = retryHttp;
+          },
+          onRetryGone: (id) {
+            _retriers.remove(id);
+            _httpRetriers.remove(id);
+          },
           onLongPressOpen: (url) => _newWindow(url: url),
           onLongPressToast: _toast,
         ),
@@ -906,20 +891,22 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                           onAddSite: _openFavoritesForQuickAccess,
                         ),
                       ),
-                    if (active?.error != null && !showHome)
+                    if (active != null && active.error != null && !showHome)
                       Positioned.fill(
-                        child: _WindowErrorView(
-                          message: active!.error!,
-                          onRetry: _retryActive,
-                          onNewUrl: _goHomeActive,
+                        child: TabLoadErrorCard(
+                          palette: p,
+                          url: active.url ?? '',
+                          message: active.error!,
+                          onRetry: _retriers[active.id],
+                          onRetryHttp: _httpRetriers[active.id],
+                          onHome: _goHomeActive,
                         ),
                       ),
                   ],
                 ),
               ),
-              // 主页形态下没有「后退 / 前进 / 关闭」可用，底部工具条一并收起
-              if (windows.isNotEmpty && !showHome)
-                _buildBottomBar(p, state, active),
+              // 0.8.0：底部工具条整段删除。后退交给系统返回；
+              // 前进不做（Chrome Android 也没有）；标签入口在右上角。
             ],
           ),
         ),
@@ -927,100 +914,112 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     );
   }
 
-  /// 主页形态的顶栏（0.7.4）：没有地址栏，只留「标签 N / 新建 / ⋮」。
+  /// 首页形态的顶栏（0.8.0）：品牌 + 标签数 + ⋮。
   ///
-  /// 与主界面首页的标题栏同一个思路：新标签就是一张主页，
-  /// 地址栏留到真正打开网址之后再出现。
+  /// **没有 `+`**：新建标签只留在切换器顶栏（低频动作不占顶部空间），
+  /// 这与 Chrome 首页的形态一致。右上角固定是「方框数字」，点它进切换器。
   Widget _buildHomeTopBar(AppPalette p, BrowserWindow? active) {
     final state = context.read<WindowsState>();
     return Container(
       color: p.bg,
-      padding: const EdgeInsets.fromLTRB(10, 6, 4, 4),
+      padding: const EdgeInsets.fromLTRB(kHomePad, 8, 6, 4),
       child: Row(
         children: <Widget>[
-          // 标签数：点它开总览（与底部工具条同一个入口）
-          InkWell(
-            onTap: _openGrid,
-            borderRadius: BorderRadius.circular(10),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Icon(Icons.filter_none, size: 19, color: p.textSub),
-                  const SizedBox(width: 5),
-                  Text(
-                    '${state.count}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: p.textSub,
-                    ),
-                  ),
-                ],
-              ),
+          Container(
+            width: 26,
+            height: 26,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: p.accent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(Icons.travel_explore, size: 16, color: p.accent),
+          ),
+          const SizedBox(width: 9),
+          Text(
+            'Nerelict',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+              color: p.text,
             ),
           ),
           const Spacer(),
-          IconButton(
-            tooltip: '新建标签',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints.tightFor(width: 38, height: 38),
-            padding: EdgeInsets.zero,
-            icon: Icon(Icons.add, size: 22, color: p.textSub),
-            onPressed: _newWindow,
+          TabCountButton(
+            count: state.count,
+            max: maxTabs,
+            hasActiveDownload: _hasActiveDownload,
+            onTap: _openGrid,
           ),
-          PopupMenuButton<String>(
-            tooltip: '更多',
-            icon: Icon(Icons.more_vert, size: 20, color: p.textSub),
-            onSelected: (value) {
-              switch (value) {
-                case 'downloads':
-                  _openDownloadTasks();
-                  break;
-                case 'close_all':
-                  _confirmCloseAll();
-                  break;
-                case 'exit':
-                  _leaveTabs();
-                  break;
-                case 'favorite':
-                  _toggleFavorite();
-                  break;
-                case 'closed':
-                  _showClosedTabs();
-                  break;
-                case 'close_others':
-                  _confirmCloseOthers();
-                  break;
-              }
-            },
-            itemBuilder: (_) => <PopupMenuEntry<String>>[
-              const PopupMenuItem<String>(
-                  value: 'downloads', child: Text('下载任务')),
-              // 0.7.9：停在首页时没有网址可收藏，置灰而不是隐藏——
-              // 隐藏会让同一份菜单在不同形态下长度不同，用户会以为是 bug
-              PopupMenuItem<String>(
-                value: 'favorite',
-                enabled: active != null && !active.isHome,
-                child: Text(_favoriteLabel),
-              ),
-              const PopupMenuItem<String>(
-                  value: 'closed', child: Text('最近关闭')),
-              // 0.7.10：只留当前标签；归档区不动
-              PopupMenuItem<String>(
-                value: 'close_others',
-                enabled: active != null &&
-                    context.read<WindowsState>().windows.length > 1,
-                child: const Text('关闭其他标签'),
-              ),
-              const PopupMenuItem<String>(
-                  value: 'close_all', child: Text('关闭全部标签')),
-              const PopupMenuItem<String>(value: 'exit', child: Text('回到浏览器')),
-            ],
-          ),
+          _buildMoreMenu(p, active),
         ],
       ),
+    );
+  }
+
+  /// 右上角的 ⋮：两种形态共用一份。
+  ///
+  /// 首页形态下「收藏本页」置灰（没有网址可收藏）；「回到浏览器」只在
+  /// 标签页入口才有——根路由下没有「浏览器」可回。
+  Widget _buildMoreMenu(AppPalette p, BrowserWindow? active) {
+    final state = context.read<WindowsState>();
+    return PopupMenuButton<String>(
+      tooltip: '更多',
+      icon: Icon(Icons.more_vert, size: 20, color: p.textSub),
+      onSelected: (value) {
+        switch (value) {
+          case 'downloads':
+            _openDownloadTasks();
+            break;
+          case 'history':
+            _openHistory();
+            break;
+          case 'close':
+            if (active != null) _closeWindow(active.id);
+            break;
+          case 'close_others':
+            _confirmCloseOthers();
+            break;
+          case 'close_all':
+            _confirmCloseAll();
+            break;
+          case 'favorite':
+            _toggleFavorite();
+            break;
+          case 'closed':
+            _showClosedTabs();
+            break;
+          case 'exit':
+            _leaveTabs();
+            break;
+        }
+      },
+      itemBuilder: (_) => <PopupMenuEntry<String>>[
+        const PopupMenuItem<String>(value: 'downloads', child: Text('下载任务')),
+        const PopupMenuItem<String>(value: 'history', child: Text('历史记录')),
+        // 停在首页时没有网址可收藏，置灰而不是隐藏——
+        // 隐藏会让同一份菜单在不同形态下长度不同，用户会以为是 bug
+        PopupMenuItem<String>(
+          value: 'favorite',
+          enabled: active != null && !active.isHome,
+          child: Text(_favoriteLabel),
+        ),
+        const PopupMenuItem<String>(value: 'closed', child: Text('最近关闭')),
+        // 0.7.10：只留当前标签；归档区不动
+        PopupMenuItem<String>(
+          value: 'close_others',
+          enabled: active != null && state.windows.length > 1,
+          child: const Text('关闭其他标签'),
+        ),
+        const PopupMenuItem<String>(
+            value: 'close_all', child: Text('关闭全部标签')),
+        if (active != null && !active.isHome)
+          const PopupMenuItem<String>(
+              value: 'close', child: Text('关闭当前标签')),
+        if (widget.onExit != null)
+          const PopupMenuItem<String>(value: 'exit', child: Text('回到浏览器')),
+      ],
     );
   }
 
@@ -1031,13 +1030,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
       child: Row(
         children: <Widget>[
-          IconButton(
-            tooltip: '回到浏览器（标签保留）',
-            constraints: const BoxConstraints.tightFor(width: 38, height: 38),
-            padding: EdgeInsets.zero,
-            icon: Icon(Icons.arrow_back, size: 20, color: p.textSub),
-            onPressed: _leaveTabs,
-          ),
+          // 0.8.0：最左侧的「回到浏览器」删掉——后退交给系统返回，
+          // 根路由下本来也没有「浏览器」可回。地址栏整体左移成为视觉起点。
           Expanded(
             child: Container(
               height: 38,
@@ -1121,186 +1115,19 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 ),
               ),
             ),
-          IconButton(
-            tooltip: '新建标签',
-            constraints: const BoxConstraints.tightFor(width: 38, height: 38),
-            padding: EdgeInsets.zero,
-            icon: Icon(Icons.add, size: 22, color: p.textSub),
-            onPressed: _newWindow,
+          // 0.8.0：网页形态也补上标签入口——以前这里没有，切标签得先回首页
+          TabCountButton(
+            count: context.read<WindowsState>().count,
+            max: maxTabs,
+            hasActiveDownload: _hasActiveDownload,
+            onTap: _openGrid,
           ),
-          PopupMenuButton<String>(
-            tooltip: '更多',
-            icon: Icon(Icons.more_vert, size: 20, color: p.textSub),
-            onSelected: (value) {
-              switch (value) {
-                case 'refresh':
-                  final id = active?.id;
-                  if (id != null) _act(id, (c) => c.reload());
-                  break;
-                case 'home':
-                  _goHomeActive();
-                  break;
-                case 'downloads':
-                  _openDownloadTasks();
-                  break;
-                case 'close':
-                  if (active != null) _closeWindow(active.id);
-                  break;
-                case 'close_all':
-                  _confirmCloseAll();
-                  break;
-                case 'favorite':
-                  _toggleFavorite();
-                  break;
-                case 'closed':
-                  _showClosedTabs();
-                  break;
-                case 'close_others':
-                  _confirmCloseOthers();
-                  break;
-              }
-            },
-            itemBuilder: (_) => <PopupMenuEntry<String>>[
-              const PopupMenuItem<String>(value: 'refresh', child: Text('刷新')),
-              const PopupMenuItem<String>(value: 'home', child: Text('回到首页')),
-              // 0.7.9：好页面留得下来；已在收藏里时文案变成「取消收藏」
-              PopupMenuItem<String>(
-                value: 'favorite',
-                enabled: active != null && !active.isHome,
-                child: Text(_favoriteLabel),
-              ),
-              const PopupMenuItem<String>(
-                  value: 'closed', child: Text('最近关闭')),
-              // 0.7.10：只留当前标签；归档区不动
-              PopupMenuItem<String>(
-                value: 'close_others',
-                enabled: active != null &&
-                    context.read<WindowsState>().windows.length > 1,
-                child: const Text('关闭其他标签'),
-              ),
-              // 0.6.1：加入下载后要能直接看到进度，不必退出标签页回文件页
-              const PopupMenuItem<String>(
-                  value: 'downloads', child: Text('下载任务')),
-              const PopupMenuItem<String>(
-                  value: 'close', child: Text('关闭当前窗口')),
-              const PopupMenuItem<String>(
-                  value: 'close_all', child: Text('关闭全部窗口')),
-            ],
-          ),
+          _buildMoreMenu(p, active),
         ],
       ),
     );
   }
 
-  Widget _bottomButton(
-    AppPalette p, {
-    required IconData icon,
-    required String label,
-    required bool enabled,
-    required VoidCallback onTap,
-  }) {
-    final color = enabled ? p.textSub : p.textDisabled;
-    return Expanded(
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        child: SizedBox(
-          height: 48,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Icon(icon, size: 20, color: color),
-              const SizedBox(height: 2),
-              Text(label,
-                  style: TextStyle(fontSize: 9.5, color: color),
-                  maxLines: 1),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 底部工具条：后退 / 前进 / 首页 / 标签 / 关闭。
-  Widget _buildBottomBar(
-    AppPalette p,
-    WindowsState state,
-    BrowserWindow? active,
-  ) {
-    final id = active?.id;
-    final hasController = id != null && _controllers.containsKey(id);
-    // 0.6.1：有任务在跑时给个小圆点，提醒「下载任务」里能看进度。
-    // 只订阅这个标量，不 watch 整份任务表（进度每秒通知 8 次）。
-    final downloading =
-        context.select<AppState, bool>((s) => s.activeCount > 0);
-    return Container(
-      decoration: BoxDecoration(
-        color: p.navBg,
-        border: Border(top: BorderSide(color: p.border)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Row(
-          children: <Widget>[
-            _bottomButton(
-              p,
-              icon: Icons.arrow_back,
-              label: '后退',
-              enabled: active?.canGoBack == true && hasController,
-              onTap: () => _act(id, (c) => c.goBack()),
-            ),
-            _bottomButton(
-              p,
-              icon: Icons.arrow_forward,
-              label: '前进',
-              enabled: active?.canGoForward == true && hasController,
-              onTap: () => _act(id, (c) => c.goForward()),
-            ),
-            _bottomButton(
-              p,
-              icon: Icons.home_outlined,
-              label: '首页',
-              enabled: active != null && !active.isHome,
-              onTap: _goHomeActive,
-            ),
-            Expanded(
-              // 长按 = 切到上一个标签（0.6.0），点击打开标签页总览（0.7.0 是整页网格）
-              child: InkWell(
-                onTap: _openGrid,
-                onLongPress: () => _switchWindow(-1),
-                child: SizedBox(
-                  height: 48,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      _WindowCountIcon(
-                        count: state.count,
-                        color: p.textSub,
-                        busy: downloading,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '标签 ${state.count}',
-                        style: TextStyle(fontSize: 9.5, color: p.textSub),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            _bottomButton(
-              p,
-              icon: Icons.close,
-              label: '关闭',
-              enabled: active != null,
-              onTap: () {
-                if (active != null) _closeWindow(active.id);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   void _syncUrlBar(BrowserWindow? active) {
     final expected = active?.url ?? '';
@@ -1314,20 +1141,6 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     });
   }
 
-  Future<void> _act(
-    String? id,
-    Future<void> Function(WebViewController controller) action,
-  ) async {
-    if (id == null) return;
-    final controller = _controllers[id];
-    if (controller == null) return;
-    try {
-      await action(controller);
-      await _refreshNav(id, controller);
-    } catch (_) {
-      _toast('操作失败，请重试');
-    }
-  }
 
   Future<void> _refreshNav(String id, WebViewController controller) async {
     try {
@@ -1431,6 +1244,19 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   }
 
   /// 当前窗口回到首页：清掉地址与标题，WebView 停到 about:blank 等着下一次导航。
+  /// 有下载在进行中：标签数按钮上挂小圆点（0.8.0，底栏删除后能力不丢）。
+  bool get _hasActiveDownload =>
+      context.select<AppState, bool>((s) => s.hasUnfinishedTasks);
+
+  /// 打开浏览历史（0.8.0：底栏删除后 ⋮ 里补的入口）。
+  Future<void> _openHistory() async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const HistoryPage()),
+    );
+    if (mounted) setState(() {});
+  }
+
   /// 当前标签是否已在收藏里（决定菜单文案）。
   ///
   /// `context.watch` 在 build 里已经订阅了收藏状态；这里用 read 取快照，
@@ -1582,27 +1408,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _windows.close(id);
     // 关掉当前标签会换一个活动标签：自己重建一次（见 _onActiveWindowChanged 的说明）
     if (mounted) setState(() {});
-    if (_windows.count == 0) {
-      // `pop()` 是命令式的：PopScope 的 `canPop: false` 只拦系统返回，不会重复弹确认
-      Navigator.of(context).pop();
-    }
+    // 0.8.0：根路由下不能 pop（标签数恒 ≥1，总有页面可画）；
+    // 标签页入口才在最后一个标签关掉时回到浏览器。
+    if (widget.onExit != null) widget.onExit!();
   }
 
 
-  void _retryActive() {
-    final id = _windows.activeId;
-    final controller = id == null ? null : _controllers[id];
-    if (id == null || controller == null) return;
-    final url = _windows.byId(id)?.url;
-    _windows.clearError(id);
-    final uri = url == null ? null : Uri.tryParse(url);
-    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      _windows.markStarted(id, uri.toString());
-      unawaited(_performLoad(id, controller, uri));
-    } else {
-      unawaited(_reloadOnly(controller));
-    }
-  }
 
   Future<void> _reloadOnly(
     WebViewController controller, [
@@ -1633,7 +1444,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _windows.closeGroup(groupId);
     // 整组关掉可能把活动标签换走：自己重建一次
     if (mounted) setState(() {});
-    if (_windows.count == 0 && mounted) Navigator.of(context).pop();
+    // 0.8.0：根路由不能 pop（标签数恒 ≥1）
+    if (widget.onExit != null) widget.onExit!();
   }
 
   /// 收进归档：先记一张缩略图（归档区的卡片要用），再归档。
@@ -1696,71 +1508,6 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
 
 }
 
-/// 底部「窗口」按钮上的角标：数字直接告诉用户现在开了几个。
-class _WindowCountIcon extends StatelessWidget {
-  const _WindowCountIcon({
-    required this.count,
-    required this.color,
-    this.busy = false,
-  });
-
-  final int count;
-  final Color color;
-
-  /// 有下载任务在跑：左下角加一个小圆点（0.6.1）。
-  final bool busy;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 26,
-      height: 20,
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.center,
-        children: <Widget>[
-          Icon(Icons.crop_square, size: 19, color: color),
-          Positioned(
-            right: -4,
-            top: -4,
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 13, minHeight: 13),
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              alignment: Alignment.center,
-              decoration: const BoxDecoration(
-                color: kAccent,
-                borderRadius: BorderRadius.all(Radius.circular(7)),
-              ),
-              child: Text(
-                '$count',
-                style: const TextStyle(
-                  fontSize: 8.5,
-                  height: 1.1,
-                  color: Colors.black,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-          if (busy)
-            Positioned(
-              left: -3,
-              bottom: -3,
-              child: Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: kAccent,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Theme.of(context).canvasColor, width: 1),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
 
 /// 单个窗口的 WebView。控制器由自己创建和持有，关闭时交给页面层统一释放。
 class BrowserWindowView extends StatefulWidget {
@@ -1778,6 +1525,8 @@ class BrowserWindowView extends StatefulWidget {
     required this.onScrollReaderGone,
     required this.onLoaderReady,
     required this.onLoaderGone,
+    required this.onRetryReady,
+    required this.onRetryGone,
     required this.takeRestoreScroll,
     required this.onLongPressOpen,
     required this.onLongPressToast,
@@ -1815,6 +1564,17 @@ class BrowserWindowView extends StatefulWidget {
 
   /// 登记「按快照里的地址重新加载」的方法（唤醒时父级调它）。
   final void Function(String id, Future<void> Function() load) onLoaderReady;
+
+  /// 登记错误卡片上的「重试」与「改用 HTTP」（0.8.0）：卡片在父级画，
+  /// 但重试要清错误态 + 重新加载，这两件事只有 view 知道怎么做。
+  final void Function(
+    String id,
+    void Function() retry,
+    void Function()? retryHttp,
+  ) onRetryReady;
+
+  /// 同上，view 销毁时注销。
+  final void Function(String id) onRetryGone;
 
   /// 同上，view 销毁时注销。
   final void Function(String id) onLoaderGone;
@@ -1861,6 +1621,65 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   String _floatPage = '';
   String _floatTitle = '';
 
+  /// 浮标是否来自「点击后浮层播放」的捕获（文案会不同）。
+  bool _floatOverlay = false;
+
+  // ---- 0.8.0：从主界面下沉过来的页面能力 ----
+  //
+  // 主界面 `browser_tab.dart` 那套（广告跳转拦截、http 自动回退、25 秒看门狗、
+  // HTTP 状态错误兜底）以前只有主界面有；0.8.0 主界面改为渲染活动标签后，
+  // 这些能力必须由这一份承担，否则是实打实的功能回退。
+
+  /// 本次地址是否由我们补的 `https://`：只支持 HTTP 的站点失败后据此自动回退。
+  bool _autoScheme = false;
+
+  /// 已经对哪些 host 试过 http 回退，避免 https → http → https 来回跳。
+  final Set<String> _httpRetried = <String>{};
+
+  /// 主框架加载超时兜底：WebView 会卡在「请求已发出但没有响应」，
+  /// 既不回调错误也不回调 `onPageFinished`，进度条就一直转。
+  Timer? _loadWatchdog;
+
+  /// 加载令牌：每次主框架导航自增。回调是异步的，`onPageFinished` 里还要
+  /// `await getTitle()`，这期间可能已经发起新的加载（http 回退就是）。
+  int _loadToken = 0;
+
+  /// 最近一次点击的时间：用于判断「点击后立刻跳到广告页」这类跳转。
+  DateTime? _lastClickAt;
+
+  /// 本页是否已经因为广告命中提示过 / 自动回退过，避免反复弹。
+  bool _adSkipNotified = false;
+  bool _autoSkippedAd = false;
+  bool _adDetour = false;
+
+  /// MSE 回扫的提示每页只弹一次，避免连续点击刷屏。
+  bool _mseNotified = false;
+
+  /// 遮挡层 / 点击弹窗的提示每页只弹一次（0.8.0：从主界面下沉）。
+  bool _shieldNotified = false;
+
+  /// 本页已清掉的广告遮挡层数量（面板里显示）。
+  int _shieldedLayers = 0;
+
+  /// 播放期间的网页弹窗守卫是否已挂上（避免每次 AppState 通知都重复执行脚本）。
+  bool _popupGuardOn = false;
+
+  /// 只有登录常用的几个 scheme 才自动交给系统。
+  /// 其余深链（`intent://` 等）保持拦截——广告页常靠它们顺手拉起不相干的 App。
+  static const Set<String> _loginSchemes = <String>{
+    'weixin',
+    'wechat',
+    'mqqapi',
+    'mqqwpa',
+    'mqqticket',
+    'wtlogin',
+    'alipays',
+    'alipay',
+    'openlogin',
+    'sinaweibo',
+    'taobao',
+  };
+
   /// 所有平台回调统一先过这个门：窗口已关闭或页面已销毁时，晚到的回调
   /// 不许再把状态写回一个已经不存在的窗口。
   bool get _alive =>
@@ -1895,11 +1714,21 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
         onLongPress: _showLongPressMenu,
       ),
     );
+    _app.addListener(_syncPopupGuard);
+    PageCookieProbe.attach(_readDocumentCookieLength);
     _app.browserHost.register(_session);
     widget.onSessionReady(widget.windowId, _session);
     widget.onCaptureReady(widget.windowId, captureThumbnail);
     widget.onScrollReaderReady(widget.windowId, readScrollY);
     widget.onLoaderReady(widget.windowId, reloadFromSnapshot);
+    widget.onRetryReady(
+      widget.windowId,
+      _retryCurrent,
+      // 只有 https 失败才给「改用 HTTP」：http 本身再失败没有别的退路
+      (_windows.byId(widget.windowId)?.url ?? '').startsWith('https://')
+          ? _retryAsHttp
+          : null,
+    );
     final url = widget.initialUrl;
     if (url != null && url.isNotEmpty) unawaited(_load(Uri.tryParse(url)));
   }
@@ -1917,9 +1746,13 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   @override
   void dispose() {
     _disposed = true;
+    _loadWatchdog?.cancel();
+    _app.removeListener(_syncPopupGuard);
+    PageCookieProbe.attach(null);
     widget.onCaptureGone(widget.windowId);
     widget.onScrollReaderGone(widget.windowId);
     widget.onLoaderGone(widget.windowId);
+    widget.onRetryGone(widget.windowId);
     _app.browserHost.unregister(widget.windowId);
     widget.onControllerReleased(widget.windowId, _controller);
     super.dispose();
@@ -1940,11 +1773,25 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
                 url.startsWith('https://')) {
               return NavigationDecision.navigate;
             }
-            // 标签页里不把深链交给系统应用：切出去再回来容易造成状态错乱
+            // 0.8.0：只有登录常用的几个 scheme 才交给系统（主界面原有能力）；
+            // 其余深链（intent:// 等）保持拦截——广告页常靠它们拉起不相干的 App
+            final scheme = Uri.tryParse(url)?.scheme.toLowerCase() ?? '';
+            if (_loginSchemes.contains(scheme)) {
+              unawaited(_openDeepLink(url, scheme));
+            }
             return NavigationDecision.prevent;
           },
           onPageStarted: (url) {
             if (_isBlank(url)) return;
+            _loadToken++;
+            _armLoadWatchdog();
+            // 换页了：上一页的标记全部作废（0.8.0：从主界面下沉）
+            _shieldNotified = false;
+            _mseNotified = false;
+            _shieldedLayers = 0;
+            PageCookieProbe.clear();
+            // 0.8.0：广告跳转拦截（从主界面下沉）
+            _handleAdNavigation(url);
             // 只清本窗口：其它窗口的列表属于各自的 session
             _store.resetPage();
             if (_alive) _windows.markStarted(widget.windowId, url);
@@ -1961,6 +1808,8 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
           onPageFinished: (url) async {
             // 回首页时会把窗口载到 about:blank：不能拿它覆盖「首页」状态
             if (_isBlank(url) || !_alive) return;
+            final token = _loadToken;
+            _loadWatchdog?.cancel();
             String? title;
             try {
               title = await _controller.getTitle();
@@ -1973,6 +1822,16 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             unawaited(_syncIconFromJs());
             // 唤醒重建的标签：页面加载完再滚回原位
             unawaited(_restoreScrollIfAny());
+            // 页面加载完再读一次「页面可见 Cookie」：
+            // 挑战与登录态都是在这一步之后才落到 Cookie 上的
+            unawaited(PageCookieProbe.refresh(Uri.tryParse(url)?.host ?? ''));
+            // 0.8.0：WebView 自己的错误页也会回调 onPageFinished，标题固定是
+            // 「网页无法打开」。HTTP 状态错误（4xx/5xx）不走 onWebResourceError，
+            // 只能靠这一步兜底，否则用户看到的是没有重试入口的原生错误页。
+            final pageTitle = title ?? '';
+            final errorPage = pageTitle.contains('网页无法打开') ||
+                pageTitle.contains('Webpage not available');
+            if (errorPage) await _reportErrorPage(url, token);
           },
           onUrlChange: (change) {
             final url = change.url;
@@ -1983,12 +1842,8 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
           },
           onWebResourceError: (error) {
             if (!_alive || error.isForMainFrame != true) return;
-            final raw = error.description.trim();
-            final brief = raw.length > 80 ? '${raw.substring(0, 80)}…' : raw;
-            _windows.setError(
-              widget.windowId,
-              brief.isEmpty ? '页面加载失败' : '页面加载失败：$brief',
-            );
+            // 0.8.0：走主界面那套完整处理（http 自动回退 + 错误码翻译）
+            _onLoadFailed(error);
           },
         ),
       );
@@ -2012,13 +1867,16 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
 
   bool _isBlank(String? url) => url == null || url.isEmpty || url == _kBlank;
 
-  Future<void> _load(Uri? uri) async {
+  Future<void> _load(Uri? uri, {bool autoScheme = false}) async {
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       if (_alive) {
         _windows.setError(widget.windowId, '地址无效，请重新输入');
       }
       return;
     }
+    _loadToken++;
+    _autoScheme = autoScheme;
+    _armLoadWatchdog();
     if (_alive) _windows.markStarted(widget.windowId, uri.toString());
     try {
       await _controller.loadRequest(uri);
@@ -2028,6 +1886,207 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
         _windows.setError(widget.windowId, '页面加载失败，请检查网址后重试');
       }
     }
+  }
+
+  // ---- 0.8.0：从主界面下沉的页面能力（广告拦截 / http 回退 / 看门狗 / 错误兜底）----
+
+  /// 主框架加载超时兜底（25 秒）。
+  ///
+  /// WebView 在「连接已建立但服务器一直不回包」时会既不报错也不回调
+  /// `onPageFinished`：没有这个超时，进度条就会一直转，用户面对一片空白。
+  void _armLoadWatchdog() {
+    _loadWatchdog?.cancel();
+    _loadWatchdog = Timer(const Duration(seconds: 25), () {
+      if (!_alive) return;
+      final w = _windows.byId(widget.windowId);
+      if (w == null || !w.loading || w.error != null) return;
+      logD('Tabs', 'load watchdog fired: ${w.url}');
+      _windows.setError(
+        widget.windowId,
+        '等了 25 秒还没有响应，服务器可能已停止响应',
+      );
+    });
+  }
+
+  /// 主框架加载失败：先判断能不能自动回退 http，再落到可重试的错误卡片。
+  void _onLoadFailed(WebResourceError err) {
+    // 回退 http 之后，https 那次的错误回调可能才姗姗来迟：地址已经变了，
+    // 不要把旧地址的失败盖到正在加载的新页面上
+    final failing = err.url;
+    final w = _windows.byId(widget.windowId);
+    if (w != null &&
+        w.loading &&
+        failing != null &&
+        w.url != null &&
+        failing != w.url) {
+      logD('Tabs', 'stale failure ignored: $failing');
+      return;
+    }
+    _loadWatchdog?.cancel();
+    final failedUrl = err.url ?? w?.url ?? '';
+    final uri = Uri.tryParse(failedUrl);
+    // 只支持 HTTP 的站点：我们补出来的 https 走不通，自动退回 http 再试
+    if (_autoScheme &&
+        uri != null &&
+        uri.scheme == 'https' &&
+        _httpRetried.add(uri.host.toLowerCase())) {
+      logD('Tabs', 'https failed (${err.errorCode}), retry http: $failedUrl');
+      _autoScheme = false;
+      unawaited(_load(uri.replace(scheme: 'http')));
+      _toast('该站点不支持 HTTPS，已改用 HTTP 重新打开');
+      return;
+    }
+    logD('Tabs', 'load failed ${err.errorCode} $failedUrl ${err.description}');
+    _windows.setError(widget.windowId, _describeLoadError(err));
+  }
+
+  /// HTTP 状态错误（404 / 403 / 5xx）只会渲染成 WebView 自带的错误页，
+  /// 不会触发 `onWebResourceError`。这里从错误页正文里挖出 `net::ERR_*`，
+  /// 换成应用自己的可重试卡片。
+  Future<void> _reportErrorPage(String url, int token) async {
+    final w = _windows.byId(widget.windowId);
+    // 已经在加载 / 已经有错误了就别再盖一层（自动回退 http 时会出现这个时序）
+    if (!_alive || w == null || w.loading || w.error != null) return;
+    var code = '';
+    try {
+      final raw = await _controller.runJavaScriptReturningResult(
+        'String(document.body&&document.body.innerText||"").slice(0,400)',
+      );
+      final hit = RegExp(r'net::[A-Z_]+').firstMatch(raw.toString());
+      code = hit?.group(0) ?? '';
+    } catch (_) {}
+    final now = _windows.byId(widget.windowId);
+    if (!_alive || now == null || now.loading || now.error != null) return;
+    if (token != _loadToken) return;
+    logD('Tabs', 'error page $url code=${code.isEmpty ? '-' : code}');
+    _windows.setError(
+      widget.windowId,
+      code.isEmpty
+          ? '站点没有返回可用内容，连接被中断或请求被拒绝'
+          : '站点没有返回可用内容（$code）',
+    );
+  }
+
+  /// 把 `net::ERR_*` 翻译成一句能指导下一步的中文，原始错误码附在后面。
+  String _describeLoadError(WebResourceError err) {
+    final hint = switch (err.errorType) {
+      WebResourceErrorType.hostLookup => '域名解析失败，网址可能写错，或当前网络无法解析',
+      WebResourceErrorType.timeout => '连接超时，服务器一直没有响应',
+      WebResourceErrorType.connect => '无法连接到服务器，站点可能拒绝访问，或被网络拦截',
+      WebResourceErrorType.failedSslHandshake => 'HTTPS 握手失败，证书可能已过期或不受信任',
+      WebResourceErrorType.io => '连接被中途断开，服务器没有返回完整内容',
+      WebResourceErrorType.redirectLoop => '重定向次数过多，站点配置可能有误',
+      WebResourceErrorType.badUrl => '网址格式不正确',
+      WebResourceErrorType.tooManyRequests => '请求过于频繁，被站点临时限制',
+      WebResourceErrorType.authentication ||
+      WebResourceErrorType.proxyAuthentication =>
+        '需要先通过身份验证',
+      _ => '连接被中断或服务器没有返回内容',
+    };
+    final raw = err.description.trim();
+    return raw.isEmpty ? hint : '$hint（$raw）';
+  }
+
+  /// 错误卡片上的「重试」：按当前地址重新加载一次。
+  void _retryCurrent() {
+    final w = _windows.byId(widget.windowId);
+    final url = w?.url;
+    if (url == null || url.isEmpty) return;
+    _windows.clearError(widget.windowId);
+    unawaited(_load(Uri.tryParse(url)));
+  }
+
+  /// 错误卡片上的「改用 HTTP」：https 站点在部分网络下握手被掐、
+  /// 而站点本身也提供 http 时，这一步往往能直接打开。
+  void _retryAsHttp() {
+    final w = _windows.byId(widget.windowId);
+    final url = w?.url;
+    final uri = url == null ? null : Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https') return;
+    _windows.clearError(widget.windowId);
+    unawaited(_load(uri.replace(scheme: 'http')));
+  }
+
+  /// 广告跳转拦截：点了视频却被带到广告页时自动退回。
+  void _handleAdNavigation(String url) {
+    final verdict = AdFilter.inspectPage(url);
+    if (!verdict.isAd) {
+      if (_adDetour) {
+        _adDetour = false;
+        _adSkipNotified = false;
+        _toast('已从广告页返回，再点一次视频即可播放');
+      }
+      _autoSkippedAd = false;
+      return;
+    }
+    final clickedAt = _lastClickAt;
+    final fromClick = clickedAt != null &&
+        DateTime.now().difference(clickedAt) < const Duration(seconds: 6);
+    if (!fromClick) return;
+
+    logD('Ad', 'detour ${verdict.reason} $url');
+    _adDetour = true;
+    if (!verdict.isHighConfidenceAd) {
+      _notifyAdSkipped(verdict.reason);
+      return;
+    }
+    if (_autoSkippedAd) return;
+    _autoSkippedAd = true;
+    // 高置信广告页：给它半秒开始渲染就退回，用户不必手动按返回
+    Timer(const Duration(milliseconds: 500), () async {
+      if (!_alive) return;
+      try {
+        if (!await _controller.canGoBack()) return;
+        await _controller.goBack();
+        _toast('已自动跳过广告页，再点一次视频即可播放');
+      } catch (_) {}
+    });
+  }
+
+  /// 播放中接管网页的弹窗出口（`window.open` / `alert` / `confirm` / `prompt`）。
+  ///
+  /// 原生 JS 对话框是系统窗口，会压在 Flutter 浮层之上：用户想点播放键，
+  /// 实际点到的是弹窗，还会被拖走。播放器一关就把出口原样还原，
+  /// 不影响站点后续用 `window.open` 打开登录页这类正常功能。
+  /// （0.8.0：从主界面下沉）
+  void _syncPopupGuard() {
+    if (!_alive) return;
+    final settings = context.read<SettingsState>();
+    final want = _app.player != null && settings.playerBlockPagePopups;
+    if (want == _popupGuardOn) return;
+    _popupGuardOn = want;
+    final js = want ? kPlaybackGuardJs : kPlaybackGuardRestoreJs;
+    unawaited(_controller.runJavaScript(js).catchError((Object _) {}));
+  }
+
+  /// 把登录深链递交给系统：能起 App 就切过去，起不来给一句人话，
+  /// 不让用户面对一个「点了没反应」的按钮。（0.8.0：从主界面下沉）
+  Future<void> _openDeepLink(String url, String scheme) async {
+    if (!_loginSchemes.contains(scheme)) return;
+    logD('Web', 'deeplink $scheme');
+    final ok = await OpenExternal.open(url);
+    if (_alive) _toast(ok ? '已交给外部应用，授权完成后返回' : '没有找到能打开该登录方式的应用');
+  }
+
+  /// 读本页 `document.cookie` 的字符数。
+  ///
+  /// 只用来区分两种 403：该域压根没有 Cookie，还是 Cookie 存在但都是 HttpOnly
+  /// （`CookieManager.getCookie` 看不到）。返回 null 表示读不到，绝不返回 0 冒充。
+  Future<int?> _readDocumentCookieLength() async {
+    try {
+      final raw = await _controller
+          .runJavaScriptReturningResult('document.cookie.length');
+      return int.tryParse(raw.toString().trim());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 广告命中的提示：每页只弹一次，避免连续点击刷屏。
+  void _notifyAdSkipped(String reason) {
+    if (_adSkipNotified) return;
+    _adSkipNotified = true;
+    _toast('已跳过广告页（$reason）');
   }
 
   Future<void> _refreshNav() async {
@@ -2070,58 +2129,25 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
 
   @override
   Widget build(BuildContext context) {
-    final p = paletteOf(context);
+    // 0.8.0：浮标与错误卡片都换成了共用组件，这里不再需要调色板
     return RepaintBoundary(
       key: _previewKey,
       child: Stack(
         children: <Widget>[
           WebViewWidget(controller: _controller),
           // 0.7.10：长按 <video> 的「用 Nerelict 打开」浮标（与主界面对等）
+          // 0.8.0：换用共用的 VideoFloatEntry（带「浮层视频已捕获」文案）
           if (_floatUrl != null)
             Positioned(
               right: 14,
               bottom: 18,
-              child: Material(
-                color: Colors.transparent,
-                elevation: 6,
-                borderRadius: BorderRadius.circular(24),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(24),
-                  onTap: _openFloatPlayer,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: p.isCyber ? p.surfaceAlt : const Color(0xFF172033),
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: p.accent.withValues(alpha: 0.5)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(Icons.play_circle_fill, size: 18, color: p.accent),
-                        const SizedBox(width: 6),
-                        Text('用 Nerelict 打开',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: p.isCyber ? p.accent : Colors.white,
-                            )),
-                        const SizedBox(width: 6),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () => setState(() => _floatUrl = null),
-                          child: Padding(
-                            padding: const EdgeInsets.all(2),
-                            child: Icon(Icons.close,
-                                size: 14,
-                                color: Colors.white.withValues(alpha: 0.6)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+              child: VideoFloatEntry(
+                overlay: _floatOverlay,
+                onOpen: _openFloatPlayer,
+                onDismiss: () => setState(() {
+                  _floatUrl = null;
+                  _floatOverlay = false;
+                }),
               ),
             ),
         ],
@@ -2222,6 +2248,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       clickCapture: capture,
       longPress: context.read<SettingsState>().longPressMenu,
     );
+    // 换页会丢掉上一页的守卫：播放器还开着就补挂一次
+    if (_popupGuardOn) {
+      try {
+        await _controller.runJavaScript(kPlaybackGuardJs);
+      } catch (_) {}
+    }
   }
 
   /// `PlayerChannel`：页面里的 <video> 可播放 → 与主界面同一套自动接管开关。
@@ -2244,8 +2276,13 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   }
 
   /// 点击捕获：m3u8 / 分片进本窗口列表（store 已收），浮层命中直接起播。
-  void _onClickEvent(ClickSniffEvent event) {
+  Future<void> _onClickEvent(ClickSniffEvent event) async {
     if (!_alive) return;
+    // 记下点击时刻：广告跳转拦截靠它判断「是不是刚点完就被带走」
+    if (event.type == ClickEventType.click) {
+      _lastClickAt = DateTime.now();
+      return;
+    }
     final settings = context.read<SettingsState>();
     // 与主界面同一条规则：开关关掉后，已注入的脚本仍在当前页里跑，这里要挡掉
     if (!settings.clickCapture) return;
@@ -2253,17 +2290,60 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       case ClickEventType.hit:
         if (AdFilter.isAdUrl(event.url)) return;
         if (event.isOverlay && !settings.autoTakeover) {
-          // 自动接管关着：不打断浏览，浮层播放这类明确命中给一次轻提示
-          _toast('已捕获浮层视频，点顶部「⚡」可播放');
+          // 自动接管关着：不打断浏览，浮层播放这类明确命中给一个入口浮标
+          // （0.8.0：从主界面下沉，原来标签页只弹一句 toast）
+          _showOverlayFloat(event);
           return;
         }
         if (settings.autoTakeover) _openPlayer(event.url, event.title);
         break;
       case ClickEventType.mse:
-        _toast('页面用 MSE 播放，直链不可见');
+        // blob 地址拿不到真实 URL：退回被动嗅探，把请求记录再扫一遍
+        try {
+          await _controller.runJavaScript(kManualSniffJs);
+          await _controller.runJavaScript(kClickSniffScanJs);
+        } catch (_) {}
+        if (_alive && !_mseNotified) {
+          _mseNotified = true;
+          _toast('页面用 MSE 播放，直链不可见，已回扫请求记录');
+        }
+        break;
+      case ClickEventType.shield:
+        // 遮挡层：第一次命中就说清楚为什么用户「点播放没反应」
+        if (event.kind == 'layer' || event.kind == 'manual') {
+          _shieldedLayers =
+              event.kind == 'manual' ? event.sessionId : _shieldedLayers + 1;
+          logD('Ad', 'shield ${event.kind} total=$_shieldedLayers');
+          if (!_shieldNotified) {
+            _shieldNotified = true;
+            _toast('已移除播放器上的广告遮挡层，再点一次即可播放');
+          }
+        } else if (event.kind == 'blocked') {
+          // 同一次点击的第二条消息：层已经计过数，不再累加也不再提示
+          logD('Ad', 'shield blocked-tap');
+        } else if (event.kind == 'popup') {
+          logD('Ad', 'shield popup #${event.sessionId}');
+          if (!_shieldNotified) {
+            _shieldNotified = true;
+            _toast('已拦截点击广告弹窗；如未起播请再点一次');
+          }
+        }
         break;
       default:
         break;
+    }
+  }
+
+  /// 浮层播放的捕获：给一个手动接管的浮标（不打断浏览）。
+  void _showOverlayFloat(ClickSniffEvent event) {
+    if (_floatUrl == event.url || _app.player != null) return;
+    if (mounted) {
+      setState(() {
+        _floatUrl = event.url;
+        _floatPage = event.page;
+        _floatTitle = event.title;
+        _floatOverlay = true;
+      });
     }
   }
 
@@ -2312,7 +2392,10 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     if (url == null || !mounted) return;
     final page = _floatPage;
     final title = _floatTitle;
-    setState(() => _floatUrl = null);
+    setState(() {
+      _floatUrl = null;
+      _floatOverlay = false;
+    });
     _app.selectResource(url);
     try {
       await _controller.runJavaScript(kPauseWebVideosJs);
@@ -2446,49 +2529,6 @@ class _EmptyWindowsView extends StatelessWidget {
   }
 }
 
-class _WindowErrorView extends StatelessWidget {
-  const _WindowErrorView({
-    required this.message,
-    required this.onRetry,
-    required this.onNewUrl,
-  });
-
-  final String message;
-  final VoidCallback onRetry;
-  final VoidCallback onNewUrl;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = paletteOf(context);
-    return Container(
-      color: p.bg,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(Icons.error_outline, size: 42, color: p.textFaint),
-          const SizedBox(height: 14),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: p.textSub, fontSize: 13),
-          ),
-          const SizedBox(height: 18),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              FilledButton(onPressed: onRetry, child: const Text('重试')),
-              const SizedBox(width: 10),
-              OutlinedButton(
-                  onPressed: onNewUrl, child: const Text('回到首页')),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 /// 读页面滚动位置。
 ///

@@ -127,8 +127,11 @@ void main() {
       '活动窗口自动切到剩余窗口');
   final closed = r.closeAll();
   check(closed.isNotEmpty, 'closeAll 返回被关闭的 id');
-  check(r.count == 0 && r.activeId == null && r.activeIndex == -1, '全部关闭后为空');
-  check(r.closeAll().isEmpty, '空注册表 closeAll 幂等');
+  // 0.8.0：「标签数恒 ≥1」——主界面就是标签，全关掉也要留一个首页标签
+  check(r.count == 1 && r.activeId != null, '全部关闭后仍有 1 个首页标签');
+  check(r.active!.isHome, '留下的那个是首页形态');
+  check(r.closeAll().length == 1, '再 closeAll 关掉的就是那一个（幂等）');
+  check(r.count == 1, '仍然恒 ≥1');
   check(r.releasedIds.length >= 4, '所有窗口都有释放记录');
 
   stdout.writeln('=== 6. 标签数量上限 ===');
@@ -204,7 +207,7 @@ void main() {
 
   stdout.writeln('=== 8. 源码护栏 ===');
   final page = read('lib/ui/browser_windows_page.dart');
-  final tab = read('lib/ui/browser_tab.dart');
+  final tab = read('lib/ui/browser_windows_page.dart');
   final registrySrc = read('lib/state/window_registry.dart');
   final modelSrc = read('lib/models/browser_window.dart');
   check(page.contains("ValueKey<String>('browser-window-"),
@@ -228,18 +231,17 @@ void main() {
   check(page.contains("case 'home':") || page.contains('_goHomeActive'),
       '能把窗口退回首页');
   check(page.contains('_isBlank'), 'about:blank 不写回窗口地址，首页状态不被覆盖');
-  check(page.contains('_buildBottomBar') && page.contains("label: '后退'"),
-      '底部工具条提供后退 / 前进 / 首页 / 窗口 / 关闭');
-  // 0.6.0：主界面的「窗口」入口与 _blank 都走 _pushWindows(地址)
-  check(tab.contains('_pushWindows(_currentUrl)') &&
-          tab.contains('BrowserWindowsPage(initialUrl: initialUrl)'),
-      '主界面把当前地址带进多窗口页');
-  check(tab.contains('_pushWindows(url)'), '主界面点 _blank 也带地址进多窗口页');
-  check(tab.contains('_openingWindows'), '多窗口入口有重复 push 防抖');
-  check(
-      tab.contains('_buildHomeHeader') &&
-          tab.contains('onPressed: _openWindows'),
-      '首页把多窗口入口收进标题栏，不再占一张通栏卡压首屏');
+  // 0.8.0：底部工具条整段删除；后退交给系统返回，前进不做（与 Chrome Android 一致）
+  check(!page.contains('_buildBottomBar') && !page.contains('_bottomButton'),
+      '底部工具条已整段删除');
+  // 0.8.0：主界面就是标签 #1，没有「把地址带进多窗口页」这回事了——
+  // 打开地址就是当前标签导航，_blank 则是开一个新标签
+  check(page.contains('void _loadInWindow(String id, String raw)'),
+      '打开地址就是当前标签导航');
+  check(page.contains('_newWindow(url: url)'),
+      '点 _blank 开一个新标签');
+  check(page.contains('TabCountButton') && page.contains('onTap: _openGrid'),
+      '右上角标签数按钮进切换器（不再有首页专属入口）');
   check(
       tab.contains('maxTabs') && !tab.contains('_WindowsEntryCard'),
       '标题栏提示的上限取自 tab_freeze（0.7.1 放到 20），首页不再有第二张入口卡');

@@ -263,7 +263,7 @@ void main() {
   check(!kClickSniffJs.contains('XMLHttpRequest.prototype.send'), '不篡改请求发送过程');
 
   stdout.writeln('=== 4. UI 与设置接线 ===');
-  final browser = read('lib/ui/browser_tab.dart');
+  final browser = read('lib/ui/browser_windows_page.dart');
   final settings = read('lib/ui/settings_tab.dart');
   final settingsState = read('lib/state/settings_state.dart');
   final appState = read('lib/state/app_state.dart');
@@ -273,11 +273,14 @@ void main() {
   check(session.contains("'ClickChannel'"), '注册 ClickChannel');
   check(session.contains('kClickSniffJs'), '注入点击捕获脚本');
   check(session.contains('_onClickRaw'), '有消息处理入口');
-  check(browser.contains('onClickEvent: _onClickEvent'), '主界面接住 session 分发的点击事件');
-  check(browser.contains('浮层视频已捕获'), '浮层捕获有浮标文案');
-  check(browser.contains('浮层捕获'), '面板有浮层筛选');
-  check(browser.contains('clickHints'), '面板展示跨域播放器候选');
-  check(browser.contains('点击捕获说明'), '菜单里有说明入口');
+  // 0.8.0：主界面就是标签，点击事件由标签 view 接住；
+  // 浮标与完整面板都在共用组件里（tab_page_view / sniff_sheet）
+  final sheet = read('lib/ui/sniff_sheet.dart');
+  check(browser.contains('onClickEvent: _onClickEvent'), '标签接住 session 分发的点击事件');
+  check(read('lib/ui/tab_page_view.dart').contains('浮层视频已捕获'), '浮层捕获有浮标文案');
+  check(sheet.contains('浮层捕获'), '面板有浮层筛选');
+  check(sheet.contains('clickHints'), '面板展示跨域播放器候选');
+  check(sheet.contains('_overlayOnly'), '面板可只看浮层捕获');
   check(settings.contains('点击捕获浮层视频'), '设置页有开关');
   check(settingsState.contains("_kClickCapture = 'click_capture'"), '开关持久化键');
   check(settingsState.contains('_clickCapture = true'), '默认开启');

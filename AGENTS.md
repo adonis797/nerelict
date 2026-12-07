@@ -191,12 +191,21 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   双指缩放只改窗口宽高（`applyWidth`，0.5×～2.6×），孩子靠台面自己重排、**不要重建视图**；
   抬起一根手指必须把 `downX/downY` 重新按剩下那根手指起算，否则窗口会被甩出去；
   倍率与位置存 `nerelict_floating` 的 `scale` / `x` / `y`。
-- **多窗口交互**（对齐主流手机浏览器）：顶部一条地址栏 + 底部一条工具条
-  （后退 / 前进 / 首页 / 窗口 / 关闭），窗口列表是卡片总览弹窗，**不要再加常驻标签条**；
-  **新建窗口直接 `openBlank()` 落到窗口首页**（`_WindowHomeView`：搜索框 + 常用站点），
-  不要退回「弹对话框要网址」的老做法。首页由 UI 层画，`BrowserWindow.isHome` 即 `url == null`；
-  回首页 / 关闭窗口都会载 `about:blank`，导航回调必须对 `about:blank` 短路
-  （`_isBlank`），否则窗口会被写成「正在加载 about:blank」，首页状态被覆盖。
+- **标签页交互**（0.8.0：对齐 Chrome Android）：**主界面就是标签 #1**——根路由不再自建
+  WebView，直接渲染当前活动标签（`TabBrowserHost(showGridInitially: false)`）。
+  **顶部只有一条地址栏，右上角固定是「方框数字 + ⋮」，没有底部工具条、顶栏也没有 `+`**：
+  后退交给系统返回；前进不做（Chrome 也没有）；新建标签只在切换器顶栏（`tab_grid.dart` 的
+  `_TopRow`）；下载进行中的小圆点挂在标签数按钮上（`TabCountButton.hasActiveDownload`）。
+  **标签数恒 ≥1**：关到 0 会自动补一个首页标签（`WindowRegistry._ensureOne`），
+  因此**根路由里绝不能 `Navigator.pop()`**——会把整个页面弹掉、界面变黑（踩过）。
+  新建标签直接 `openBlank()` 落到首页（`BrowserHomeView`），不要退回「弹对话框要网址」。
+  首页由 UI 层画，`BrowserWindow.isHome` 即 `url == null`；回首页 / 关闭标签都会载
+  `about:blank`，导航回调必须对 `about:blank` 短路（`_isBlank`），否则标签会被写成
+  「正在加载 about:blank」，首页状态被覆盖。
+  **页面能力只有一份实现**（`browser_windows_page.dart` 的 `BrowserWindowView` +
+  `sniff_sheet.dart` + `tab_page_view.dart`）：广告跳转拦截、https 失败自动回退 HTTP、
+  25 秒加载看门狗、HTTP 状态错误兜底、播放期弹窗守卫、完整嗅探面板都在这里，
+  `browser_tab.dart` 已在 0.8.0 删除——**不要为了「主界面」再写第二套**。
 - **文件页默认全盘、下载目录进菜单**：`lib/ui/files_tab.dart` 默认递归扫描整个内部存储
   （`_view == _FilesView.storage`，走 `lib/services/storage_scanner.dart`），下载目录是「更多」
   菜单里的入口（`_view == _FilesView.downloads` → `AppState.localFiles`）。
