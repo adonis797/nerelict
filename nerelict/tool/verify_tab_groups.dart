@@ -116,7 +116,8 @@ void main() {
   final closed = reg.closeGroup(g1.id);
   check(closed.length == 2, '整组关闭关掉两个标签');
   check(!reg.groups.any((g) => g.id == g1.id), '整组关闭时那个组被删掉');
-  check(reg.count == 0, '标签都关了');
+  // 0.8.0：「标签数恒 ≥1」——整组关完也要留一个首页标签
+  check(reg.count == 1 && reg.active!.isHome, '整组关闭后仍有 1 个首页标签');
   stdout.writeln('=== 4. 归档判定 ===');
   final now = DateTime(2026, 12, 5, 12);
   int daysAgo(int n) =>

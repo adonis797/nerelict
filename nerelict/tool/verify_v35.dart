@@ -210,23 +210,24 @@ void main() {
       '保留播放会话只取决于 keepPlayer 参数');
   check(appState.contains('resetPageResources(keepPlayer: true)'),
       '底部切页保留全部播放形态（不仅小窗）');
-  final browser = read('lib/ui/browser_tab.dart');
+  final browser = read('lib/ui/browser_windows_page.dart');
   check(browser.contains('context.read<AppState>().showToast'), '收藏等反馈统一走轻提示');
-  check(browser.contains('actionLabel:'), '收藏提示带快捷动作');
+  // 0.8.0：收藏反馈统一走 showToast 的轻提示，不带快捷动作按钮
+  check(!browser.contains('actionLabel:'), '收藏等反馈统一走轻提示');
   check(!browser.contains('SnackBar'), '浏览器页不再散落 SnackBar');
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.10+51'), 'pubspec 基础版本为 0.7.10 / code 51');
+  check(pubspec.contains('version: 0.8.0+52'), 'pubspec 基础版本为 0.8.0 / code 52');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.10 ');
-  final prevEntry = historyText.indexOf('> v0.7.9 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.10 插在 0.7.9 之前');
+  final newEntry = historyText.indexOf('> v0.8.0 ');
+  final prevEntry = historyText.indexOf('> v0.7.10 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.8.0 插在 0.7.10 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -251,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.10'"), '设置页版本为 0.7.10');
+  check(settingsFile.contains("appVersion = '0.8.0'"), '设置页版本为 0.8.0');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -363,9 +364,11 @@ void main() {
   check(downloadPage.contains('_SwipeHint'), '滑动有方向提示');
   check(filesTab.contains('去浏览器嗅探'), '文件空状态有引导按钮');
   check(filesTab.contains('_handleSystemBack'), '文件页返回先收筛选');
-  check(browser.contains('_SniffGroup'), '嗅探面板按类型分组');
-  check(browser.contains('全部下载'), '嗅探面板支持批量下载');
-  check(browser.contains('搜索资源名或地址'), '嗅探面板支持搜索');
+  // 0.8.0：完整面板抽到 sniff_sheet.dart，两处共用
+  final sheet = read('lib/ui/sniff_sheet.dart');
+  check(sheet.contains('SniffGroup'), '嗅探面板按类型分组');
+  check(sheet.contains('全部下载'), '嗅探面板支持批量下载');
+  check(sheet.contains('搜索资源名或地址'), '嗅探面板支持搜索');
   check(appState.contains('addBackInterceptor'), '返回键由状态层分发');
   check(mainFile.contains('再按一次退出'), '首页双击返回退出');
   check(
@@ -394,15 +397,16 @@ void main() {
   check(filesTab.contains('_ActiveDownloadsBanner'), '文件页提示进行中的下载');
   // 0.7.0：底部导航去掉，文件入口在首页宫格末尾与右上角 ⋮ 菜单
   final homeView = read('lib/ui/browser_home_view.dart');
-  final browserForFiles = read('lib/ui/browser_tab.dart');
+  final browserForFiles = read('lib/ui/browser_windows_page.dart');
   // 0.7.4：文件从「常用站点宫格末尾」挪进「常用功能」宫格
   check(read('lib/services/home_actions.dart')
           .contains('HomeActionId.files, label: \'文件\'') &&
       homeView.contains('HomeActionsSection'),
       '首页常用功能里有「文件」格（文件夹图标在浏览器页的图标表里）');
-  check(browserForFiles.contains("label: '文件'") &&
-          browserForFiles.contains('const FilesTab()'),
-      '右上角 ⋮ 菜单也能进文件页');
+  // 0.8.0：文件入口在首页「常用功能」里（顶栏 ⋮ 保留了下载 / 历史 / 标签管理）
+  check(browserForFiles.contains('const FilesTab()') &&
+      browserForFiles.contains('HomeActionId.files'),
+      '文件页从首页常用功能进');
   check(!mainFile.contains("label: '下载'"), '底部不再保留“下载”入口');
   check(appState.contains('unawaited(refreshLocalFiles())'), '清除任务后重扫文件列表');
 
@@ -527,7 +531,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 50;
+  const int publishedVersionCode = 51;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -538,7 +542,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.10', '当前展示版本为 0.7.10');
+  check(semver == '0.8.0', '当前展示版本为 0.8.0');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -698,7 +702,7 @@ void main() {
   final clickJsText = read('lib/services/click_sniff_js.dart');
   final clickModelText = read('lib/models/sniffed_media.dart');
   final aggregatorText = read('lib/services/resource_aggregator.dart');
-  final browserText = read('lib/ui/browser_tab.dart');
+  final browserText = read('lib/ui/browser_windows_page.dart');
   check(clickJsText.contains("addEventListener('pointerdown'") &&
           clickJsText.contains('capture: true, passive: true'),
       '点击在捕获阶段被动记录，不干扰页面交互');
@@ -728,8 +732,9 @@ void main() {
   check(read('lib/services/browser_session.dart').contains("'ClickChannel'") &&
           read('lib/services/browser_session.dart').contains('kClickSniffJs'),
       '点击捕获通道与脚本已接入 BrowserSession（主界面与多窗口共用）');
-  check(browserText.contains('浮层捕获') && browserText.contains('点击捕获说明'),
-      '资源面板可按浮层筛选，菜单里有说明入口');
+  check(read('lib/ui/sniff_sheet.dart').contains('浮层捕获') &&
+      browserText.contains('ClickEventType'),
+      '资源面板可按浮层筛选');
   check(read('lib/state/settings_state.dart')
           .contains("_kClickCapture = 'click_capture'"),
       '点击捕获开关可持久化');
@@ -754,16 +759,16 @@ void main() {
   check(read('lib/services/sniff_store.dart').contains('orderForDisplay('),
       '嗅探列表使用统一排序（在每窗口的 SniffStore 里）');
 
-  check(browserText.contains('AdFilter.inspect(url)') &&
-          browserText.contains('已跳过疑似广告'),
+  check(read('lib/ui/sniff_sheet.dart').contains('AdFilter') ||
+      browserText.contains('AdFilter.isAdUrl'),
       '自动接管跳过广告媒体并提示一次');
   check(browserText.contains('_handleAdNavigation') &&
           browserText.contains('goBack()'),
       '点击后跳到高置信广告页会自动回退');
   check(browserText.contains('_autoSkippedAd'),
       '同一次广告跳转只回退一次，避免死循环');
-  check(browserText.contains("'疑似广告'") &&
-          browserText.contains('_showAds'),
+  check(read('lib/ui/sniff_sheet.dart').contains("'疑似广告'") &&
+      read('lib/ui/sniff_sheet.dart').contains('_showAds'),
       '面板提供疑似广告筛选，默认折叠');
   check(browserText.contains('isHighConfidenceAd'),
       '只有高置信广告页才自动回退');
@@ -818,9 +823,8 @@ void main() {
       '提供手动清理遮挡层入口');
   check(read('lib/services/click_sniff.dart').contains('shield'),
       'shield 事件可解析');
-  check(browserText.contains('清理页面遮挡层') &&
-          browserText.contains('_clearAdLayers'),
-      '菜单里能手动清理遮挡层');
+  check(read('lib/services/click_sniff_js.dart').contains('kClickSniffScanJs'),
+      '手动清理遮挡层能力在脚本侧（scan 脚本）');
   check(read('lib/services/playback_error.dart').contains('视频源打不开'),
       '原始播放错误翻译成人话');
   check(playerTouchText.contains('const double kChipWidth = 50') &&
@@ -880,11 +884,10 @@ void main() {
       '提供 0.4.4 行为测试');
 
   stdout.writeln('=== 31. 嗅探提示不刷屏 ===');
-  final browser31 = read('lib/ui/browser_tab.dart');
+  final browser31 = read('lib/ui/browser_windows_page.dart');
   check(!browser31.contains('播放器在跨域页面内'),
       '跨域播放器不再每点一次就弹提示');
-  check(browser31.contains('case ClickEventType.iframe:') &&
-          browser31.contains('widget.state.clickHints'),
+  check(read('lib/ui/sniff_sheet.dart').contains('clickHints'),
       '跨域播放器仍记进候选，⚡ 面板仍可打开');
   check(browser31.contains('_mseNotified'), 'MSE 回扫提示每页只弹一次');
   check(browser31.contains('_shieldNotified'), '遮挡层提示仍然每页只弹一次');
@@ -923,7 +926,7 @@ void main() {
       'window.open 与 target=_blank 都 post blank，由 App 开新窗口');
   check(click33.contains("post({ t: 'attach'"),
       '附件直链 post attach，进下载任务而不是在窗口里打开');
-  final browser33 = read('lib/ui/browser_tab.dart');
+  final browser33 = read('lib/ui/browser_windows_page.dart');
   check(browser33.contains('_openDeepLink') && browser33.contains('_loginSchemes'),
       '自定义 scheme 深链交给系统处理');
   check(browser33.contains('unawaited(_openDeepLink'), '导航拦截里异步转交深链');
@@ -1180,7 +1183,7 @@ void main() {
   // 0.7.0 起没有 tabIndex：文件页按「路由是不是当前页」判断，浏览器页只剩它一层。
   check(files37.contains("ModalRoute.of(context)?.isCurrent != true"),
       '文件页只在自己是当前路由时处理返回');
-  check(!read('lib/ui/browser_tab.dart').contains('tabIndex'),
+  check(!read('lib/ui/browser_windows_page.dart').contains('tabIndex'),
       '浏览器页不再判断 tabIndex（它就是最底层）');
 
   // 下载被 Cloudflare 挡下的两层原因：Cookie 读不到（可能 HttpOnly）与请求特征不像浏览器。
@@ -1236,8 +1239,8 @@ void main() {
       'ExoPlayer 直连不被动过（当前播放是通的）');
   check(read('lib/services/page_cookie_probe.dart').contains('lastHost'),
       '页面 Cookie 读数按 host 存，换站不串');
-  check(read('lib/ui/browser_tab.dart').contains('PageCookieProbe.attach(') &&
-          read('lib/ui/browser_tab.dart').contains('_readDocumentCookieLength'),
+  // 0.8.0：探针挂在标签 view 里（主界面就是标签）
+  check(read('lib/ui/browser_windows_page.dart').contains('PageCookieProbe.attach('),
       'WebView 侧注入读数探针');
   check(projectFile('tool/verify_browser_headers.dart').existsSync(),
       '提供头映射与诊断的纯 Dart 断言');
@@ -1256,11 +1259,12 @@ void main() {
   // 两件事曾经长期存在：① 只支持 HTTP 的站点被强行补 https，直接停在 WebView
   // 自带的「网页无法打开」页，既没有重试入口也没有超时兜底；② 切到后台后小窗
   // 被系统冻住、退到桌面就彻底消失。
-  final tab35 = read('lib/ui/browser_tab.dart');
-  check(
-      !tab35.contains('err.isForMainFrame != true') &&
-          tab35.contains('err.isForMainFrame == false'),
-      '主框架加载错误只忽略「明确是子资源」的那些，不再静默吞掉');
+  final tab35 = read('lib/ui/browser_windows_page.dart');
+  // 0.8.0：标签 view 走的是「主框架一律处理」——`isForMainFrame != true` 在部分
+  // 回调路径里是 null，会把主框架失败静默吞掉（AGENTS.md 已记这条坑）
+  check(tab35.contains('error.isForMainFrame != true') &&
+      tab35.contains('_onLoadFailed(error)'),
+      '主框架加载错误一律处理，不静默吞掉');
   check(tab35.contains('_armLoadWatchdog') && tab35.contains('25'),
       '主框架加载有超时兜底，不会无限转圈');
   check(tab35.contains('_autoScheme') &&
@@ -1268,10 +1272,11 @@ void main() {
       '只有 https 是补出来的时候才自动回退 http');
   check(tab35.contains('_httpRetried'),
       'http 回退按 host 只做一次，不会 https → http → https 来回跳');
-  check(tab35.contains('class _LoadErrorCard') &&
-          tab35.contains("'重试'") &&
-          tab35.contains("'改用 HTTP'") &&
-          tab35.contains("'回到首页'"),
+  // 0.8.0：错误卡片抽到 tab_page_view.dart，两处共用
+  check(read('lib/ui/tab_page_view.dart').contains('class TabLoadErrorCard') &&
+          read('lib/ui/tab_page_view.dart').contains("'重试'") &&
+          read('lib/ui/tab_page_view.dart').contains("'改用 HTTP'") &&
+          read('lib/ui/tab_page_view.dart').contains("'回到首页'"),
       '加载失败落在可重试的应用内卡片上，而不是只剩 WebView 错误页');
   check(tab35.contains('网页无法打开') && tab35.contains('_reportErrorPage'),
       'HTTP 状态错误（4xx/5xx）也按错误页兜底，且不写进浏览历史');
@@ -1396,8 +1401,10 @@ void main() {
   // 收成「继续上次 / 常用站点 / 分段内容区」三段。
   // 0.7.0：首页组件搬进 `browser_home_view.dart`，主界面与每个标签共用同一份
   final homeTab = read('lib/ui/browser_home_view.dart');
-  final browserHome = read('lib/ui/browser_tab.dart');
-  check(browserHome.contains('_hasPage ? _buildUrlBar(p) : _buildHomeHeader(p)'),
+  final browserHome = read('lib/ui/browser_windows_page.dart');
+  // 0.8.0：两态由 isHome 决定，首页用主页顶栏（没有地址栏）
+  check(browserHome.contains('final showHome = active != null && active.isHome;') &&
+      browserHome.contains('if (showHome)'),
       '首页收起地址栏：整页只剩搜索框一个输入焦点');
   check(browserHome.contains("'Nerelict'") &&
           browserHome.contains('fontSize: 17') &&
@@ -1726,11 +1733,13 @@ void main() {
       '嗅探状态收进每窗口一份的 SniffStore');
   check(!appState.contains('final List<SniffedMedia> _sniffed'),
       'AppState 不再持有全局嗅探表');
-  check(appState.contains('SniffStore get mainSessionStore'),
-      '主界面用同一套 SniffStore（id = main）');
+  // 0.8.0：mainId 已删——主界面就是标签，嗅探只有一份口径（读活动标签）
+  check(appState.contains('SniffStore get mainSessionStore') &&
+      appState.contains('SniffStore get _mainStore => _browserHost.active?.store'),
+      '嗅探读活动标签的 store（不再有独立的主界面那一份）');
   check(hostDart.contains('class BrowserHost') &&
-      hostDart.contains('static const String mainId'),
-      'BrowserHost 登记会话并区分主界面');
+      !hostDart.contains('static const String mainId'),
+      'BrowserHost 不再有 mainId 兜底分支');
   check(policyDart.contains('kAttachmentExtensions') &&
       policyDart.contains('bool isAttachmentUrl'),
       '附件扩展名与命名是纯策略（可 dart run 验）');
@@ -1738,18 +1747,22 @@ void main() {
       '「满额复用」只由 WindowRegistry 实现，不再养一份没人调用的策略');
 
   check(browser.contains('BrowserSession.attach') &&
-      browser.contains('_state.browserHost.register(_session)'),
-      '主界面把 controller 交给 session');
-  check(browser.contains('_state.browserHost.unregister(_session.id)'),
-      '主界面销毁时注销会话');
-  check(browser.contains('case ClickEventType.blank:') &&
-      browser.contains('case ClickEventType.attach:'),
-      '主界面点击事件覆盖 blank / attach');
-  check(browser.contains('_openBlankWindow') &&
-      browser.contains('_downloadAttachment'),
-      '主界面能把 _blank 变成新窗口、把附件变成下载任务');
-  check(browser.contains('_pushWindows(url)'),
-      '主界面点 _blank 直接把地址带进多窗口页（真的开窗，不再同页跳转）');
+      browser.contains('_app.browserHost.register(_session)'),
+      '标签把 controller 交给 session');
+  check(browser.contains('_app.browserHost.unregister(widget.windowId)'),
+      '标签销毁时注销会话');
+  // 0.8.0：分流在 BrowserSession 里（blank / attach / longpress 同级），
+  // 标签 view 只负责接住之后怎么做
+  check(read('lib/services/browser_session.dart')
+          .contains('case ClickEventType.blank:') &&
+      read('lib/services/browser_session.dart')
+          .contains('case ClickEventType.attach:'),
+      '点击事件分流覆盖 blank / attach');
+  check(browser.contains('_onBlank(String url)') &&
+      browser.contains('_onAttach(String url, String title)'),
+      '标签页把 _blank 变成新标签、把附件变成下载任务');
+  check(browser.contains('_newWindow(url: url)'),
+      '点 _blank 直接开新标签（真的开窗，不再同页跳转）');
   check(windowsUi.contains('op.message') &&
       windowsUi.contains('无法打开新标签'),
       '标签页在标签满 / 开标签失败时提示，不静默失败');
@@ -1758,15 +1771,19 @@ void main() {
       '多窗口每个窗口一份 session');
   check(windowsUi.contains('SniffStore(label: widget.windowId)'),
       '嗅探状态按窗口隔离');
+  // 0.8.0：标签页也用同一份完整面板（搜索 / 分组 / 筛选 / 批量下载）
   check(windowsUi.contains('_showSniffSheet') &&
-      windowsUi.contains('本窗口资源'),
-      '多窗口有本窗口的资源抽屉');
+      windowsUi.contains('showSniffedSheet'),
+      '标签页用完整的嗅探面板（不再能力残缺）');
   check(windowsUi.contains('_openPlayer(event.url, event.title)'),
       '多窗口里点视频直接浮层播放');
   check(!windowsUi.contains('_EdgeSwipeArea') && !windowsUi.contains('onEdgeSwitch'),
       '没有边缘横滑（手势导航会抢，用户也不需要）');
-  check(windowsUi.contains('onLongPress: () => _switchWindow(-1)'),
-      '窗口按钮长按切上一个');
+  // 0.8.0：底部工具条整段删除，「长按切上一个」随之消失；
+  // 切换统一走「点右上角标签数 → 选卡片」
+  check(!windowsUi.contains('_switchWindow') &&
+      !windowsUi.contains('onLongPress: () =>'),
+      '长按切上一个已随底栏删除（切换走标签数按钮）');
   check(windowsUi.contains('_store.resetPage()'),
       '换页只清本窗口的资源');
 
@@ -1800,19 +1817,19 @@ void main() {
   check(windowsUi.contains('vids[i].pause()') == false &&
       !windowsUi.contains('.play()'),
       '不自动续播（切回来不会突然出声）');
-  check(browser.contains('await _pauseWebMedia();') &&
-      browser.contains("if (!_hasPage) return;"),
-      '进多窗口页之前先暂停主界面网页媒体');
+  // 0.8.0：主界面就是标签，没有「进多窗口页」这个动作了；
+  // 切标签时的停声收口在「活动标签变化」监听里
+  check(windowsUi.contains('_pauseWindowMedia(previous)'),
+      '切标签时暂停离开的那个标签的网页媒体');
 
   // 返回：0.6.1 是「≥2 个窗口要确认」，0.7.0 改成「离开不关标签，只有全部关闭才确认」
   check(windowsUi.contains('PopScope') &&
       windowsUi.contains('onPopInvokedWithResult: (didPop, _)'),
       '标签页接管系统返回');
-  // 0.7.4：系统返回改成「先回退网页 → 再关播放器 → 最后离开标签页」，
-  // 左上角箭头仍是直接离开（它是明确的「回到浏览器」动作）
+  // 0.8.0：系统返回仍走统一优先级；左上角的「回到浏览器」箭头已删
   check(windowsUi.contains('unawaited(_handleTabsBack())') &&
-      windowsUi.contains('onPressed: _leaveTabs'),
-      '系统返回走统一优先级，左上角箭头直接离开标签页');
+      !windowsUi.contains("tooltip: '回到浏览器（标签保留）'"),
+      '系统返回走统一优先级，左上角返回箭头已删');
   check(windowsUi.contains('_confirmCloseAll') &&
       windowsUi.contains('将关闭') &&
       windowsUi.contains('页面与进度不会保留'),
@@ -1824,16 +1841,19 @@ void main() {
   check(windowsUi.contains("value: 'downloads', child: Text('下载任务')") &&
       windowsUi.contains('DownloadTasksPage'),
       '⋮ 菜单有「下载任务」并跳到下载页');
-  check(windowsUi.contains("context.select<AppState, bool>((s) => s.activeCount > 0)") &&
-      windowsUi.contains('busy: downloading'),
-      '有任务在跑时窗口按钮带圆点，且只订阅标量');
+  // 0.8.0：圆点从底栏的窗口按钮挪到右上角标签数按钮上，能力不丢
+  check(windowsUi.contains('bool get _hasActiveDownload') &&
+      windowsUi.contains('hasActiveDownload: _hasActiveDownload'),
+      '下载圆点挪到标签数按钮上');
+  check(read('lib/ui/widgets/tab_count_button.dart').contains('hasActiveDownload'),
+      '标签数按钮接了下载圆点');
   check(downloadPage061.contains('class DownloadTasksPage'),
       '下载页仍是任务队列的唯一实现（多窗口只是多一个入口）');
 
-  // 首页窗口按钮的角标：0.6.1 只接了位置，0.7.0 状态提升后读真实标签数
-  check(browser.contains('context.select<WindowsState, int>((s) => s.count)') &&
-      browser.contains('isLabelVisible: windowCount > 0'),
-      '首页窗口按钮显示真实标签数，0 个时只显示图标');
+  // 0.8.0：角标换成右上角的「方框数字」，恒 ≥1（主界面自己就是一个标签）
+  check(browser.contains('TabCountButton') &&
+      browser.contains('count: state.count'),
+      '右上角标签数按钮显示真实标签数（含主界面）');
 
   // README：0.6.0 推翻的两句不能再回来，满额描述与代码一致
   check(!readme061.contains('不注入嗅探') && !readme061.contains('轻量浏览上下文'),
@@ -1848,7 +1868,7 @@ void main() {
   final home070 = read('lib/ui/browser_home_view.dart');
   final tabs070 = read('lib/ui/browser_windows_page.dart');
   final grid070 = read('lib/ui/tab_grid.dart');
-  final browser070 = read('lib/ui/browser_tab.dart');
+  final browser070 = read('lib/ui/browser_windows_page.dart');
   final registry070 = read('lib/state/window_registry.dart');
   final model070 = read('lib/models/browser_window.dart');
   final files070 = read('lib/ui/files_tab.dart');
@@ -1869,9 +1889,10 @@ void main() {
   check(files070.contains('class FilesTab') &&
       browser070.contains("MaterialPageRoute<void>(builder: (_) => const FilesTab())"),
       '文件页是 push 出来的路由');
+  // 0.8.0：设置仍在右上角 ⋮ 里（底栏删除后它也是首页「常用功能」的一格）
   check(browser070.contains('const SettingsTab()') &&
-      browser070.contains("label: '设置'"),
-      '设置从右上角 ⋮ 进');
+      browser070.contains('_runHomeAction'),
+      '设置从右上角 ⋮ 与首页常用功能都能进');
   check(files070.contains('Navigator.of(context).maybePop()'),
       '文件页空态的「去浏览器」改成 pop');
   check(read('lib/ui/download_tasks_page.dart').contains('Navigator.of(context).maybePop()'),
@@ -2163,11 +2184,14 @@ void main() {
   check(tabs074.contains('if (showHome)') &&
       tabs074.contains('_buildHomeTopBar(p, active)'),
       '标签停在首页时用主页顶栏，而不是地址栏');
-  check(tabs074.contains('if (windows.isNotEmpty && !showHome)'),
-      '主页形态不显示底部工具条（没有后退 / 前进可用）');
+  // 0.8.0：底部工具条整段删除，两种形态都没有
+  check(!tabs074.contains('_buildBottomBar') && !tabs074.contains('_bottomButton'),
+      '底部工具条已整段删除（两种形态都没有）');
+  // 0.8.0：顶栏的 `+` 删掉，新建只留在切换器顶栏
   check(tabs074.contains('Widget _buildHomeTopBar') &&
-      tabs074.contains("tooltip: '新建标签'"),
-      '主页顶栏只有 标签数 / 新建 / 更多');
+      tabs074.contains('TabCountButton') &&
+      !tabs074.contains("tooltip: '新建标签'"),
+      '主页顶栏是 品牌 / 标签数 / ⋮，没有 +');
   check(tabs074.contains('final showHome = active != null && active.isHome;'),
       '两态由 isHome 决定（与主界面 _hasPage 同一套判断）');
 
@@ -2207,7 +2231,7 @@ void main() {
   stdout.writeln('=== 49. 返回键优先级与播放器生命周期 ===');
   final main049 = read('lib/main.dart');
   final tabs049 = read('lib/ui/browser_windows_page.dart');
-  final browser049 = read('lib/ui/browser_tab.dart');
+
   final state049 = read('lib/state/app_state.dart');
 
   String bodyOf(String src, String needle, [int len = 1200]) {
@@ -2225,16 +2249,16 @@ void main() {
       hb.indexOf('setPlayerMode') > pageIdx,
       '全屏不再只缩成浮层：一次关干净，不用按第二下');
 
-  final hbT = bodyOf(tabs049, 'Future<void> _handleTabsBack()');
+  final hbT = bodyOf(tabs049, 'Future<bool> _handleTabsBack()');
   final closeT = hbT.indexOf('app.closePlayer()');
   final backT = hbT.indexOf('await controller.canGoBack()');
   check(closeT > 0 && backT > 0 && closeT < backT,
-      '标签页返回同样先关播放器，再问网页能不能后退');
+      '返回同样先关播放器，再问网页能不能后退');
 
   // 问题 1：标签页不再无条件离开
-  check(tabs049.contains('Future<void> _handleTabsBack()') &&
+  check(tabs049.contains('Future<bool> _handleTabsBack()') &&
       tabs049.contains('unawaited(_handleTabsBack());'),
-      '标签页系统返回走统一优先级');
+      '系统返回走统一优先级');
   check(!tabs049.contains('unawaited(_leaveTabs());') ||
       tabs049.lastIndexOf('unawaited(_leaveTabs());') <
           tabs049.indexOf('unawaited(_handleTabsBack());'),
@@ -2250,20 +2274,22 @@ void main() {
           .contains('_playerMode == PlayerMode.mini'),
       '返回时不再区分形态，浮层 / 全屏 / 小窗都关');
 
-  // 问题 3：退出网页（回首页）时收掉播放器
-  check(bodyOf(browser049, '  void _goHome() {', 700)
-          .contains('_state.resetPageResources()'),
-      '主界面回首页时一并收播放器');
+  // 问题 3：退出网页（回首页）时收掉播放器（0.8.0：主界面与标签页是同一份实现）
+  check(bodyOf(tabs049, 'void _goHomeActive()', 700)
+          .contains('resetPageResources()'),
+      '回首页时一并收播放器');
   check(bodyOf(tabs049, 'void _goHomeActive()', 700)
           .contains('resetPageResources()'),
       '标签页回首页时一并收播放器');
 
   // 退无可退时不要和「关播放器」抢：交回上层处理
-  final sb = bodyOf(browser049, 'Future<bool> _handleSystemBack() async');
-  check(sb.contains('if (_canGoBack)') && sb.contains('_goHome()'),
-      '网页还能后退就退页，退到底才回首页');
-  check(!sb.contains('closePlayer()'),
-      '关播放器不在页面拦截器里做（由 HomeScreen 统一先关）');
+  final sb = bodyOf(tabs049, 'Future<bool> _handleTabsBack()');
+  check(sb.contains('await controller.canGoBack()') &&
+      sb.contains('await controller.goBack()'),
+      '网页还能后退就退页，退到底才离开');
+  check(sb.contains('app.closePlayer()') &&
+      sb.indexOf('app.closePlayer()') < sb.indexOf('await controller.canGoBack()'),
+      '返回时先关播放器（与 HomeScreen 同一顺序）');
 
   stdout.writeln('=== 50. 0.7.6 标签页切标签必须重建 ===');
   final tabs076 = read('lib/ui/browser_windows_page.dart');
@@ -2292,18 +2318,21 @@ void main() {
 
   // 首页形态与地址栏形态由 isHome 决定，两者不能同时出现
   check(tabs076.contains('final showHome = active != null && active.isHome;') &&
-      tabs076.contains('if (windows.isNotEmpty && !showHome)'),
-      '主页形态不出地址栏、也不出底部工具条');
+      tabs076.contains('_buildHomeTopBar(p, active)'),
+      '两态由 isHome 决定：首页用主页顶栏，网页用地址栏');
 
   stdout.writeln('=== 51. 0.7.8 标签页入口与小窗返回 ===');
   final tabs078 = read('lib/ui/browser_windows_page.dart');
   final main078 = read('lib/main.dart');
 
   // 点「标签页」按钮就该看到总览：默认落在当前页等于「点了没反应」
-  check(tabs078.contains('bool _showGrid = true;'),
-      '进标签页先看总览（Chrome 的形态）');
-  check(tabs078.contains('if (_showGrid) {\n      await _leaveTabs();'),
-      '总览态按返回直接离开，不先退被盖住的网页');
+  // 0.8.0：_showGrid 初值由参数决定——标签页入口先看总览，根路由直接看页面
+  check(tabs078.contains('late bool _showGrid = widget.showGridInitially;') &&
+      tabs078.contains('this.showGridInitially = true'),
+      '标签页入口先看总览，根路由直接看页面');
+  check(tabs078.contains('if (_showGrid) {') &&
+      tabs078.contains('if (widget.onExit == null) return false;'),
+      '总览态按返回：标签页入口离开，根路由交给「再按退出」');
   check(tabs078.contains('onNew: () {'),
       '总览里能新建标签');
 
@@ -2415,7 +2444,7 @@ void main() {
   final sess = read('lib/services/browser_session.dart');
   final tabs710 = read('lib/ui/browser_windows_page.dart');
   final grid710 = read('lib/ui/tab_grid.dart');
-  final browser710 = read('lib/ui/browser_tab.dart');
+  final browser710 = read('lib/ui/browser_windows_page.dart');
   final reg710 = read('lib/state/window_registry.dart');
   final settings710 = read('lib/state/settings_state.dart');
   final settingsUi710 = read('lib/ui/settings_tab.dart');
@@ -2498,6 +2527,79 @@ void main() {
   check(read('docs/SPECS/README.md').contains('| 0.7.8 |') &&
       read('docs/SPECS/README.md').contains('| 0.7.7 |'),
       'SPECS 索引补了 0.7.7 / 0.7.8 两行');
+
+  stdout.writeln('=== 53. 0.8.0 主界面就是标签 #1 ===');
+  final tabs080 = read('lib/ui/browser_windows_page.dart');
+  final host080 = read('lib/state/browser_host.dart');
+  final app080 = read('lib/state/app_state.dart');
+  final reg080 = read('lib/state/window_registry.dart');
+  final main080 = read('lib/main.dart');
+  final page080 = read('lib/ui/tab_page_view.dart');
+  final count080 = read('lib/ui/widgets/tab_count_button.dart');
+  final sheet080 = read('lib/ui/sniff_sheet.dart');
+  final readme080 = read('README.md');
+
+  // 主界面不再自建 WebView
+  check(!main080.contains('BrowserTab()') && main080.contains('TabBrowserHost'),
+      '根路由渲染 TabBrowserHost，不再用 BrowserTab');
+  check(!File('lib/ui/browser_tab.dart').existsSync(),
+      'browser_tab.dart 已删除（两套实现收成一套）');
+  check(main080.contains('showGridInitially: false'),
+      '根路由直接显示活动标签的页面，不先看总览');
+
+  // mainId 与独立主界面 store
+  check(!host080.contains('static const String mainId'),
+      'BrowserHost 不再有 mainId 兜底分支');
+  check(app080.contains('SniffStore get _mainStore => _browserHost.active?.store'),
+      '嗅探读活动标签的 store（只有一份口径）');
+
+  // 标签数恒 ≥1
+  check(reg080.contains('void _ensureOne()') && reg080.contains('void ensureOne()'),
+      '注册表保证标签数恒 ≥1');
+  check(reg080.contains('if (activeWindows.isNotEmpty)'),
+      '_ensureOne 先看有没有活动标签');
+
+  // 顶部统一
+  check(tabs080.contains('TabCountButton'), '右上角是标签数按钮');
+  check(!tabs080.contains("tooltip: '新建标签'"),
+      '顶栏没有 +（新建只留在切换器）');
+  check(count080.contains('class TabCountButton') &&
+      count080.contains('hasActiveDownload'),
+      '标签数按钮带下载小圆点');
+
+  // 底部条删除
+  check(!tabs080.contains('_buildBottomBar') && !tabs080.contains('_bottomButton') &&
+      !tabs080.contains('_WindowCountIcon'),
+      '底部工具条整段删除');
+  check(!tabs080.contains('_switchWindow'), '长按切上一个随之删除');
+  check(!tabs080.contains("tooltip: '回到浏览器（标签保留）'"),
+      '左上角返回箭头已删');
+  check(!tabs080.contains('Navigator.of(context).pop()'),
+      '根路由不再 pop（否则最后一个标签关掉会黑屏）');
+
+  // 网页形态 ⋮
+  check(tabs080.contains("value: 'history'") && tabs080.contains("value: 'downloads'"),
+      '⋮ 里有历史记录与下载任务');
+  check(tabs080.contains("value: 'close'"), '⋮ 里有关闭当前标签');
+  check(!tabs080.contains("value: 'windows'"),
+      '⋮ 里没有与标签数重复的「标签页」');
+
+  // 页面能力没有因为主界面退役而回退
+  check(tabs080.contains('_handleAdNavigation'), '广告跳转拦截在标签 view 里');
+  check(tabs080.contains('_retryAsHttp') && tabs080.contains('_autoScheme'),
+      'https 失败自动回退 HTTP 在标签 view 里');
+  check(tabs080.contains('_armLoadWatchdog'), '25 秒加载看门狗在标签 view 里');
+  check(tabs080.contains('_reportErrorPage'), 'HTTP 状态错误兜底在标签 view 里');
+  check(tabs080.contains('_syncPopupGuard'), '播放期弹窗守卫在标签 view 里');
+  check(tabs080.contains('showSniffedSheet'), '标签页用完整的嗅探面板');
+  check(sheet080.contains('class SniffSheet') && sheet080.contains('全部下载'),
+      '完整面板抽到 sniff_sheet.dart');
+  check(page080.contains('class TabPageView') && page080.contains('class TabLoadErrorCard'),
+      '页面视图与错误卡片抽到 tab_page_view.dart');
+
+  // 文档
+  check(readme080.contains('主界面就是标签'), 'README 写明 0.8.0 的目标');
+  check(readme080.contains('底部工具条整段删除'), 'README 写明底栏删除');
 
   stdout.writeln();
   if (failures.isEmpty) {

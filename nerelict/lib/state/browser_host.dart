@@ -1,28 +1,24 @@
 import '../services/browser_session.dart';
 
-/// 所有 `BrowserSession` 的登记处：谁是活动窗口、开新窗口还是复用。
+/// 所有 `BrowserSession` 的登记处：谁是活动标签。
 ///
-/// 主界面也是一个 session（`id = 'main'`），这样「读当前窗口的嗅探结果」只有
-/// 一条路径；多窗口页把每个 `BrowserWindowView` 的 session 也登记进来。
+/// 0.8.0：主界面也是标签，所以这里不再有「主界面」这个特殊 id——
+/// 每个 `BrowserWindowView` 的 session 登记进来，活动标签是谁就是谁。
 class BrowserHost {
   final Map<String, BrowserSession> _sessions = <String, BrowserSession>{};
   String? _activeId;
 
-  /// 主界面的固定 id：多窗口都关了以后要退回它。
-  static const String mainId = 'main';
-
   Iterable<BrowserSession> get sessions => _sessions.values;
   String? get activeId => _activeId;
 
-  /// 活动会话。主界面没挂上（例如还在 initState）时是 null。
+  /// 活动会话。没有标签挂上（例如启动头一帧）时是 null。
   BrowserSession? get active {
     final id = _activeId;
     if (id != null) {
       final s = _sessions[id];
       if (s != null && !s.disposed) return s;
     }
-    final main = _sessions[mainId];
-    return (main != null && !main.disposed) ? main : null;
+    return null;
   }
 
   void register(BrowserSession session) {
@@ -41,10 +37,9 @@ class BrowserHost {
     final session = _sessions.remove(id);
     session?.dispose();
     if (_activeId == id) {
-      // 退回主界面：多窗口页关掉之后，主界面仍是那个「看得见的浏览器」
-      _activeId = _sessions.containsKey(mainId)
-          ? mainId
-          : (_sessions.isEmpty ? null : _sessions.keys.first);
+      // 活动标签被关掉：交给调用方（`WindowsState`）挑下一个并 `activate`。
+      // 这里只做兜底，避免「一个 session 都没有」时 `active` 永远指着一个已释放的对象。
+      _activeId = _sessions.isEmpty ? null : _sessions.keys.first;
     }
   }
 

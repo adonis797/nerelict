@@ -15,7 +15,7 @@ import 'state/settings_state.dart';
 import 'state/windows_state.dart';
 import 'state/web_favorites_state.dart';
 import 'ui/app_theme.dart';
-import 'ui/browser_tab.dart';
+import 'ui/browser_windows_page.dart';
 import 'ui/cyber_backdrop.dart';
 import 'ui/download_tasks_page.dart';
 import 'ui/player_page.dart';
@@ -643,7 +643,9 @@ class _HomeScreenState extends State<HomeScreen>
               const Positioned.fill(
                 child: IgnorePointer(child: CyberBackdrop()),
               ),
-            const BrowserTab(),
+            // 0.8.0：主界面就是标签 #1 —— 根路由不再自建 WebView，
+            // 直接渲染当前活动标签的页面；标签数把它算进去。
+            const TabBrowserHost(showGridInitially: false),
           ],
         ),
       ),

@@ -187,10 +187,19 @@ class AppState extends ChangeNotifier {
 
   final List<DownloadTask> _tasks = [];
 
-  /// 主界面这一份嗅探状态。多窗口各有自己的 `SniffStore`（由各自 session 持有），
-  /// 互不可见；这里保留 main 一份，主界面对外行为与 0.5.3 完全一致。
-  final SniffStore _mainStore = SniffStore(label: BrowserHost.mainId);
+  /// 没有任何标签挂上时的兜底嗅探状态。
+  ///
+  /// 0.8.0：主界面也是标签，嗅探只有一份口径——读**活动标签**的 store。
+  /// 这个 `_mainStore` 不再是「主界面那一份」，只在 `BrowserHost` 里一个 session
+  /// 都没挂上时（例如启动头一帧）兜底，正常情况下永远读不到。
+  final SniffStore _fallbackStore = SniffStore(label: 'fallback');
   final BrowserHost _browserHost = BrowserHost();
+
+  /// 当前活动标签的嗅探状态（0.8.0）。
+  ///
+  /// 0.7.x 时主界面有一份自己的 `_mainStore`，标签页各有各的；
+  /// 主界面变成标签后「当前页面」只有一个，就是活动标签。
+  SniffStore get _mainStore => _browserHost.active?.store ?? _fallbackStore;
 
   SniffStore get mainSessionStore => _mainStore;
   BrowserHost get browserHost => _browserHost;
