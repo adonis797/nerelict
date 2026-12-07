@@ -247,6 +247,50 @@ void main() {
           !modelSrc.contains("import 'package:flutter"),
       '状态层与模型层保持纯 Dart，可被 dart run 直接测试');
 
+  stdout.writeln('=== closeOthers（0.7.10）===');
+  final co = WindowRegistry();
+  final keep = co.openBlank();
+  final t2 = co.open('https://b.example/');
+  final t3 = co.open('https://c.example/');
+  final t4 = co.open('https://d.example/');
+  // 归档一个：closeOthers 不该动归档区
+  co.archive(t4.id!);
+  check(co.count == 3 && co.archivedCount == 1, '准备：3 个活动 + 1 个归档');
+
+  final closedByOthers = co.closeOthers(keep.id!);
+  check(closedByOthers.length == 2, '关掉 2 个活动标签');
+  check(closedByOthers.contains(t2.id) && closedByOthers.contains(t3.id), '关的正是其余两个');
+  check(!closedByOthers.contains(t4.id), '归档的那个不在关闭列表里');
+  check(co.count == 1, '活动标签只剩 1 个');
+  check(co.archivedCount == 1, '归档区原样保留');
+  check(co.activeId == keep.id, '保留的那个仍是活动标签');
+  check(co.byId(t2.id!) == null, '被关的标签确实不在了');
+
+  // 幂等：再调一次什么都不该变
+  final again = co.closeOthers(keep.id!);
+  check(again.isEmpty, '重复调用幂等（返回空）');
+  check(co.count == 1, '重复调用后数量不变');
+
+  // 保留 id 不存在 / 是归档标签：不动列表
+  check(co.closeOthers('不存在的 id').isEmpty, '保留 id 不存在时不动列表');
+  check(co.count == 1, '不存在的 id 之后列表不变');
+  check(co.closeOthers(t4.id!).isEmpty, '保留 id 是归档标签时也不动');
+  check(co.count == 1 && co.archivedCount == 1, '归档 id 之后列表与归档都不变');
+
+  // 只剩一个活动标签时调用
+  final single = WindowRegistry();
+  final only = single.openBlank();
+  check(single.closeOthers(only.id!).isEmpty, '只有一个活动标签时返回空');
+  check(single.count == 1, '只有一个时列表不变');
+
+  // 状态层转发
+  check(File('lib/state/windows_state.dart').readAsStringSync()
+          .contains('List<String> closeOthers(String keepId)'),
+      'WindowsState 转发 closeOthers');
+  check(File('lib/state/window_registry.dart').readAsStringSync()
+          .contains('List<String> closeOthers(String keepId)'),
+      '注册表有 closeOthers');
+
   stdout.writeln('');
   if (failures.isEmpty) {
     stdout.writeln('全部通过：$passed 项断言');

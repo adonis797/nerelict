@@ -47,6 +47,7 @@ class TabGridView extends StatefulWidget {
     this.onToggleAutoArchive,
     this.onShowClosedTabs,
     this.closedTabCount = 0,
+    this.onCloseOthers,
   });
 
   final List<BrowserWindow> tabs;
@@ -104,6 +105,9 @@ class TabGridView extends StatefulWidget {
   /// 「最近关闭」入口（0.7.9）。
   final VoidCallback? onShowClosedTabs;
   final int closedTabCount;
+
+  /// 「关闭其他标签」（0.7.10）：只留当前活动标签，归档区不动。
+  final VoidCallback? onCloseOthers;
 
   @override
   State<TabGridView> createState() => _TabGridViewState();
@@ -353,6 +357,7 @@ class _TabGridViewState extends State<TabGridView> {
               onExit: widget.onExit,
               onShowClosed: widget.onShowClosedTabs,
               closedCount: widget.closedTabCount,
+              onCloseOthers: widget.onCloseOthers,
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
@@ -622,6 +627,7 @@ class _TopRow extends StatelessWidget {
     this.onExit,
     this.onShowClosed,
     this.closedCount = 0,
+    this.onCloseOthers,
   });
 
   final AppPalette p;
@@ -633,6 +639,9 @@ class _TopRow extends StatelessWidget {
 
   /// 最近关闭有几条：显示在菜单文案里，0 条时置灰。
   final int closedCount;
+
+  /// 「关闭其他标签」（0.7.10）。
+  final VoidCallback? onCloseOthers;
 
   /// 达到上限时为 null：`+` 禁用并由调用方提示，不静默失败。
   final VoidCallback? onNew;
@@ -704,6 +713,9 @@ class _TopRow extends StatelessWidget {
                 case 'closed':
                   onShowClosed?.call();
                   break;
+                case 'close_others':
+                  onCloseOthers?.call();
+                  break;
                 case 'close_all':
                   onCloseAll?.call();
                   break;
@@ -725,6 +737,10 @@ class _TopRow extends StatelessWidget {
                     closedCount > 0 ? '最近关闭 ($closedCount)' : '最近关闭',
                   ),
                 ),
+              // 0.7.10：只留当前标签；归档区不动
+              if (onCloseOthers != null)
+                const PopupMenuItem<String>(
+                    value: 'close_others', child: Text('关闭其他标签')),
               PopupMenuItem<String>(
                 value: 'close_all',
                 enabled: onCloseAll != null,

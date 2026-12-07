@@ -95,6 +95,9 @@ class SettingsState extends ChangeNotifier {
   /// 自动归档闲置标签（0.7.3）。关掉后只能手动归档。
   bool _autoArchiveTabs = true;
 
+  /// 长按链接 / 图片弹菜单（0.7.10）。关掉后不注入脚本，长按回到原生行为。
+  bool _longPressMenu = true;
+
   /// 同时进行的下载任务数（1-3，默认 2）
   int _downloadConcurrency = 2;
 
@@ -158,6 +161,9 @@ class SettingsState extends ChangeNotifier {
   /// 自动归档闲置标签（0.7.3）。
   bool get autoArchiveTabs => _autoArchiveTabs;
 
+  /// 长按链接 / 图片弹菜单（0.7.10）。
+  bool get longPressMenu => _longPressMenu;
+
   int get downloadConcurrency => _downloadConcurrency;
   bool get wifiOnly => _wifiOnly;
   int get downloadRetries => _downloadRetries;
@@ -191,6 +197,7 @@ class SettingsState extends ChangeNotifier {
       _playerSpeed = prefs.getDouble(_kPlayerSpeed) ?? 1.0;
       _keepScreenOn = prefs.getBool(_kKeepScreenOn) ?? true;
       _autoArchiveTabs = prefs.getBool(_kAutoArchiveTabs) ?? true;
+      _longPressMenu = prefs.getBool(_kLongPressMenu) ?? true;
       _downloadConcurrency =
           (prefs.getInt(_kDownloadConcurrency) ?? 2).clamp(1, 3);
       _wifiOnly = prefs.getBool(_kWifiOnly) ?? false;
@@ -351,6 +358,20 @@ class SettingsState extends ChangeNotifier {
   }
 
   static const String _kAutoArchiveTabs = 'auto_archive_tabs';
+
+  static const String _kLongPressMenu = 'long_press_menu';
+
+  /// 长按链接 / 图片弹菜单（0.7.10）：默认开。
+  /// 关掉后不注入脚本，长按回到 WebView 原生行为（文字选择原样可用）。
+  Future<void> setLongPressMenu(bool value) async {
+    if (_longPressMenu == value) return;
+    _longPressMenu = value;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kLongPressMenu, value);
+    } catch (_) {}
+  }
 
   /// 自动归档闲置标签（0.7.3）：默认开。关掉后只能手动收进归档。
   Future<void> setAutoArchiveTabs(bool value) async {

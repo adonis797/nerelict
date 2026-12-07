@@ -27,12 +27,14 @@ import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../models/browser_window.dart';
+import '../models/closed_tab.dart';
 import '../models/sniffed_media.dart';
 import '../services/ad_filter.dart';
 import '../services/app_log.dart';
@@ -41,6 +43,7 @@ import '../services/click_sniff.dart';
 import '../services/player_probe_js.dart';
 import '../services/session_policy.dart';
 import '../services/home_actions.dart';
+import '../services/long_press.dart';
 import '../models/player_request.dart' show PlayerMode;
 import '../services/sniff_store.dart';
 import '../services/tab_freeze.dart';
@@ -528,6 +531,57 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   }
 
   /// 关掉全部标签：逐个释放 WebView 与缩略图。
+  /// 「关闭其他标签」：只留当前活动标签（0.7.10）。
+  ///
+  /// 要关的数量超过「最近关闭」的上限（5 条）时必须二次确认，并在文案里
+  /// 写明「只保留 5 条」——否则用户以为关掉的那十几个都还能找回来。
+  /// 归档区不动：归档是「留着」，不该被批量清掉。
+  Future<void> _confirmCloseOthers() async {
+    final active = _windows.active;
+    if (active == null || active.isArchived) return;
+    final others = _windows.windows
+        .where((w) => w.id != active.id)
+        .toList(growable: false);
+    if (others.isEmpty) {
+      _toast('只有这一个标签');
+      return;
+    }
+    final overflow = others.length > kClosedTabsMax;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('关闭其他标签'),
+        content: Text(
+          overflow
+              ? '将关闭其余 ${others.length} 个标签，只保留当前这个。\n'
+                  '「最近关闭」最多保留 $kClosedTabsMax 条，'
+                  '多出来的关掉就找不回了。'
+              : '将关闭其余 ${others.length} 个标签，只保留当前这个。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('关闭其他'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    // 逐条入「最近关闭」（0.7.9 的 5 条上限在这里天然截断）
+    for (final w in others) {
+      unawaited(_windows.rememberClosed(w));
+    }
+    for (final id in others.map((w) => w.id)) {
+      _forgetTab(id);
+    }
+    _windows.closeOthers(active.id);
+    if (mounted) setState(() {});
+  }
+
   void _closeAllTabs() {
     // 0.7.9：逐条入「最近关闭」再关。不这么做的话「关闭全部」是一次性删除，
     // 误点之后连一条都找不回来——而这正是最需要恢复的场景。
@@ -746,6 +800,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           onScrollReaderGone: _scrollReaders.remove,
           onLoaderReady: (id, load) => _loaders[id] = load,
           onLoaderGone: _loaders.remove,
+          onLongPressOpen: (url) => _newWindow(url: url),
+          onLongPressToast: _toast,
         ),
     ];
     // 活动标签在「活列表」里的下标；活动标签本身被冻结时回到 0，
@@ -810,6 +866,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 // 0.7.9：总览是「进标签页」看到的默认视图，最近关闭入口必须在这里
                 onShowClosedTabs: _showClosedTabs,
                 closedTabCount: state.closedTabs.length,
+                onCloseOthers: _confirmCloseOthers,
               )
             : SafeArea(
           bottom: false,
@@ -933,6 +990,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 case 'closed':
                   _showClosedTabs();
                   break;
+                case 'close_others':
+                  _confirmCloseOthers();
+                  break;
               }
             },
             itemBuilder: (_) => <PopupMenuEntry<String>>[
@@ -947,6 +1007,13 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
               ),
               const PopupMenuItem<String>(
                   value: 'closed', child: Text('最近关闭')),
+              // 0.7.10：只留当前标签；归档区不动
+              PopupMenuItem<String>(
+                value: 'close_others',
+                enabled: active != null &&
+                    context.read<WindowsState>().windows.length > 1,
+                child: const Text('关闭其他标签'),
+              ),
               const PopupMenuItem<String>(
                   value: 'close_all', child: Text('关闭全部标签')),
               const PopupMenuItem<String>(value: 'exit', child: Text('回到浏览器')),
@@ -1088,6 +1155,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                 case 'closed':
                   _showClosedTabs();
                   break;
+                case 'close_others':
+                  _confirmCloseOthers();
+                  break;
               }
             },
             itemBuilder: (_) => <PopupMenuEntry<String>>[
@@ -1101,6 +1171,13 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
               ),
               const PopupMenuItem<String>(
                   value: 'closed', child: Text('最近关闭')),
+              // 0.7.10：只留当前标签；归档区不动
+              PopupMenuItem<String>(
+                value: 'close_others',
+                enabled: active != null &&
+                    context.read<WindowsState>().windows.length > 1,
+                child: const Text('关闭其他标签'),
+              ),
               // 0.6.1：加入下载后要能直接看到进度，不必退出标签页回文件页
               const PopupMenuItem<String>(
                   value: 'downloads', child: Text('下载任务')),
@@ -1702,6 +1779,8 @@ class BrowserWindowView extends StatefulWidget {
     required this.onLoaderReady,
     required this.onLoaderGone,
     required this.takeRestoreScroll,
+    required this.onLongPressOpen,
+    required this.onLongPressToast,
   });
 
   final String windowId;
@@ -1740,6 +1819,13 @@ class BrowserWindowView extends StatefulWidget {
   /// 同上，view 销毁时注销。
   final void Function(String id) onLoaderGone;
 
+  /// 长按菜单「新标签打开」（0.7.10）：交给父级开标签，
+  /// 满额 / 复用已有标签这些规则都在父级的 `_newWindow` 里。
+  final void Function(String url) onLongPressOpen;
+
+  /// 长按菜单的轻提示（复制成功等）。
+  final void Function(String message) onLongPressToast;
+
   /// 取走「唤醒后要滚回的位置」。父级持有这份数据，**由 view 主动来取**：
   /// `IndexedStack` 会复用旧 State，`widget.restoreScrollY` 这种一次性参数
   /// 在重建时不会刷新到已经存在的实例里（只会停在 null）。
@@ -1769,6 +1855,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   /// 之后用户自己翻页不该被拽回去。
   bool _restoredOnce = false;
 
+  /// 长按 `<video>` 浮标（0.7.10）：标签页与主界面能力对等。
+  /// 只存地址与来源页，播不播由用户点一下决定。
+  String? _floatUrl;
+  String _floatPage = '';
+  String _floatTitle = '';
+
   /// 所有平台回调统一先过这个门：窗口已关闭或页面已销毁时，晚到的回调
   /// 不许再把状态写回一个已经不存在的窗口。
   bool get _alive =>
@@ -1794,9 +1886,13 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
           widget.onSessionChanged();
         },
         onPlayerMessage: _onPlayerMessage,
+        // 0.7.10：补上 0.6.0「能力对等」漏掉的一条——标签页里长按视频
+        // 以前不出浮标（主界面有、标签页没有），现在两处一致。
+        onFloatMessage: _onFloatMessage,
         onClickEvent: _onClickEvent,
         onBlank: _onBlank,
         onAttach: _onAttach,
+        onLongPress: _showLongPressMenu,
       ),
     );
     _app.browserHost.register(_session);
@@ -1973,10 +2069,65 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   }
 
   @override
-  Widget build(BuildContext context) => RepaintBoundary(
-        key: _previewKey,
-        child: WebViewWidget(controller: _controller),
-      );
+  Widget build(BuildContext context) {
+    final p = paletteOf(context);
+    return RepaintBoundary(
+      key: _previewKey,
+      child: Stack(
+        children: <Widget>[
+          WebViewWidget(controller: _controller),
+          // 0.7.10：长按 <video> 的「用 Nerelict 打开」浮标（与主界面对等）
+          if (_floatUrl != null)
+            Positioned(
+              right: 14,
+              bottom: 18,
+              child: Material(
+                color: Colors.transparent,
+                elevation: 6,
+                borderRadius: BorderRadius.circular(24),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(24),
+                  onTap: _openFloatPlayer,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: p.isCyber ? p.surfaceAlt : const Color(0xFF172033),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: p.accent.withValues(alpha: 0.5)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Icon(Icons.play_circle_fill, size: 18, color: p.accent),
+                        const SizedBox(width: 6),
+                        Text('用 Nerelict 打开',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: p.isCyber ? p.accent : Colors.white,
+                            )),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => setState(() => _floatUrl = null),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(Icons.close,
+                                size: 14,
+                                color: Colors.white.withValues(alpha: 0.6)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   /// 截一张本窗口的缩略图交给父级。
   ///
@@ -2067,7 +2218,10 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   Future<void> _inject() async {
     if (!_alive) return;
     final capture = context.read<SettingsState>().clickCapture;
-    await _session.inject(clickCapture: capture);
+    await _session.inject(
+      clickCapture: capture,
+      longPress: context.read<SettingsState>().longPressMenu,
+    );
   }
 
   /// `PlayerChannel`：页面里的 <video> 可播放 → 与主界面同一套自动接管开关。
@@ -2135,6 +2289,123 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   }
 
   /// 附件直链：进下载任务，不在窗口里渲染。
+  /// `FloatChannel`：长按网页里的 `<video>`（0.7.10 补的 0.6.0 能力对等）。
+  void _onFloatMessage(String raw) {
+    if (_disposed || !_alive) return;
+    try {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final url = (data['url'] as String?)?.trim() ?? '';
+      if (url.isEmpty || !url.startsWith('http')) return;
+      if (mounted) {
+        setState(() {
+          _floatUrl = url;
+          _floatPage = (data['page'] as String?) ?? '';
+          _floatTitle = (data['title'] as String?) ?? '';
+        });
+      }
+    } catch (_) {}
+  }
+
+  /// 点浮标：把这个视频交给 Nerelict 播放器（与主界面同一条路）。
+  Future<void> _openFloatPlayer() async {
+    final url = _floatUrl;
+    if (url == null || !mounted) return;
+    final page = _floatPage;
+    final title = _floatTitle;
+    setState(() => _floatUrl = null);
+    _app.selectResource(url);
+    try {
+      await _controller.runJavaScript(kPauseWebVideosJs);
+    } catch (_) {}
+    if (_disposed || !_alive || !mounted) return;
+    _app.openPlayer(
+      url: url,
+      title: title,
+      referer: page.startsWith('http') ? page : null,
+    );
+  }
+
+  /// 长按链接 / 图片的菜单（0.7.10）。
+  ///
+  /// 与主界面同一套三档：新标签打开 / 复制 / 下载。
+  /// 只在命中 `a[href]` / `img` 时才弹——长按文字由 JS 侧放行，走原生选择。
+  Future<void> _showLongPressMenu(LongPressEvent event) async {
+    if (_disposed || !_alive || !mounted) return;
+    final p = paletteOf(context);
+    final isLink = event.isLink;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: p.surface,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    event.displayLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: p.text,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    event.url,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.textFaint),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: p.border),
+            ListTile(
+              leading: Icon(Icons.open_in_new, size: 20, color: p.accent),
+              title: Text(isLink ? '新标签打开' : '新标签打开图片',
+                  style: TextStyle(fontSize: 14, color: p.text)),
+              onTap: () => Navigator.of(ctx).pop('open'),
+            ),
+            ListTile(
+              leading: Icon(Icons.copy_outlined, size: 20, color: p.accent),
+              title: Text(isLink ? '复制链接' : '复制图片地址',
+                  style: TextStyle(fontSize: 14, color: p.text)),
+              onTap: () => Navigator.of(ctx).pop('copy'),
+            ),
+            ListTile(
+              leading: Icon(Icons.download_outlined, size: 20, color: p.accent),
+              title: Text('下载',
+                  style: TextStyle(fontSize: 14, color: p.text)),
+              onTap: () => Navigator.of(ctx).pop('download'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (_disposed || !_alive || !mounted || action == null) return;
+    switch (action) {
+      case 'open':
+        // 交给父级开新标签：满额、复用已有标签等规则都在 `_newWindow` 里
+        widget.onLongPressOpen(event.url);
+        break;
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: event.url));
+        if (mounted) widget.onLongPressToast('已复制到剪贴板');
+        break;
+      case 'download':
+        await _onAttach(event.url, event.text);
+        break;
+    }
+  }
+
   Future<void> _onAttach(String url, String title) async {
     if (!_alive) return;
     final name = attachmentFileName(url, title: title);

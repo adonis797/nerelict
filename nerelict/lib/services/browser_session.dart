@@ -5,6 +5,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import 'click_sniff.dart';
 import 'click_sniff_js.dart';
+import 'long_press.dart';
+import 'long_press_js.dart';
 import 'player_probe_js.dart';
 import 'sniffer_js.dart';
 import 'sniff_store.dart';
@@ -103,6 +105,12 @@ class BrowserSession {
         case ClickEventType.attach:
           handlers.onAttach?.call(event.url, event.title);
           return;
+        case ClickEventType.longpress:
+          // 解析放在纯 Dart 的 long_press.dart：脏消息在这里就被丢掉，
+          // 不会进嗅探状态机（也就不会污染「本页资源」或弹出空菜单）
+          final press = parseLongPress(raw);
+          if (press != null) handlers.onLongPress?.call(press);
+          return;
         default:
           break;
       }
@@ -119,7 +127,10 @@ class BrowserSession {
   }
 
   /// 注入嗅探 / 播放守卫 / 浮标脚本；点击捕获只在开关打开时注入。
-  Future<void> inject({required bool clickCapture}) async {
+  Future<void> inject({
+    required bool clickCapture,
+    bool longPress = true,
+  }) async {
     if (_disposed) return;
     // 每支脚本各自包一层 try：某一支在怪页面上抛错，不能把后面的探测 / 浮标 /
     // 点击捕获一起带走（0.5.3 的 `_buildInjectedScript` 就是这么做的，
@@ -129,6 +140,8 @@ class BrowserSession {
       kPlayerProbeJs,
       kVideoFloatJs,
       if (clickCapture) kClickSniffJs,
+      // 0.7.10：设置里关掉「长按菜单」时**不注入**，长按回到原生行为
+      if (longPress) kLongPressJs,
     ].map((s) => 'try{\n$s\n}catch(e){}\n').join();
     try {
       await controller.runJavaScript(script);
@@ -162,6 +175,7 @@ class SessionHandlers {
     this.onClickEvent,
     this.onBlank,
     this.onAttach,
+    this.onLongPress,
   });
 
   /// 嗅探列表变了（新增 / 清空）。主界面靠它触发 `notifyListeners`。
@@ -181,4 +195,7 @@ class SessionHandlers {
 
   /// 附件直链：去下载。
   final void Function(String url, String title)? onAttach;
+
+  /// 长按链接 / 图片（0.7.10）：去弹菜单。
+  final void Function(LongPressEvent event)? onLongPress;
 }
