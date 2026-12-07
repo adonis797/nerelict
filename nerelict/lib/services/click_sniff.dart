@@ -24,6 +24,9 @@ enum ClickEventType {
 
   /// 附件直链（zip / pdf / apk …）：交给下载任务，不在 WebView 里打开
   attach,
+
+  /// 长按链接 / 图片（0.7.10）：与媒体无关，交给宿主弹菜单，不进嗅探列表
+  longpress,
 }
 
 /// 一条点击捕获事件。
@@ -94,6 +97,8 @@ class ClickSniffEvent {
         return kind == 'popup' ? '已拦截点击弹窗' : '已移除广告遮挡层';
       case ClickEventType.blank:
         return '新窗口：$url';
+      case ClickEventType.longpress:
+        return '长按：$url';
       case ClickEventType.attach:
         return '下载附件：${title.isEmpty ? url : title}';
     }
@@ -117,6 +122,7 @@ class ClickSniffEvent {
       'shield' => ClickEventType.shield,
       'blank' => ClickEventType.blank,
       'attach' => ClickEventType.attach,
+      'longpress' => ClickEventType.longpress,
       _ => null,
     };
     if (type == null) return null;

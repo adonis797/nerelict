@@ -217,16 +217,16 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.7.9+50'), 'pubspec 基础版本为 0.7.9 / code 50');
+  check(pubspec.contains('version: 0.7.10+51'), 'pubspec 基础版本为 0.7.10 / code 51');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
   // 版本历史：当前版本插在上一版之前；全段统一三段号、严格从新到旧。
   // 后两条是给「改号 / 插条目」用的护栏——历史一旦被写乱，README 就不再能当版本索引。
   final historyText = read('README.md');
-  final newEntry = historyText.indexOf('> v0.7.9 ');
-  final prevEntry = historyText.indexOf('> v0.7.8 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.9 插在 0.7.8 之前');
+  final newEntry = historyText.indexOf('> v0.7.10 ');
+  final prevEntry = historyText.indexOf('> v0.7.9 ');
+  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.7.10 插在 0.7.9 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -251,7 +251,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.7.9'"), '设置页版本为 0.7.9');
+  check(settingsFile.contains("appVersion = '0.7.10'"), '设置页版本为 0.7.10');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -527,7 +527,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 49;
+  const int publishedVersionCode = 50;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -538,7 +538,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.7.9', '当前展示版本为 0.7.9');
+  check(semver == '0.7.10', '当前展示版本为 0.7.10');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1459,7 +1459,7 @@ void main() {
   check(read('lib/ui/site_icon.dart').contains('_fallback(p),'),
       'favicon 未下回来时先显示首字母色块，宫格不会留一块空白');
 
-  stdout.writeln('=== 24. 边下边播时的卡顿治理 ===');
+  stdout.writeln('=== 24b. 边下边播时的卡顿治理 ===');
   // 进度是按网络分片回调的，一个任务每秒上百次；直接 notifyListeners
   // 会把整棵树（含 IndexedStack 里没显示的页）一起重建，网页滚动就是在抢这部分的帧。
   check(appState.contains('void _notifyProgress()') &&
@@ -2315,7 +2315,7 @@ void main() {
   check(tabs078.contains('app.playerMode != PlayerMode.mini'),
       '标签页里的返回对小窗同样让路');
 
-  stdout.writeln('=== 51. 0.7.9 输入与退路 ===');
+  stdout.writeln('=== 51b. 0.7.9 输入与退路 ===');
   final suggest079 = read('lib/services/url_suggest.dart');
   final closed079 = read('lib/models/closed_tab.dart');
   final closedStore079 = read('lib/services/closed_tabs.dart');
@@ -2408,6 +2408,96 @@ void main() {
 
   // 版本与文档
   check(read('README.md').contains('最近关闭'), 'README 写到最近关闭');
+
+  stdout.writeln('=== 52. 0.7.10 长按菜单与批量出口 ===');
+  final lpJs = read('lib/services/long_press_js.dart');
+  final lp = read('lib/services/long_press.dart');
+  final sess = read('lib/services/browser_session.dart');
+  final tabs710 = read('lib/ui/browser_windows_page.dart');
+  final grid710 = read('lib/ui/tab_grid.dart');
+  final browser710 = read('lib/ui/browser_tab.dart');
+  final reg710 = read('lib/state/window_registry.dart');
+  final settings710 = read('lib/state/settings_state.dart');
+  final settingsUi710 = read('lib/ui/settings_tab.dart');
+  final readme710 = read('README.md');
+
+  // 脚本独立成文件，不动 click_sniff_js 的护栏
+  check(lpJs.contains('const String kLongPressJs') &&
+      !read('lib/services/click_sniff_js.dart').contains('longpress'),
+      '长按脚本独立成文件，没有并进 click_sniff_js');
+  check('preventDefault'.allMatches(read('lib/services/click_sniff_js.dart')).length == 3,
+      'click_sniff_js 的 preventDefault 计数仍是 3（护栏未松动）');
+  check(lpJs.contains('if (!hitOf(e.target)) return;'),
+      'contextmenu 只在命中 a[href] / img 时才 preventDefault（文字留给原生选择）');
+  check(lpJs.contains('insideVideo'), '视频优先给浮标，长按脚本不抢');
+
+  // 解析层纯 Dart
+  check(lp.contains('LongPressEvent? parseLongPress') &&
+      !lp.contains("import 'package:flutter"),
+      '解析层是纯 Dart（可 dart run 验）');
+  check(lp.contains('bool shouldHandleLongPress') &&
+      lp.contains("return t == 'a' || t == 'img'"),
+      '只认 a 与 img');
+
+  // 通道复用：longpress 在进嗅探状态机之前分走
+  check(sess.contains('case ClickEventType.longpress:') &&
+      sess.contains('parseLongPress(raw)'),
+      'longpress 与 blank / attach 同级，在进状态机之前分走');
+  check(sess.contains('if (longPress) kLongPressJs'),
+      '注入受开关控制，关掉就不注入');
+  check(sess.contains('final void Function(LongPressEvent event)? onLongPress'),
+      'SessionHandlers 有 onLongPress');
+
+  // 菜单三档
+  check(browser710.contains('新标签打开') &&
+      browser710.contains('复制链接') && browser710.contains('下载'),
+      '主界面菜单三档齐全');
+  check(tabs710.contains('新标签打开') &&
+      tabs710.contains('复制图片地址') && tabs710.contains('下载'),
+      '标签页菜单三档齐全');
+  check(browser710.contains("case 'copy':") && browser710.contains('Clipboard.setData'),
+      '复制走系统剪贴板');
+
+  // 0.6.0 漏掉的能力对等：标签页要接 onFloatMessage
+  check(tabs710.contains('onFloatMessage: _onFloatMessage') &&
+      tabs710.contains('用 Nerelict 打开'),
+      '标签页也接了 onFloatMessage（0.6.0 漏的能力对等）');
+
+  // 开关
+  check(settings710.contains('bool get longPressMenu') &&
+      settings710.contains('_kLongPressMenu = \'long_press_menu\''),
+      '有「长按菜单」开关与版本化键名');
+  check(settingsUi710.contains("const Text('长按菜单')"),
+      '开关接进设置页');
+  check(browser710.contains('longPress: context.read<SettingsState>().longPressMenu') ||
+      browser710.contains('longPress: context.read<SettingsState>().longPressMenu'),
+      '主界面注入读开关');
+  check(tabs710.contains('longPress: context.read<SettingsState>().longPressMenu'),
+      '标签页注入读开关');
+
+  // 关闭其他
+  check(reg710.contains('List<String> closeOthers(String keepId)'),
+      '注册表有 closeOthers');
+  check(reg710.contains('where((w) => w.id != keepId && !w.isArchived)'),
+      'closeOthers 只关活动标签，归档区不动');
+  check(tabs710.contains('_confirmCloseOthers') &&
+      tabs710.contains('关闭其他标签'),
+      '页面有「关闭其他标签」');
+  check(grid710.contains("value: 'close_others'"),
+      '总览顶栏也有「关闭其他标签」');
+  check(tabs710.contains('「最近关闭」最多保留') &&
+      tabs710.contains('kClosedTabsMax'),
+      '超过 5 条时确认文案写明只保留 5 条');
+  check(tabs710.contains('unawaited(_windows.rememberClosed(w))'),
+      '关闭其他逐条入最近关闭');
+
+  // 文档收口
+  check(readme710.contains('最多同时开 20 个'), 'README 上限已改成 20');
+  check(!readme710.contains('最多同时开 5 个'), 'README 不再说最多 5 个');
+  check(!readme710.contains('谷歌快捷入口'), 'README 已删「快速访问」入口那行');
+  check(read('docs/SPECS/README.md').contains('| 0.7.8 |') &&
+      read('docs/SPECS/README.md').contains('| 0.7.7 |'),
+      'SPECS 索引补了 0.7.7 / 0.7.8 两行');
 
   stdout.writeln();
   if (failures.isEmpty) {

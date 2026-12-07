@@ -22,7 +22,7 @@ import 'widgets/app_menu.dart';
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
 
-  static const String appVersion = '0.7.9';
+  static const String appVersion = '0.7.10';
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -640,7 +640,7 @@ List<Widget> _playbackPage(
 ) {
   return <Widget>[
     _SettingCard(
-      titles: ['自动接管网页视频', '点击捕获浮层视频'],
+      titles: ['自动接管网页视频', '点击捕获浮层视频', '长按菜单'],
       children: <Widget>[
         SwitchListTile(
           value: settings.autoTakeover,
@@ -665,6 +665,20 @@ List<Widget> _playbackPage(
                 : '已关闭 · 只能嗅探页面加载时就发出的视频请求',
           ),
           secondary: Icon(Icons.ads_click_outlined, color: p.accent),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+        ),
+        Divider(height: 1, color: p.border),
+        // 0.7.10：关掉后不注入脚本，长按回到 WebView 原生行为
+        SwitchListTile(
+          value: settings.longPressMenu,
+          onChanged: settings.setLongPressMenu,
+          title: const Text('长按菜单'),
+          subtitle: Text(
+            settings.longPressMenu
+                ? '已开启 · 长按链接或图片弹出「新标签打开 / 复制 / 下载」；长按文字仍是原生选择'
+                : '已关闭 · 长按完全交给网页原生行为',
+          ),
+          secondary: Icon(Icons.touch_app_outlined, color: p.accent),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
         ),
       ],

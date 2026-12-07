@@ -107,7 +107,8 @@ class SniffStore {
         break;
       case ClickEventType.blank:
       case ClickEventType.attach:
-        // 这两种由 BrowserSession 直接分走，走到这里说明是调用方漏了
+      case ClickEventType.longpress:
+        // 这三种由 BrowserSession 直接分走，走到这里说明是调用方漏了
         break;
     }
     _revision++;

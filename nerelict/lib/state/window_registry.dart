@@ -176,6 +176,26 @@ class WindowRegistry {
     return WindowOp(true, id: id, message: '已打开空白窗口');
   }
 
+  /// 关闭除 [keepId] 之外的**活动**标签（0.7.10），返回被关掉的 id。
+  ///
+  /// 归档区不动：归档是「留着」，不该被批量清掉。
+  /// [keepId] 不存在或不是活动标签时什么都不做，返回空列表——调用方据此
+  /// 判断「要不要二次确认」，避免给用户一个「什么都没发生」的确认框。
+  List<String> closeOthers(String keepId) {
+    final keep = byId(keepId);
+    if (keep == null || keep.isArchived) return const <String>[];
+    final victims = _windows
+        .where((w) => w.id != keepId && !w.isArchived)
+        .map((w) => w.id)
+        .toList(growable: false);
+    for (final id in victims) {
+      close(id);
+    }
+    // 关完自动激活保留下来的那个
+    _activeId = keepId;
+    return victims;
+  }
+
   /// 直接把一批「恢复出来的」标签装进注册表（0.7.2 冷启动用）。
   ///
   /// [tabs] 的 id / createdAt / tabState 都按原样收下，只把内部序号接上，

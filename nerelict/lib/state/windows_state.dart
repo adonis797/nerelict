@@ -310,6 +310,13 @@ class WindowsState extends ChangeNotifier {
     return ids;
   }
 
+  /// 关闭除 [keepId] 之外的活动标签（0.7.10），返回被关掉的 id。
+  List<String> closeOthers(String keepId) {
+    final ids = _registry.closeOthers(keepId);
+    if (ids.isNotEmpty) _changed();
+    return ids;
+  }
+
   bool archiveTab(String id) {
     final changed = _registry.archive(id);
     if (changed) _changed();

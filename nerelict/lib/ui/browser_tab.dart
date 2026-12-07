@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -10,6 +11,7 @@ import '../models/player_request.dart' show PlayerMode;
 import '../models/sniffed_media.dart';
 import '../services/ad_filter.dart';
 import '../services/home_actions.dart';
+import '../services/long_press.dart';
 import '../services/browser_session.dart';
 import '../services/app_log.dart';
 import '../services/click_sniff.dart';
@@ -271,6 +273,7 @@ class _BrowserTabState extends State<BrowserTab> {
         onClickEvent: _onClickEvent,
         onBlank: _openBlankWindow,
         onAttach: _downloadAttachment,
+        onLongPress: _showLongPressMenu,
       ),
     );
     _state.browserHost.register(_session);
@@ -364,7 +367,10 @@ class _BrowserTabState extends State<BrowserTab> {
 
   Future<void> _inject() async {
     final capture = context.read<SettingsState>().clickCapture;
-    await _session.inject(clickCapture: capture);
+    await _session.inject(
+      clickCapture: capture,
+      longPress: context.read<SettingsState>().longPressMenu,
+    );
     // 换页会丢掉上一页的守卫：播放器还开着就补挂一次
     if (_popupGuardOn) {
       try {
@@ -545,6 +551,7 @@ class _BrowserTabState extends State<BrowserTab> {
         break;
       case ClickEventType.blank:
       case ClickEventType.attach:
+      case ClickEventType.longpress:
         // 这两种在 session 里就被分走了（开窗 / 下载），不会进状态机
         break;
       case ClickEventType.shield:
@@ -1487,6 +1494,90 @@ class _BrowserTabState extends State<BrowserTab> {
     _state.startDownload(url: url, title: name, referer: _currentUrl);
     logD('Download', 'attachment $name $url');
     _toast('已加入下载：$name');
+  }
+
+  /// 长按链接 / 图片的菜单（0.7.10）。
+  ///
+  /// 用 Flutter 底部弹层而不是网页里的浮层：不受页面 CSS 与层级影响，
+  /// 也和嗅探抽屉、分组弹层是同一套语言。
+  /// 菜单只在命中 `a[href]` / `img` 时才弹——长按文字由 JS 侧放行，
+  /// 走 WebView 原生的选择行为（第 0 步探针的结论）。
+  Future<void> _showLongPressMenu(LongPressEvent event) async {
+    if (!mounted) return;
+    final p = paletteOf(context);
+    final isLink = event.isLink;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: p.surface,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            // 标题行：让人知道长按的是哪个对象
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    event.displayLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: p.text,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    event.url,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: p.textFaint),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: p.border),
+            ListTile(
+              leading: Icon(Icons.open_in_new, size: 20, color: p.accent),
+              title: Text(isLink ? '新标签打开' : '新标签打开图片',
+                  style: TextStyle(fontSize: 14, color: p.text)),
+              onTap: () => Navigator.of(ctx).pop('open'),
+            ),
+            ListTile(
+              leading: Icon(Icons.copy_outlined, size: 20, color: p.accent),
+              title: Text(isLink ? '复制链接' : '复制图片地址',
+                  style: TextStyle(fontSize: 14, color: p.text)),
+              onTap: () => Navigator.of(ctx).pop('copy'),
+            ),
+            ListTile(
+              leading: Icon(Icons.download_outlined, size: 20, color: p.accent),
+              title: Text('下载',
+                  style: TextStyle(fontSize: 14, color: p.text)),
+              onTap: () => Navigator.of(ctx).pop('download'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'open':
+        // 走既有开窗路径：满额、复用已有标签等规则都已经在那儿了
+        _openBlankWindow(event.url);
+        break;
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: event.url));
+        if (mounted) _toast('已复制到剪贴板');
+        break;
+      case 'download':
+        _downloadAttachment(event.url, event.text);
+        break;
+    }
   }
 
   Future<void> _openWindows() => _pushWindows(_currentUrl);
