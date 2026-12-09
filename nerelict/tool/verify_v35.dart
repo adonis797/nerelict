@@ -218,7 +218,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.0+52'), 'pubspec 基础版本为 0.8.0 / code 52');
+  check(pubspec.contains('version: 0.8.1+53'), 'pubspec 基础版本为 0.8.1 / code 53');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.0'"), '设置页版本为 0.8.0');
+  check(settingsFile.contains("appVersion = '0.8.1'"), '设置页版本为 0.8.1');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -531,7 +531,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 51;
+  const int publishedVersionCode = 52;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -542,7 +542,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.0', '当前展示版本为 0.8.0');
+  check(semver == '0.8.1', '当前展示版本为 0.8.1');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1823,13 +1823,15 @@ void main() {
       '切标签时暂停离开的那个标签的网页媒体');
 
   // 返回：0.6.1 是「≥2 个窗口要确认」，0.7.0 改成「离开不关标签，只有全部关闭才确认」
-  check(windowsUi.contains('PopScope') &&
-      windowsUi.contains('onPopInvokedWithResult: (didPop, _)'),
-      '标签页接管系统返回');
-  // 0.8.0：系统返回仍走统一优先级；左上角的「回到浏览器」箭头已删
-  check(windowsUi.contains('unawaited(_handleTabsBack())') &&
+  // 0.8.1：标签页不再自挂 PopScope（同一路由两个 PopScope 会把一次返回各处理一遍），
+  // 改为向 AppState 登记拦截器，由根路由统一调度
+  check(!windowsUi.contains('onPopInvokedWithResult') &&
+      windowsUi.contains('addBackInterceptor(_handlePageBack)') &&
+      windowsUi.contains('removeBackInterceptor(_handlePageBack)'),
+      '标签页用返回拦截器接管页面层返回（登记与注销成对）');
+  check(windowsUi.contains('resolvePageBack(') &&
       !windowsUi.contains("tooltip: '回到浏览器（标签保留）'"),
-      '系统返回走统一优先级，左上角返回箭头已删');
+      '页面层返回走 back_router 判定，左上角返回箭头已删');
   check(windowsUi.contains('_confirmCloseAll') &&
       windowsUi.contains('将关闭') &&
       windowsUi.contains('页面与进度不会保留'),
@@ -1918,9 +1920,10 @@ void main() {
       '标签页不再自建 WindowsState');
   check(tabs070.contains('if (_windows.count == 0)'),
       '进入标签页时只在没有标签时才新建（不每次多开一个）');
-  check(tabs070.contains('Future<void> _leaveTabs()') &&
+  // 0.8.1：`_leaveTabs` 随 0.8.0 的「标签页入口」一起退役，根路由只收起总览
+  check(tabs070.contains('void _closeGrid()') &&
       !tabs070.contains('关闭全部 \$count 个标签？'),
-      '离开标签页不关标签');
+      '返回只收起总览，不关标签');
 
   // 标签页按 Chrome 重排
   check(grid070.contains('class TabGridView') &&
@@ -2249,20 +2252,21 @@ void main() {
       hb.indexOf('setPlayerMode') > pageIdx,
       '全屏不再只缩成浮层：一次关干净，不用按第二下');
 
-  final hbT = bodyOf(tabs049, 'Future<bool> _handleTabsBack()');
-  final closeT = hbT.indexOf('app.closePlayer()');
-  final backT = hbT.indexOf('await controller.canGoBack()');
-  check(closeT > 0 && backT > 0 && closeT < backT,
-      '返回同样先关播放器，再问网页能不能后退');
+  // 0.8.1：播放器归壳层（main.dart 的 resolveShellBack），页面层只管
+  // 总览 / 网页后退 / 回首页——两段顺序写在 back_router.dart 的两个纯函数里
+  final hbT = bodyOf(tabs049, 'Future<bool> _handlePageBack()');
+  check(!hbT.contains('closePlayer()'),
+      '页面层不再自己关播放器（顺序交给壳层，避免两边各关一次）');
+  check(hbT.contains('resolvePageBack(') &&
+      hbT.contains('gridShown: _showGrid'),
+      '页面层返回由 back_router 判定');
 
   // 问题 1：标签页不再无条件离开
-  check(tabs049.contains('Future<bool> _handleTabsBack()') &&
-      tabs049.contains('unawaited(_handleTabsBack());'),
-      '系统返回走统一优先级');
-  check(!tabs049.contains('unawaited(_leaveTabs());') ||
-      tabs049.lastIndexOf('unawaited(_leaveTabs());') <
-          tabs049.indexOf('unawaited(_handleTabsBack());'),
-      'PopScope 不再无条件走 _leaveTabs');
+  check(tabs049.contains('Future<bool> _handlePageBack()') &&
+      tabs049.contains('addBackInterceptor(_handlePageBack)'),
+      '系统返回走统一优先级（登记拦截器，不自挂 PopScope）');
+  check(!tabs049.contains('unawaited(_leaveTabs());'),
+      '返回不再无条件走 _leaveTabs');
   check(hbT.contains('await controller.goBack()'),
       '能后退就退一页，而不是把标签页关掉');
 
@@ -2283,13 +2287,13 @@ void main() {
       '标签页回首页时一并收播放器');
 
   // 退无可退时不要和「关播放器」抢：交回上层处理
-  final sb = bodyOf(tabs049, 'Future<bool> _handleTabsBack()');
+  final sb = bodyOf(tabs049, 'Future<bool> _handlePageBack()', 2600);
   check(sb.contains('await controller.canGoBack()') &&
       sb.contains('await controller.goBack()'),
-      '网页还能后退就退页，退到底才离开');
-  check(sb.contains('app.closePlayer()') &&
-      sb.indexOf('app.closePlayer()') < sb.indexOf('await controller.canGoBack()'),
-      '返回时先关播放器（与 HomeScreen 同一顺序）');
+      '网页还能后退就退页，退到底才回首页');
+  check(sb.contains('PageBack.notHandled') &&
+      sb.contains('return false'),
+      '停在首页时交回壳层走退出流程');
 
   stdout.writeln('=== 50. 0.7.6 标签页切标签必须重建 ===');
   final tabs076 = read('lib/ui/browser_windows_page.dart');
@@ -2328,21 +2332,24 @@ void main() {
   // 点「标签页」按钮就该看到总览：默认落在当前页等于「点了没反应」
   // 0.8.0：_showGrid 初值由参数决定——标签页入口先看总览，根路由直接看页面
   check(tabs078.contains('late bool _showGrid = widget.showGridInitially;') &&
-      tabs078.contains('this.showGridInitially = true'),
-      '标签页入口先看总览，根路由直接看页面');
-  check(tabs078.contains('if (_showGrid) {') &&
-      tabs078.contains('if (widget.onExit == null) return false;'),
-      '总览态按返回：标签页入口离开，根路由交给「再按退出」');
+      tabs078.contains('this.showGridInitially = false'),
+      '总览初值由参数决定（根路由直接看页面）');
+  check(tabs078.contains('gridShown: _showGrid') &&
+      tabs078.contains('PageBack.closeGrid') &&
+      !tabs078.contains('widget.onExit'),
+      '总览态按返回：收起总览回到当前标签（总览不进返回栈）');
   check(tabs078.contains('onNew: () {'),
       '总览里能新建标签');
 
   // 小窗（mini）不抢返回：先退网页，退无可退才收窗
-  check(main078.contains('state.playerMode != PlayerMode.mini'),
-      '主界面的返回对小窗让路');
+  check(main078.contains('playerIsMini: state.playerMode == PlayerMode.mini') &&
+      main078.contains('ShellBack.closeMini'),
+      '主界面的返回对小窗让路（判定在 back_router）');
   check(main078.contains('close mini player after page back'),
       '网页退无可退才关小窗');
-  check(tabs078.contains('app.playerMode != PlayerMode.mini'),
-      '标签页里的返回对小窗同样让路');
+  check(read('lib/services/back_router.dart').contains('playerIsMini') &&
+      !tabs078.contains('app.playerMode'),
+      '小窗让路收口在壳层（页面层不再判播放器形态）');
 
   stdout.writeln('=== 51b. 0.7.9 输入与退路 ===');
   final suggest079 = read('lib/services/url_suggest.dart');
@@ -2427,9 +2434,9 @@ void main() {
   check(seg79('void _closeWindow(').contains('rememberClosed'),
       '单个关闭入最近关闭');
 
-  // 三套 ⋮ 菜单都要有入口：页面里两套 + 总览顶栏一套
-  check(tabs079.contains("value: 'closed'"),
-      '页面菜单（主页顶栏 / 地址栏）有最近关闭');
+  // 0.8.1：最近关闭只在切换器 ⋮ 里（页面 ⋮ 归位成「这一页」的四项）
+  check(!tabs079.contains("value: 'closed'"),
+      '页面 ⋮ 不再放最近关闭（归切换器）');
   check(read('lib/ui/tab_grid.dart').contains("value: 'closed'"),
       '总览顶栏也有最近关闭（0.7.8 起进标签页先看总览，只在页面里加等于看不到）');
   check(read('lib/ui/tab_grid.dart').contains('closedTabCount'),
@@ -2509,9 +2516,11 @@ void main() {
       '注册表有 closeOthers');
   check(reg710.contains('where((w) => w.id != keepId && !w.isArchived)'),
       'closeOthers 只关活动标签，归档区不动');
+  // 0.8.1：这三项归切换器（0.8.0 §12 已定），页面 ⋮ 只留这一页的事
   check(tabs710.contains('_confirmCloseOthers') &&
-      tabs710.contains('关闭其他标签'),
-      '页面有「关闭其他标签」');
+      !tabs710.contains("child: const Text('关闭其他标签')") &&
+      !tabs710.contains("value: 'close_all'"),
+      '页面 ⋮ 不再放「关闭其他 / 关闭全部」（归切换器）');
   check(grid710.contains("value: 'close_others'"),
       '总览顶栏也有「关闭其他标签」');
   check(tabs710.contains('「最近关闭」最多保留') &&
@@ -2600,6 +2609,101 @@ void main() {
   // 文档
   check(readme080.contains('主界面就是标签'), 'README 写明 0.8.0 的目标');
   check(readme080.contains('底部工具条整段删除'), 'README 写明底栏删除');
+
+  stdout.writeln('=== 54. 0.8.1 返回只算一次、切换器不拆页面 ===');
+  final router081 = read('lib/services/back_router.dart');
+  final tabs081 = read('lib/ui/browser_windows_page.dart');
+  final main081 = read('lib/main.dart');
+  final grid081 = read('lib/ui/tab_grid.dart');
+  final readme081 = read('README.md');
+  final agents081 = read('../AGENTS.md');
+
+  // 判定表本身
+  check(router081.contains('enum ShellBack') &&
+      router081.contains('ShellBack resolveShellBack('),
+      '壳层判定（播放器 / 页面层 / 小窗 / 退出）在 back_router');
+  check(router081.contains('enum PageBack') &&
+      router081.contains('PageBack resolvePageBack('),
+      '页面层判定（总览 / 后退 / 回首页）在 back_router');
+  check(router081.contains('if (hasPlayer && !playerIsMini) return ShellBack.closePlayer;') &&
+      router081.contains('if (!pageTried) return ShellBack.askPage;') &&
+      router081.contains('if (hasPlayer) return ShellBack.closeMini;'),
+      '壳层顺序：播放器 → 页面层 → 小窗 → 退出');
+  check(router081.contains('if (gridShown) return PageBack.closeGrid;') &&
+      router081.contains('if (!hasPage) return PageBack.notHandled;') &&
+      router081.contains('if (canGoBack) return PageBack.backInPage;') &&
+      router081.contains('return PageBack.goHome;'),
+      '页面层顺序：收总览 → 后退 → 回首页 → 交回壳层');
+
+  // 同一路由只能有一个 PopScope
+  check(!tabs081.contains('onPopInvokedWithResult'),
+      '标签宿主不再自挂 PopScope（同一路由两个会被各处理一次）');
+  check(tabs081.contains('addBackInterceptor(_handlePageBack)') &&
+      tabs081.contains('removeBackInterceptor(_handlePageBack)'),
+      '拦截器登记与注销成对');
+  check(!tabs081.contains('Future<bool> _handleTabsBack()') &&
+      tabs081.contains('Future<bool> _handlePageBack()'),
+      '旧的多入口返回处理已并入 _handlePageBack');
+  check(main081.contains('resolveShellBack(') &&
+      main081.indexOf('resolveShellBack(') <
+          main081.indexOf('await state.handleBack()'),
+      '根路由先问壳层，再问页面层');
+
+  // 切换器盖在页面上，不再替换 body
+  check(tabs081.contains('body: Stack(') &&
+      !tabs081.contains('body: _showGrid'),
+      'body 是 Stack，不再是 _showGrid 三元');
+  check(tabs081.contains('if (_showGrid)') &&
+      tabs081.contains('Positioned.fill(') &&
+      tabs081.contains('IndexedStack('),
+      '总览用 Positioned.fill 盖在 IndexedStack 上');
+  final openGrid081 = () {
+    final i = tabs081.indexOf('Future<void> _openGrid()');
+    return i < 0 ? '' : tabs081.substring(i, (i + 520).clamp(0, tabs081.length));
+  }();
+  check(openGrid081.contains('_pauseWindowMedia(id)'),
+      '进总览时暂停当前标签的网页媒体（页面不卸载了，不停就会继续响）');
+  check(tabs081.contains('void _closeGrid()') &&
+      !tabs081.contains('Future<void> _leaveTabs()'),
+      '收起总览是独立动作，_leaveTabs 已删');
+
+  // 菜单归位
+  check(tabs081.contains("value: 'downloads'") &&
+      tabs081.contains("value: 'history'") &&
+      tabs081.contains("value: 'favorite'") &&
+      tabs081.contains("value: 'close'"),
+      '页面 ⋮ 只有下载任务 / 历史记录 / 收藏本页 / 关闭当前标签');
+  check(!tabs081.contains("value: 'close_others'") &&
+      !tabs081.contains("value: 'close_all'") &&
+      !tabs081.contains("value: 'closed'"),
+      '最近关闭 / 关闭其他 / 关闭全部只在切换器 ⋮');
+  check(!tabs081.contains("Text('回到浏览器')") &&
+      !grid081.contains('onExit') &&
+      !grid081.contains("Text('回到浏览器')"),
+      '「回到浏览器」菜单项与参数已删（根路由下点了没反应）');
+
+  // 死代码
+  check(!tabs081.contains('class BrowserWindowsPage') &&
+      !tabs081.contains('widget.onExit') &&
+      !tabs081.contains('_BrowserWindowsView(\n        initialUrl'),
+      'BrowserWindowsPage / 入口 initialUrl / onExit 已删');
+
+  // 0.8.0 拆主界面时弄丢的 UA 采纳（0.8.1 补回）
+  check(tabs081.contains('_adoptWebViewUserAgent') &&
+      tabs081.contains('UserAgent.adopt(') &&
+      tabs081.contains('controller.getUserAgent()'),
+      'WebView 建好后把真实 UA 交给下载器与代理');
+
+  // 文档
+  check(readme081.contains('v0.8.1') && readme081.contains('返回只算一次'),
+      'README 版本历史写了 0.8.1');
+  check(!readme081.contains('关掉最后一个标签则回到浏览器首页') &&
+      !readme081.contains('主界面与标签页共用一条顺序') &&
+      !readme081.contains('底部「标签」按钮旁有一个小圆点'),
+      'README 不再留 0.7.x 的标签页 / 底栏说法');
+  check(agents081.contains('返回键只有一个调度者') &&
+      agents081.contains('back_router.dart'),
+      'AGENTS 写明返回键只有一个调度者');
 
   stdout.writeln();
   if (failures.isEmpty) {

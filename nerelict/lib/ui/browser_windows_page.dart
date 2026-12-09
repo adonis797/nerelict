@@ -10,16 +10,16 @@
 ///   关闭窗口或退出页面时统一走 `_releaseController()`：先换掉导航回调，
 ///   再卸载到 `about:blank`，让页面里的媒体、定时器和请求停下来。
 ///
-/// 交互按主流手机浏览器的习惯摆：顶部一条地址栏、底部一条工具条
-/// （后退 / 前进 / 首页 / 标签 / 关闭），标签总览是整页网格（0.7.0），
-/// 不再常驻一条标签条——常驻标签条在窄屏上会挤掉地址栏，切窗口也不直观。
-/// 新建标签直接落在首页（与主界面同一张完整首页），而不是先弹一个要网址的对话框。
+/// 顶部一条地址栏 + 右上角「方框数字 + ⋮」（0.8.0 删掉底部工具条），
+/// 标签总览是盖在页面之上的整页网格，页面本身留在 `IndexedStack` 里不卸载（0.8.1）。
+/// 新建标签直接落在首页（同一张完整首页），而不是先弹一个要网址的对话框。
 ///
-/// 0.6.1 收口三件事：
-/// - 切走窗口时暂停被离开窗口里的网页媒体（`_onActiveWindowChanged` → `kPauseWebVideosJs`），
-///   不自动续播；进入标签页之前主界面同样先停声；
-/// - 系统返回 / 左上角箭头在 ≥2 个窗口时二次确认，单个窗口直接退出（`PopScope`）；
-/// - ⋮ 菜单多了「下载任务」，有任务在跑时底部「窗口」按钮带一个小圆点。
+/// 0.8.1 收口：
+/// - 不再自己挂 `PopScope`：注册成 `AppState` 的返回拦截器，由根路由统一调度
+///   （同一路由里两个 `PopScope` 会把一次返回各处理一遍）；
+/// - 总览用 `Stack` 盖在页面上而不是替换整棵 `body`，进出总览不 reload、
+///   不丢滚动与表单；进总览时暂停活动标签的网页媒体；
+/// - 删掉「回到浏览器」菜单项：根路由下没有浏览器可回，那一项点了没反应。
 library;
 
 import 'dart:async';
@@ -38,6 +38,7 @@ import '../models/closed_tab.dart';
 
 import '../services/ad_filter.dart';
 import '../services/app_log.dart';
+import '../services/back_router.dart';
 import '../services/browser_session.dart';
 import '../services/click_sniff.dart';
 import '../services/click_sniff_js.dart';
@@ -48,10 +49,10 @@ import '../services/home_actions.dart';
 import '../services/long_press.dart';
 import '../services/page_cookie_probe.dart';
 import '../services/open_external.dart';
-import '../models/player_request.dart' show PlayerMode;
 import '../services/sniff_store.dart';
 import '../services/sniffer_js.dart';
 import '../services/tab_freeze.dart';
+import '../services/user_agent.dart';
 import '../state/app_state.dart';
 import '../state/history_state.dart';
 import '../state/settings_state.dart';
@@ -71,66 +72,36 @@ import 'tab_page_view.dart';
 import 'web_favorites_page.dart';
 import 'settings_tab.dart';
 
-/// 标签页的入口（0.7.0 起就是「多标签页」）。
-///
-/// [initialUrl] 由主界面传入当前地址，进入后作为第一个标签打开；为空则直接开一个
-/// 落在首页的空白标签。**标签状态由应用级 `WindowsState` 持有**（`main.dart`），
-/// 这里不再自建 Provider——退出标签页不销毁标签，主界面随时能读到标签数与列表。
-/// 一个标签浏览器的宿主（0.8.0）。
+/// 标签浏览器的宿主（0.8.0 起全应用只有这一份）。
 ///
 /// 0.7.x 时主界面（`browser_tab.dart`）与标签页各有各的 WebView 与页面逻辑；
-/// 0.8.0 把主界面也变成标签后，两边共用这一个组件：
-/// - 主界面：[showGridInitially] 为 false，直接显示活动标签的页面；
-/// - 标签页入口：[showGridInitially] 为 true，先看总览（0.7.8 的行为）。
+/// 0.8.0 把主界面也变成标签后，两边共用这一个组件——**标签状态由应用级
+/// `WindowsState` 持有**，这里不建 Provider，也不再有「进入 / 离开标签页」的语义。
+///
+/// [showGridInitially] 为 true 时先看总览；根路由传 false，直接显示活动标签的页面。
+/// 0.8.1：返回键不再由这里挂 `PopScope`，改为向 `AppState` 登记拦截器。
 class TabBrowserHost extends StatelessWidget {
   const TabBrowserHost({
     super.key,
-    this.initialUrl,
     this.showGridInitially = false,
-    this.onExit,
   });
-
-  /// 首次进入时若一个标签都没有，用这个地址开第一个标签。
-  final String? initialUrl;
 
   /// 进来是否先看总览。
   final bool showGridInitially;
 
-  /// 根路由不需要「回到浏览器」，为 null 时菜单里没有这一项。
-  final VoidCallback? onExit;
-
   @override
   Widget build(BuildContext context) => _BrowserWindowsView(
-        initialUrl: initialUrl,
         showGridInitially: showGridInitially,
-        onExit: onExit,
       );
-}
-
-class BrowserWindowsPage extends StatelessWidget {
-  const BrowserWindowsPage({super.key, this.initialUrl});
-
-  final String? initialUrl;
-
-  @override
-  Widget build(BuildContext context) =>
-      _BrowserWindowsView(initialUrl: initialUrl);
 }
 
 class _BrowserWindowsView extends StatefulWidget {
   const _BrowserWindowsView({
-    required this.initialUrl,
-    this.showGridInitially = true,
-    this.onExit,
+    this.showGridInitially = false,
   });
 
-  final String? initialUrl;
-
-  /// 进来是否先看总览。主界面传 false（它就是页面本身）。
+  /// 进来是否先看总览。根路由传 false（它就是页面本身）。
   final bool showGridInitially;
-
-  /// 「回到浏览器」：只有标签页入口需要，根路由传 null。
-  final VoidCallback? onExit;
 
   @override
   State<_BrowserWindowsView> createState() => _BrowserWindowsViewState();
@@ -138,6 +109,9 @@ class _BrowserWindowsView extends StatefulWidget {
 
 class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   late final WindowsState _windows;
+
+  /// 应用级状态：返回拦截器的登记与注销都走它（0.8.1）。
+  late final AppState _app;
 
   /// 标签 id → controller。控制条的前进 / 后退 / 刷新按活动标签从这里取。
   final Map<String, WebViewController> _controllers =
@@ -199,10 +173,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void initState() {
     super.initState();
     _windows = context.read<WindowsState>();
+    _app = context.read<AppState>();
     // 切窗口的路径不止一条：点卡片、长按「窗口」、点「+」新建、`target=_blank`
     // 开新标签、在某个标签里导航……逐个入口加暂停都会漏（0.6.1 真机验证时
     // 「点 + 新建」就没停声）。统一收口在这里：活动窗口换了就停掉离开的那个。
     _windows.addListener(_onActiveWindowChanged);
+    // 0.8.1：返回交给根路由统一调度。这里只登记「页面层」的能力
+    // （收总览 / 退网页 / 回首页），不再自挂 `PopScope`。
+    _app.addBackInterceptor(_handlePageBack);
     // 放在首帧之后：`open()` / `openBlank()` 会 notifyListeners，
     // 不能在 build 阶段改状态
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -216,14 +194,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       // 0.7.0：标签状态在应用级，上次留下的标签还在。只有一个标签都没有时才新建——
       // 否则每次进来都多一个，旧标签的 WebView 反而被挤掉。
       if (_windows.count == 0) {
-        final url = widget.initialUrl;
-        if (url != null && url.startsWith('http')) {
-          final op = _windows.open(url);
-          if (!op.ok) _toast(op.message ?? '无法打开标签');
-        } else {
-          // 没有可接管的地址就开一个首页标签，用户进来就有地方输入
-          _newWindow();
-        }
+        // 没有可接管的地址就开一个首页标签，用户进来就有地方输入
+        _newWindow();
       } else {
         // 0.7.2 冷启动恢复：标签都还在，但只有当前那个有资格立刻建 WebView。
         // 其余的保持冻结——一进来就并发建 5 个 WebView 既慢又费内存，
@@ -437,6 +409,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void dispose() {
     _disposed = true;
     _windows.removeListener(_onActiveWindowChanged);
+    _app.removeBackInterceptor(_handlePageBack);
     // 兜底：正常路径下每个标签的 view 会先 dispose 并注销自己的 controller；
     // 万一某次卸载没走到，这里再释放一次，避免留下还在跑的 WebView。
     for (final controller in _controllers.values.toList()) {
@@ -492,66 +465,63 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 停声不在这条路径上做：活动窗口一变，[_onActiveWindowChanged] 会统一处理，
   /// 这样点卡片、点「+」、`target=_blank` 开窗都不会漏。
 
-  /// 系统返回的优先级（0.7.4）：**先关播放器 → 再回退网页 → 最后离开标签页**。
+  /// 页面层的返回（0.8.1）：总览盖着页面 → 收总览；网页还能后退 → 退一页；
+  /// 退无可退 → 回首页（标签保留）；停在首页则交回根路由走退出流程。
   ///
-  /// 与主界面 [HomeScreen._handleBack] 同一条规矩：
-  /// - 播放器压在最上层，返回第一个关掉的是它（浮层 / 全屏 / 小窗都一样）；
-  /// - 然后才退网页：还能后退就退一页，而不是把整个标签页关掉
-  ///   （以前这里无条件 `_leaveTabs()`，翻了两页按一下返回就跳回浏览器）；
-  /// - 都退完了才离开标签页，且标签保留（0.7.0 起的语义）。
-  Future<bool> _handleTabsBack() async {
+  /// 登记在 `AppState` 上而不是自挂 `PopScope`：同一路由里两个 `PopScope`
+  /// 会让框架把一次返回广播给两边，播放器与退出提示会被重复触发。
+  /// 判定本身在 `services/back_router.dart`（纯函数，可单独测）。
+  Future<bool> _handlePageBack() async {
     if (!mounted) return false;
-    // 0) 总览态（0.7.8）：返回直接离开标签页。总览盖着网页，先退网页用户也看不见，
-    //    只会「按了没反应」。根路由下已无可退，交给 HomeScreen 走「再按一次退出」。
-    if (_showGrid) {
-      if (widget.onExit == null) return false;
-      await _leaveTabs();
-      return true;
-    }
-    // 1) 播放器：小窗（mini）不抢返回，与 main.dart 的顺序保持一致
-    final app = context.read<AppState>();
-    if (app.player != null && app.playerMode != PlayerMode.mini) {
-      app.closePlayer();
-      return true;
-    }
-    // 2) 网页历史：只在当前标签已经加载过网址时才算
     final active = _windows.active;
-    if (active != null && !active.isHome) {
-      final controller = _controllers[active.id];
+    final activeId = active?.id;
+    final hasPage = activeId != null && active!.isHome == false;
+    bool canGoBack = false;
+    if (hasPage) {
+      final controller = _controllers[activeId];
       if (controller != null) {
         try {
-          if (await controller.canGoBack()) {
-            await controller.goBack();
-            await _refreshNav(active.id, controller);
-            return true;
-          }
+          canGoBack = await controller.canGoBack();
         } catch (_) {}
       }
     }
-    // 3) 退完了：离开标签页（标签保留）。根路由下是退回总览。
-    await _leaveTabs();
-    return true;
+    final action = resolvePageBack(
+      gridShown: _showGrid,
+      hasPage: hasPage,
+      canGoBack: canGoBack,
+    );
+    switch (action) {
+      case PageBack.closeGrid:
+        _closeGrid();
+        return true;
+      case PageBack.backInPage:
+        final id = activeId;
+        if (id == null) return false;
+        final controller = _controllers[id];
+        if (controller == null) return false;
+        try {
+          await controller.goBack();
+          await _refreshNav(id, controller);
+        } catch (_) {
+          return false;
+        }
+        return true;
+      case PageBack.goHome:
+        final id = activeId;
+        if (id == null) return false;
+        await _captureThumbnail(id);
+        if (!mounted) return true;
+        _goHomeActive();
+        return true;
+      case PageBack.notHandled:
+        return false;
+    }
   }
 
-  /// 离开标签页（0.8.0：根路由与标签页入口两种语义）。
-  ///
-  /// 0.7.0 起标签状态在应用级，退出标签页**不关标签**——它们还在。
-  /// 离开前先给当前标签截一张快照，总览卡片才有图可看。
-  ///
-  /// 作为根路由时（[widget.onExit] 为 null）没有「浏览器」可回：
-  /// 退到总览，再按一次由 `HomeScreen` 走「再按一次退出」。
-  Future<void> _leaveTabs() async {
-    if (!mounted) return;
-    final id = _windows.activeId;
-    if (id != null) await _captureThumbnail(id);
-    if (!mounted) return;
-    final exit = widget.onExit;
-    if (exit != null) {
-      exit();
-      return;
-    }
-    // 根路由：退回总览
-    if (mounted) setState(() => _showGrid = true);
+  /// 收起总览：直接回到当前标签的页面，不 reload（0.8.1）。
+  void _closeGrid() {
+    if (!_showGrid) return;
+    if (mounted) setState(() => _showGrid = false);
   }
 
   /// 「关闭全部标签」：这是真的关，二次确认。
@@ -579,12 +549,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     if (ok != true || !mounted) return;
     _closeAllTabs();
     // 0.8.0：根路由下不能 pop（会把整个页面弹掉，界面变黑）；
-    // 「标签数恒 ≥1」保证还剩一个首页标签可画。标签页入口才回浏览器。
-    if (widget.onExit != null) {
-      widget.onExit!();
-    } else if (mounted) {
-      setState(() => _showGrid = false);
-    }
+    // 「标签数恒 ≥1」保证还剩一个首页标签可画，这里只负责收起总览。
+    _closeGrid();
   }
 
   /// 关掉全部标签：逐个释放 WebView 与缩略图。
@@ -798,82 +764,37 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
             .clamp(0, children.isEmpty ? 0 : children.length - 1);
     final showHome = active != null && active.isHome;
 
-    return PopScope(
-      // 系统返回先问网页能不能后退（0.7.4 修）：能退就退一页，
-      // 退无可退才离开标签页。以前这里无条件 `_leaveTabs()`，
-      // 在标签里翻了两页按一下返回就直接跳回浏览器，用户以为「回退坏了」。
-      // 命令式 `pop()` 仍会触发回调（`didPop == true`），那里直接放行。
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        unawaited(_handleTabsBack());
-      },
-      child: Scaffold(
-        backgroundColor: p.bg,
-        // 标签页总览是整页（Chrome 的形态），不是底部弹窗：WebView 留在 IndexedStack
-        // 里不被销毁，切回某个标签时页面与滚动位置都还在。
-        body: _showGrid
-            ? TabGridView(
-                tabs: windows,
-                activeId: state.activeId,
-                thumbnails: _thumbnails,
-                sniffCounts: <String, int>{
-                  for (final entry in _sessions.entries)
-                    entry.key: entry.value.store.count,
-                },
-                onOpen: _openTab,
-                onClose: _closeWindow,
-                onNew: () {
-                  setState(() => _showGrid = false);
-                  _newWindow();
-                },
-                onCloseAll: _confirmCloseAll,
-                onOpenDownloads: _openDownloadTasks,
-                onExit: _leaveTabs,
-                // 0.7.3：分组与归档
-                groups: state.groups,
-                archived: state.archivedWindows,
-                autoArchive: context.read<SettingsState>().autoArchiveTabs,
-                onToggleAutoArchive: (enabled) =>
-                    context.read<SettingsState>().setAutoArchiveTabs(enabled),
-                onAddGroup: (name) => state.addGroup(name).id,
-                onRenameGroup: state.renameGroup,
-                onDeleteGroup: state.deleteGroup,
-                onCloseGroup: _closeGroup,
-                onSetGroup: state.moveToGroup,
-                onArchive: (id) => _archiveTab(id),
-                onUnarchive: (id) {
-                  state.unarchiveTab(id);
-                  _openTab(id);
-                },
-                onRestoreArchived: _restoreAllArchived,
-                onDeleteArchived: _deleteAllArchived,
-                // 0.7.9：总览是「进标签页」看到的默认视图，最近关闭入口必须在这里
-                onShowClosedTabs: _showClosedTabs,
-                closedTabCount: state.closedTabs.length,
-                onCloseOthers: _confirmCloseOthers,
-              )
-            : SafeArea(
-          bottom: false,
-          child: Column(
-            children: <Widget>[
-              // 0.7.4：标签停在首页时**不显示地址栏**——新标签就是一张主页，
-              // 与 Chrome / 夸克一致；只有真正打开了网址才切成「地址栏在顶部」的形态。
-              if (showHome)
-                _buildHomeTopBar(p, active)
-              else ...<Widget>[
-                _buildAddressBar(p, active),
-                SizedBox(
-                  height: 1.6,
-                  child: NeonProgressBar(
-                    value: active?.loading == true
-                        ? (active!.progress <= 0 ? null : active.progress)
-                        : 1.0,
-                    visible: active?.loading == true,
+    return Scaffold(
+      backgroundColor: p.bg,
+      // 0.8.1：总览用 Stack **盖在**页面上，而不是把整棵 `body` 换掉。
+      // 之前是 `_showGrid ? grid : page` 三元——进一次总览就把活着的
+      // `BrowserWindowView` 全部下树，回到页面上必然 reload，滚动 / 表单 /
+      // 播放进度全丢（0.7.8 与缩略图专题都以「不销毁」为前提）。
+      // 网格自己是不透明底色（`tab_grid.dart` 的 `Container(color: p.bg)`），
+      // 触摸也不会漏到下面的 WebView。
+      body: Stack(
+        children: <Widget>[
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: <Widget>[
+                // 0.7.4：标签停在首页时**不显示地址栏**——新标签就是一张主页，
+                // 与 Chrome / 夸克一致；只有真正打开了网址才切成「地址栏在顶部」的形态。
+                if (showHome)
+                  _buildHomeTopBar(p, active)
+                else ...<Widget>[
+                  _buildAddressBar(p, active),
+                  SizedBox(
+                    height: 1.6,
+                    child: NeonProgressBar(
+                      value: active?.loading == true
+                          ? (active!.progress <= 0 ? null : active.progress)
+                          : 1.0,
+                      visible: active?.loading == true,
+                    ),
                   ),
-                ),
-              ],
-              Expanded(
+                ],
+                Expanded(
                 child: Stack(
                   children: <Widget>[
                     if (children.isEmpty)
@@ -907,9 +828,53 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
               ),
               // 0.8.0：底部工具条整段删除。后退交给系统返回；
               // 前进不做（Chrome Android 也没有）；标签入口在右上角。
-            ],
+              ],
+            ),
           ),
-        ),
+          // 总览盖在页面上：页面留在树上，进出总览不 reload（0.8.1）。
+          if (_showGrid)
+            Positioned.fill(
+              child: TabGridView(
+                tabs: windows,
+                activeId: state.activeId,
+                thumbnails: _thumbnails,
+                sniffCounts: <String, int>{
+                  for (final entry in _sessions.entries)
+                    entry.key: entry.value.store.count,
+                },
+                onOpen: _openTab,
+                onClose: _closeWindow,
+                onNew: () {
+                  _closeGrid();
+                  _newWindow();
+                },
+                onCloseAll: _confirmCloseAll,
+                onOpenDownloads: _openDownloadTasks,
+                // 0.7.3：分组与归档
+                groups: state.groups,
+                archived: state.archivedWindows,
+                autoArchive: context.read<SettingsState>().autoArchiveTabs,
+                onToggleAutoArchive: (enabled) =>
+                    context.read<SettingsState>().setAutoArchiveTabs(enabled),
+                onAddGroup: (name) => state.addGroup(name).id,
+                onRenameGroup: state.renameGroup,
+                onDeleteGroup: state.deleteGroup,
+                onCloseGroup: _closeGroup,
+                onSetGroup: state.moveToGroup,
+                onArchive: (id) => _archiveTab(id),
+                onUnarchive: (id) {
+                  state.unarchiveTab(id);
+                  _openTab(id);
+                },
+                onRestoreArchived: _restoreAllArchived,
+                onDeleteArchived: _deleteAllArchived,
+                // 0.7.9：最近关闭入口在这里；页面 ⋮ 已不重复放一份（0.8.1）
+                onShowClosedTabs: _showClosedTabs,
+                closedTabCount: state.closedTabs.length,
+                onCloseOthers: _confirmCloseOthers,
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -958,10 +923,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     );
   }
 
-  /// 右上角的 ⋮：两种形态共用一份。
+  /// 右上角的 ⋮：两种形态共用一份，只管「这一页」的事（0.8.1）。
   ///
-  /// 首页形态下「收藏本页」置灰（没有网址可收藏）；「回到浏览器」只在
-  /// 标签页入口才有——根路由下没有「浏览器」可回。
+  /// 归位：页面只留下载任务 / 历史记录 / 收藏本页 / 关闭当前标签；
+  /// 最近关闭、关闭其他、关闭全部属于标签管理，只在切换器 ⋮ 里出现
+  /// （0.8.0 §12 已定，只是代码当时没跟上）。首页形态下「收藏本页」置灰。
   Widget _buildMoreMenu(AppPalette p, BrowserWindow? active) {
     final state = context.read<WindowsState>();
     return PopupMenuButton<String>(
@@ -978,20 +944,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           case 'close':
             if (active != null) _closeWindow(active.id);
             break;
-          case 'close_others':
-            _confirmCloseOthers();
-            break;
-          case 'close_all':
-            _confirmCloseAll();
-            break;
           case 'favorite':
             _toggleFavorite();
-            break;
-          case 'closed':
-            _showClosedTabs();
-            break;
-          case 'exit':
-            _leaveTabs();
             break;
         }
       },
@@ -1005,20 +959,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           enabled: active != null && !active.isHome,
           child: Text(_favoriteLabel),
         ),
-        const PopupMenuItem<String>(value: 'closed', child: Text('最近关闭')),
-        // 0.7.10：只留当前标签；归档区不动
+        // 0.8.1：关掉当前标签（标签数恒 ≥1，关掉最后一个是自动补首页标签）
         PopupMenuItem<String>(
-          value: 'close_others',
-          enabled: active != null && state.windows.length > 1,
-          child: const Text('关闭其他标签'),
+          value: 'close',
+          enabled: active != null && state.count > 1,
+          child: const Text('关闭当前标签'),
         ),
-        const PopupMenuItem<String>(
-            value: 'close_all', child: Text('关闭全部标签')),
-        if (active != null && !active.isHome)
-          const PopupMenuItem<String>(
-              value: 'close', child: Text('关闭当前标签')),
-        if (widget.onExit != null)
-          const PopupMenuItem<String>(value: 'exit', child: Text('回到浏览器')),
       ],
     );
   }
@@ -1408,9 +1354,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _windows.close(id);
     // 关掉当前标签会换一个活动标签：自己重建一次（见 _onActiveWindowChanged 的说明）
     if (mounted) setState(() {});
-    // 0.8.0：根路由下不能 pop（标签数恒 ≥1，总有页面可画）；
-    // 标签页入口才在最后一个标签关掉时回到浏览器。
-    if (widget.onExit != null) widget.onExit!();
+    // 0.8.0：根路由下不能 pop（标签数恒 ≥1，总有页面可画）。
   }
 
 
@@ -1445,7 +1389,6 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     // 整组关掉可能把活动标签换走：自己重建一次
     if (mounted) setState(() {});
     // 0.8.0：根路由不能 pop（标签数恒 ≥1）
-    if (widget.onExit != null) widget.onExit!();
   }
 
   /// 收进归档：先记一张缩略图（归档区的卡片要用），再归档。
@@ -1499,10 +1442,18 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   bool _freezing = false;
 
   /// 打开标签页总览。先给当前标签截一张快照，卡片才有图可看。
+  ///
+  /// 0.8.1：进总览时暂停活动标签的网页媒体。页面现在留在树上（不再卸载），
+  /// 不停声就会「看着标签列表，后台还在放」；退出总览不自动续播，与 0.6.1 一致。
   Future<void> _openGrid() async {
     final id = _windows.activeId;
-    if (id != null) await _captureThumbnail(id);
+    if (id != null) {
+      _pauseWindowMedia(id);
+      await _captureThumbnail(id);
+    }
     if (!mounted) return;
+    // 总览盖上来以后地址栏仍然在树上：先收键盘，否则输入框被盖住、键盘还举着
+    _urlFocus.unfocus();
     setState(() => _showGrid = true);
   }
 
@@ -1853,7 +1804,20 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       platform.setMediaPlaybackRequiresUserGesture(false);
       platform.setAllowFileAccess(false);
     }
+    // 0.8.1：把 WebView 的真实 UA 交给下载器与播放代理（0.8.0 拆主界面时弄丢了）。
+    // 源站是按 WebView 的 UA 发地址的，下载器拿兜底 UA 去取等于「同一个地址、另一个
+    // 客户端」，不少 CDN 直接 403——这就是 0.4.4「能播不能下」的根因，别再丢第二次。
+    unawaited(_adoptWebViewUserAgent(controller));
     return controller;
+  }
+
+  /// 采纳 WebView 的 UA（`UserAgent.adopt` 只接受看起来像浏览器的值）。
+  Future<void> _adoptWebViewUserAgent(WebViewController controller) async {
+    try {
+      final ua = await controller.getUserAgent();
+      UserAgent.adopt(ua);
+      logD('Web', 'adopt UA ${UserAgent.current.length} chars');
+    } catch (_) {}
   }
 
   /// 轻提示统一走 AppState（与本页父级同一个出口）。

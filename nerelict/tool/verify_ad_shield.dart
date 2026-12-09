@@ -68,14 +68,18 @@ void main() {
       'window.open 只在播放中或点在视频容器时拦');
   // WebView 侧没有 onCreateWindow，放行原生 window.open 也开不出窗口，
   // 所以 http(s) 一律降级成同页跳转，非 http 才交回原生。
-  check(js.contains('location.href = target'), 'http(s) 降级成同页跳转');
+  // 0.6.0 起 http(s) 不再同页跳转：post 'blank' 交给 App 开新标签
+  check(js.contains("post({ t: 'blank'") && js.contains("label: 'window.open'"),
+      'http(s) 交给 App 开新标签（不再同页跳转）');
   check(js.contains('ssOpen.apply(window, arguments)'),
       '非 http(s) 仍交回原生 window.open');
   check(js.contains('window.__ssOpenWrapped'), '只包一次，重复注入不会套娃');
   check(js.contains('blockClickUntil'),
       '只拦截「刚清掉遮挡层」的那一次点击');
-  check(js.split('preventDefault(').length - 1 == 2,
-      '只有遮挡层当次点击与 target=_blank 接管会 preventDefault');
+  // 0.8.1：统计口径改为「整支脚本里显式 preventDefault 的数量是常数」，
+  // 注释里也出现了这个词，所以按出现次数断言，防止有人随手多加一处
+  check(js.split('preventDefault(').length - 1 == 3,
+      '只有遮挡层当次点击 / target=_blank 接管这类出口会 preventDefault');
 
   stdout.writeln();
   stdout.writeln('=== 4. Dart 侧解析 ===');
@@ -90,14 +94,17 @@ void main() {
   final unknown = ClickSniffEvent.parse('{"t":"whatever"}');
   check(unknown == null, '未知类型仍然被丢弃');
 
-  final appState = read('lib/state/app_state.dart');
+  // 0.8.0 起资源聚合从 AppState 下沉到各标签的 SniffStore
+  final store = read('lib/services/sniff_store.dart');
   check(
-      appState.contains('case ClickEventType.shield:') &&
-          appState.contains('不参与资源聚合'),
+      store.contains('case ClickEventType.shield:') &&
+          store.contains('不参与资源聚合'),
       'shield 不进入资源聚合');
-  final browser = read('lib/ui/browser_tab.dart');
+  final browser = read('lib/ui/browser_windows_page.dart');
   check(browser.contains('已移除播放器上的广告遮挡层'), '自动命中后提示一次');
-  check(browser.contains("'清理页面遮挡层'"), '菜单提供手动清理');
+  // 0.8.0 合并时「清理页面遮挡层」菜单项消失；能力还在——手动嗅探会顺带补扫一次，
+  // 把当前页面所有符合特征的遮挡层一次性关掉（0.8.1 只把断言挪到真实入口）
+  check(browser.contains('kClickSniffScanJs'), '手动嗅探会顺带清理遮挡层');
   check(browser.contains('_shieldNotified'), '提示每页只弹一次');
 
   stdout.writeln();

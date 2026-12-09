@@ -30,7 +30,7 @@ String read(String path) => File(path).readAsStringSync();
 
 void main() {
   final player = read('lib/ui/player_page.dart');
-  final browser = read('lib/ui/browser_tab.dart');
+  final browser = read('lib/ui/browser_windows_page.dart');
   final settings = read('lib/state/settings_state.dart');
 
   stdout.writeln('=== 1. 触控目标 ===');
@@ -94,11 +94,11 @@ void main() {
 
   check(browser.contains("import '../services/playback_guard_js.dart';"),
       '浏览器页引入守卫脚本');
-  check(browser.contains('_state.addListener(_syncPopupGuard)'),
+  check(browser.contains('_app.addListener(_syncPopupGuard)'),
       '监听播放器开关');
-  check(browser.contains('_state.removeListener(_syncPopupGuard)'),
+  check(browser.contains('_app.removeListener(_syncPopupGuard)'),
       '销毁时注销监听');
-  check(browser.contains('_state.player != null && settings.playerBlockPagePopups'),
+  check(browser.contains('_app.player != null && settings.playerBlockPagePopups'),
       '仅播放中且开关打开时接管');
   check(
       browser.contains('final js = want ? kPlaybackGuardJs : kPlaybackGuardRestoreJs;'),
