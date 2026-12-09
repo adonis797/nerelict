@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/player_request.dart' show PlayerMode;
 import 'services/app_log.dart';
+import 'services/back_router.dart';
 import 'services/download_notify.dart';
 import 'services/screen_awake.dart';
 import 'state/app_state.dart';
@@ -592,34 +593,53 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _handleBack(AppState state) async {
-    // 返回顺序：面板 / 全屏播放器 → 网页后退 → 回首页 → 再按退出。
-    //
-    // 播放器压在最上层，用户按返回想关掉的第一个东西就是它；以前全屏时会先退回浮层，
-    // 等于按一下只缩了个形态，要按第二下才关得掉——这里一次关干净。
-    // 小窗（mini）是「边看边浏览」的形态：用户按返回想退的是网页，不是收起正在播的窗。
-    // 面板与全屏仍然先关播放器——它们压在最上层，退回页面才是用户的预期。
-    if (state.player != null && state.playerMode != PlayerMode.mini) {
+    // 0.8.1：整条链只在这里，顺序见 `services/back_router.dart`。
+    // 以前标签宿主自己也挂了一个 `PopScope`，两个回调同属根路由——
+    // 框架会把一次返回广播给两边，于是「后退一页」与「再按一次退出」同时发生。
+    final now = DateTime.now();
+    final exitArmed = _lastBackAt != null &&
+        now.difference(_lastBackAt!) < const Duration(seconds: 2);
+
+    var action = resolveShellBack(
+      hasPlayer: state.player != null,
+      playerIsMini: state.playerMode == PlayerMode.mini,
+      pageTried: false,
+      exitArmed: exitArmed,
+    );
+    if (action == ShellBack.closePlayer) {
       logD('Back', 'close player first (mode=${state.playerMode.name})');
       state.closePlayer();
       return;
     }
-    // 页面自己的返回优先级：退网页历史 → 回首页 → 退多选 / 退搜索 / 退目录……
-    if (await state.handleBack()) return;
-    // 小窗兜底：网页已经退无可退，这才关掉它
-    if (state.player != null) {
-      logD('Back', 'close mini player after page back');
-      state.closePlayer();
-      return;
-    }
 
-    final now = DateTime.now();
-    if (_lastBackAt != null &&
-        now.difference(_lastBackAt!) < const Duration(seconds: 2)) {
-      await SystemNavigator.pop();
-      return;
+    // 页面层：浏览器宿主（总览 / 网页后退 / 回首页）与文件页各自注册的拦截器。
+    // **它消费掉就结束**，不再问第二趟，否则一次返回会走两步。
+    if (await state.handleBack()) return;
+    action = resolveShellBack(
+      hasPlayer: state.player != null,
+      playerIsMini: state.playerMode == PlayerMode.mini,
+      pageTried: true,
+      exitArmed: exitArmed,
+    );
+    switch (action) {
+      case ShellBack.closeMini:
+        logD('Back', 'close mini player after page back');
+        state.closePlayer();
+        return;
+      case ShellBack.exitApp:
+        _lastBackAt = null;
+        await SystemNavigator.pop();
+        return;
+      case ShellBack.promptExit:
+        _lastBackAt = now;
+        state.showToast('再按一次退出');
+        return;
+      case ShellBack.closePlayer:
+        state.closePlayer();
+        return;
+      case ShellBack.askPage:
+        return;
     }
-    _lastBackAt = now;
-    state.showToast('再按一次退出');
   }
 
   @override

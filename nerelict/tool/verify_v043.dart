@@ -35,7 +35,6 @@ void main() {
   final downloader = read('lib/services/hls_downloader.dart');
   final proxy = read('lib/services/streaming_proxy.dart');
   final sniffer = read('lib/services/sniffer_js.dart');
-  final browser = read('lib/ui/browser_tab.dart');
 
   stdout.writeln('=== 1. 多段 #EXT-X-MAP ===');
   final multi = parseMediaPlaylist(
@@ -130,9 +129,11 @@ a.ts
   check(proxy.contains("!u.contains('.m4s') && !u.contains('.mp4')"),
       'fMP4 分片不硬凑（缺 init 合出来也放不了）');
   check(proxy.contains('usable.length < 2'), '少于 2 段不起播放器');
-  check(browser.contains('_playSegmentGroup') && browser.contains('分片没法直接播放'),
-      '播放失败时给出可执行的提示');
-  check(browser.contains('m.isPlayable || m.needsSegmentDownload'),
+  // 0.8.0 起页面能力下沉到标签 view，播放入口统一在嗅探面板里
+  final sheet = read('lib/ui/sniff_sheet.dart');
+  check(sheet.contains('用已嗅探的分片边下边播'),
+      '播放失败时给出可执行的提示（分片边下边播）');
+  check(sheet.contains('m.isPlayable || m.needsSegmentDownload'),
       '分片组也有播放入口');
   check(read('lib/ui/player_page.dart').contains('alreadyLocal'),
       '本机代理地址不再被二次代理');

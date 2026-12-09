@@ -185,7 +185,7 @@ void main() {
   check(player.contains('headers: widget.request.headers,'), '切码率时保留请求头');
   check(player.contains('headers: headers,'), '下载时把请求头交给任务');
 
-  final browser = read('lib/ui/browser_tab.dart');
+  final browser = read('lib/ui/browser_windows_page.dart');
   check(browser.contains('headers: media.requestHeaders'),
       '列表起播 / 分片组 / 下载都带上了头');
 
@@ -195,7 +195,9 @@ void main() {
   check(downloader.contains('task.requestHeaders'), '直链请求也带头');
 
   final state = read('lib/state/app_state.dart');
-  check(state.contains('_readHeaders(data[\'headers\'])'), '嗅探消息解析请求头');
+  // 0.8.0 起嗅探消息由各标签的 SniffStore 解析
+  final store = read('lib/services/sniff_store.dart');
+  check(store.contains("readHeaders(data['headers'])"), '嗅探消息解析请求头');
   check(state.contains('HeaderPolicy.sanitize(headers)'), '入队时二次过滤');
 
   // 日志只记数量，不记头的值：Authorization 是敏感凭据
@@ -239,7 +241,7 @@ void main() {
   check(downloader.contains('UserAgent.kFallback'), '下载器兜底 UA 与媒体层同源');
   check(!downloader.contains("import 'media_source.dart'"),
       '下载器不再依赖 Flutter 侧的媒体层');
-  final browserUa = read('lib/ui/browser_tab.dart');
+  final browserUa = read('lib/ui/browser_windows_page.dart');
   check(browserUa.contains('_adoptWebViewUserAgent') &&
           browserUa.contains('getUserAgent') &&
           browserUa.contains('UserAgent.adopt'),

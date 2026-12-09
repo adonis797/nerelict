@@ -1,0 +1,78 @@
+/// 返回键的唯一判定表（0.8.1）。
+///
+/// 0.8.0 之前主界面与标签页各有一条返回逻辑，靠人肉同步；主界面并进标签后，
+/// 两个 `PopScope` 同属根路由——框架的 `ModalRoute.onPopInvokedWithResult` 会把
+/// 同一次「被拦下的返回」广播给该路由里注册的**每一个** `PopEntry`，于是
+/// 「网页后退一页」与「再按一次退出」会同时发生（1 秒内再按一次直接退出 App）。
+///
+/// 这一版只保留一个调度者（根路由 `HomeScreen`），顺序拆成两个纯函数：
+/// 壳层（播放器 / 退出）与页面层（总览 / 网页 / 首页）。`HomeScreen` 按
+/// 「壳层 → 页面层 → 壳层」各问一次，组合起来就是唯一一条链。纯函数不依赖
+/// Flutter，可用 `dart run tool/verify_back_router.dart` 直接跑全组合。
+library;
+
+/// 壳层看到的一次返回该做什么。
+enum ShellBack {
+  /// 面板 / 全屏播放器压在最上层：先关掉它（小窗不算，它不抢返回）。
+  closePlayer,
+
+  /// 交给页面层：浏览器宿主与文件页各自注册的拦截器。
+  askPage,
+
+  /// 小窗代表「这一页的播放」，网页都退完了才收。
+  closeMini,
+
+  /// 两秒内第二次：真的退出。
+  exitApp,
+
+  /// 第一次：提示「再按一次退出」。
+  promptExit,
+}
+
+/// 壳层判定：播放器 → 页面层 → 小窗 → 退出。
+///
+/// 调用方按两趟用：
+/// 1. `pageTried: false` —— 拿到 [ShellBack.closePlayer] 就先关播放器，
+///    拿到 [ShellBack.askPage] 就去问页面层；
+/// 2. 页面层**没有**消费这次返回时，再以 `pageTried: true` 问一次，拿
+///    [ShellBack.closeMini] / [ShellBack.exitApp] / [ShellBack.promptExit]。
+///
+/// 页面层已经消费就直接结束，**不要**再问第二趟——否则「后退一页」之后
+/// 还会接着弹退出提示（就是 0.8.0 那个双 PopScope 的病）。
+ShellBack resolveShellBack({
+  required bool hasPlayer,
+  required bool playerIsMini,
+  required bool pageTried,
+  required bool exitArmed,
+}) {
+  if (hasPlayer && !playerIsMini) return ShellBack.closePlayer;
+  if (!pageTried) return ShellBack.askPage;
+  if (hasPlayer) return ShellBack.closeMini;
+  return exitArmed ? ShellBack.exitApp : ShellBack.promptExit;
+}
+
+/// 页面层（标签宿主）看到的一次返回该做什么。
+enum PageBack {
+  /// 总览盖着页面：收起总览，回到当前标签（总览不进返回栈）。
+  closeGrid,
+
+  /// 网页还能后退：退一页。
+  backInPage,
+
+  /// 退无可退：回首页，标签保留。
+  goHome,
+
+  /// 首页或没有页面：交回壳层走退出流程。
+  notHandled,
+}
+
+PageBack resolvePageBack({
+  required bool gridShown,
+  required bool hasPage,
+  required bool canGoBack,
+}) {
+  if (gridShown) return PageBack.closeGrid;
+  if (!hasPage) return PageBack.notHandled;
+  if (canGoBack) return PageBack.backInPage;
+  return PageBack.goHome;
+}

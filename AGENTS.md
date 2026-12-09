@@ -206,6 +206,13 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   `sniff_sheet.dart` + `tab_page_view.dart`）：广告跳转拦截、https 失败自动回退 HTTP、
   25 秒加载看门狗、HTTP 状态错误兜底、播放期弹窗守卫、完整嗅探面板都在这里，
   `browser_tab.dart` 已在 0.8.0 删除——**不要为了「主界面」再写第二套**。
+  **返回键只有一个调度者**（0.8.1）：顺序写在 `lib/services/back_router.dart` 的两个纯函数里
+  （壳层 `resolveShellBack` / 页面层 `resolvePageBack`），标签宿主用
+  `AppState.addBackInterceptor` 登记、在 `dispose` 里注销，由 `HomeScreen` 统一调用。
+  **同一路由里绝不能再挂第二个 `PopScope`**：框架把「被拦下的返回」广播给该路由注册的
+  每一个 `PopEntry`，两处都会执行（0.8.0 就是这样出现「后退一页 + 再按一次退出」，
+  连按两次直接退出 App）。切换器是 `Stack` 盖在页面上的浮层，**不要写回
+  `body: _showGrid ? grid : page`**——那会把活的 WebView 整棵下树，回页面必然 reload。
 - **文件页默认全盘、下载目录进菜单**：`lib/ui/files_tab.dart` 默认递归扫描整个内部存储
   （`_view == _FilesView.storage`，走 `lib/services/storage_scanner.dart`），下载目录是「更多」
   菜单里的入口（`_view == _FilesView.downloads` → `AppState.localFiles`）。

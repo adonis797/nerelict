@@ -31,7 +31,6 @@ class TabGridView extends StatefulWidget {
     required this.onNew,
     required this.onCloseAll,
     required this.onOpenDownloads,
-    this.onExit,
     this.groups = const <TabGroup>[],
     this.archived = const <BrowserWindow>[],
     this.onSetGroup,
@@ -64,9 +63,6 @@ class TabGridView extends StatefulWidget {
   final VoidCallback onNew;
   final VoidCallback onCloseAll;
   final VoidCallback onOpenDownloads;
-
-  /// 回到主界面（标签保留）。
-  final VoidCallback? onExit;
 
   // ---- 分组与归档（0.7.3）----
 
@@ -354,7 +350,6 @@ class _TabGridViewState extends State<TabGridView> {
               onToggleMode: () => setState(() => _listMode = !_listMode),
               onCloseAll: widget.tabs.isEmpty ? null : widget.onCloseAll,
               onOpenDownloads: widget.onOpenDownloads,
-              onExit: widget.onExit,
               onShowClosed: widget.onShowClosedTabs,
               closedCount: widget.closedTabCount,
               onCloseOthers: widget.onCloseOthers,
@@ -624,7 +619,6 @@ class _TopRow extends StatelessWidget {
     required this.onToggleMode,
     required this.onCloseAll,
     required this.onOpenDownloads,
-    this.onExit,
     this.onShowClosed,
     this.closedCount = 0,
     this.onCloseOthers,
@@ -648,7 +642,6 @@ class _TopRow extends StatelessWidget {
   final VoidCallback onToggleMode;
   final VoidCallback? onCloseAll;
   final VoidCallback onOpenDownloads;
-  final VoidCallback? onExit;
 
   @override
   Widget build(BuildContext context) {
@@ -719,9 +712,6 @@ class _TopRow extends StatelessWidget {
                 case 'close_all':
                   onCloseAll?.call();
                   break;
-                case 'exit':
-                  onExit?.call();
-                  break;
               }
             },
             itemBuilder: (_) => <PopupMenuEntry<String>>[
@@ -746,9 +736,6 @@ class _TopRow extends StatelessWidget {
                 enabled: onCloseAll != null,
                 child: const Text('关闭全部标签'),
               ),
-              if (onExit != null)
-                const PopupMenuItem<String>(
-                    value: 'exit', child: Text('回到浏览器')),
             ],
           ),
         ],
