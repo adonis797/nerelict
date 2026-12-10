@@ -130,6 +130,22 @@ void main() {
   check(multi == 0, '没有任何组合会同时执行页面层与壳层动作');
   check(stuck == 0, '每个组合恰好有一个动作，不会卡在「没人做」');
 
+  stdout.writeln('=== 6.5 消费即清武装（0.8.2）===');
+  final armed0 = DateTime(2026, 12, 11, 0, 0, 0);
+  check(exitArmAfterPageBack(armed0, true) == null,
+      '页面层消费了这次返回：武装作废（否则下一按就误退出）');
+  check(exitArmAfterPageBack(armed0, false) == armed0,
+      '页面层没消费：武装保留，两秒内的下一次仍然算「再按一次」');
+  check(exitArmAfterPageBack(null, false) == null, '本来就没武装：保持 null');
+  check(exitArmAfterPageBack(null, true) == null, '没武装时消费：仍是 null');
+  // 复刻误退出路径：首页提示 → 进网页按返回（回首页，被消费）→ 再按一次
+  final firstOk = shell(pageTried: true) == ShellBack.promptExit;
+  final consumedNow =
+      exitArmAfterPageBack(armed0, page(hasPage: true) == PageBack.goHome);
+  final second = shell(pageTried: true, exitArmed: consumedNow != null);
+  check(firstOk && consumedNow == null && second == ShellBack.promptExit,
+      '「首页提示 → 回首页 → 再按一次」只再提示一次，不会直接退出');
+
   stdout.writeln('=== 7. 关键路径串起来 ===');
   // 网页里连按两次返回：第一下退一页，第二下再退一页，都不能触发退出
   final firstPress = page(hasPage: true, canGoBack: true);

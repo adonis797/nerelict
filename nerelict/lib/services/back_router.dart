@@ -76,3 +76,15 @@ PageBack resolvePageBack({
   if (canGoBack) return PageBack.backInPage;
   return PageBack.goHome;
 }
+
+/// 页面层消费掉这次返回之后，退出武装还剩什么（0.8.2）。
+///
+/// 「再按一次退出」只对**同一种情境**的连续两次有效：中间夹了一次网页后退 /
+/// 回首页 / 收总览，用户已经换了个位置，第二次按下的语义就不再是「退出」。
+///
+/// 0.8.1 只在真正退出时清空武装，于是这条路径会误退出：
+/// 首页按一次（弹提示）→ 2 秒内点进网页 → 按返回（无历史，回首页，被页面层消费）
+/// → 再按一次，仍在 2 秒窗口里，`exitArmed` 为真，**直接退出 App**，
+/// 而用户只看到过一次提示。
+DateTime? exitArmAfterPageBack(DateTime? current, bool pageConsumed) =>
+    pageConsumed ? null : current;

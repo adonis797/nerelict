@@ -614,7 +614,12 @@ class _HomeScreenState extends State<HomeScreen>
 
     // 页面层：浏览器宿主（总览 / 网页后退 / 回首页）与文件页各自注册的拦截器。
     // **它消费掉就结束**，不再问第二趟，否则一次返回会走两步。
-    if (await state.handleBack()) return;
+    //
+    // 0.8.2：消费掉也意味着退出武装作废——用户已经换了个位置，
+    // 下一次按返回不是「同一情境的第二次」，不该直接退出 App。
+    final consumed = await state.handleBack();
+    _lastBackAt = exitArmAfterPageBack(_lastBackAt, consumed);
+    if (consumed) return;
     action = resolveShellBack(
       hasPlayer: state.player != null,
       playerIsMini: state.playerMode == PlayerMode.mini,

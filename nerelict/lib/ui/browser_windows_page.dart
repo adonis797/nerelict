@@ -181,6 +181,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     // 0.8.1：返回交给根路由统一调度。这里只登记「页面层」的能力
     // （收总览 / 退网页 / 回首页），不再自挂 `PopScope`。
     _app.addBackInterceptor(_handlePageBack);
+    // 0.8.2：输入框失焦后要补一次地址同步——有焦点时 `_syncUrlBar` 会让路
+    // 给用户正在输入的内容，那期间页面跳过来的地址得在失焦这一帧补上。
+    _urlFocus.addListener(_onUrlFocusChanged);
     // 放在首帧之后：`open()` / `openBlank()` 会 notifyListeners，
     // 不能在 build 阶段改状态
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -377,17 +380,17 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _onThumbnail(id, await capture());
   }
 
-  /// 收下一张缩略图（null 表示截不到）。标签已经关掉就丢弃。
+  /// 收下一张缩略图（null 表示这次没截到）。标签已经关掉就丢弃。
   void _onThumbnail(String id, ui.Image? image) {
     if (!mounted || _windows.byId(id) == null) {
       image?.dispose();
       return;
     }
+    // 0.8.2：null 有三种来源——没有 controller、另一次截图正在跑（单飞锁）、
+    // 真的截不到。前两种不该动已有的图；真截不到时留着上一张也比空白有用。
+    // 以前这里一律 `remove`，于是「切标签后立刻开总览」会把好图删成占位。
+    if (image == null) return;
     _thumbnails[id]?.dispose();
-    if (image == null) {
-      _thumbnails.remove(id);
-      return;
-    }
     setState(() => _thumbnails[id] = image);
   }
 
@@ -416,9 +419,16 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       unawaited(_releaseController(controller));
     }
     _controllers.clear();
+    _urlFocus.removeListener(_onUrlFocusChanged);
     _urlCtrl.dispose();
     _urlFocus.dispose();
     super.dispose();
+  }
+
+  /// 地址栏失焦：补一次地址同步（有焦点时 `_syncUrlBar` 会让路给输入内容）。
+  void _onUrlFocusChanged() {
+    if (_disposed || _urlFocus.hasFocus) return;
+    if (mounted) setState(() {});
   }
 
   void _toast(String message) {
@@ -481,7 +491,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       final controller = _controllers[activeId];
       if (controller != null) {
         try {
-          canGoBack = await controller.canGoBack();
+          // 0.8.2：`canGoBack` 是一次 JS 往返，页面 JS 线程被长脚本占住时
+          // 可能长时间不返回，返回键看起来就是「失灵」。给个短超时兜底：
+          // 超时按「不能后退」处理，最坏是多退一层到首页，不会卡着没反应。
+          canGoBack = await controller
+              .canGoBack()
+              .timeout(const Duration(milliseconds: 400), onTimeout: () => false);
         } catch (_) {}
       }
     }
@@ -501,7 +516,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         if (controller == null) return false;
         try {
           await controller.goBack();
-          await _refreshNav(id, controller);
+          // 0.8.2：导航状态只决定两个按钮的图标，不该挡在返回的返回路径上
+          unawaited(_refreshNav(id, controller));
         } catch (_) {
           return false;
         }
@@ -602,7 +618,13 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       _forgetTab(id);
     }
     _windows.closeOthers(active.id);
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {
+        // 0.8.2：只剩一个标签就没有「切换」可言，顺手收起总览，
+        // 否则用户对着一张卡片的网格，还得再按一次返回才能回到页面。
+        if (_windows.count <= 1) _showGrid = false;
+      });
+    }
   }
 
   void _closeAllTabs() {
@@ -1078,6 +1100,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _syncUrlBar(BrowserWindow? active) {
     final expected = active?.url ?? '';
     if (_syncedUrl == expected) return;
+    // 0.8.2：用户正在输地址时，页面跳转不许改输入框。重定向 / SPA pushState /
+    // 自动刷新都会走到这里，写回就等于把半个网址吃掉、光标跳位。
+    // **不能**先记 `_syncedUrl` 再 return：那样失焦后永远同步不回来，
+    // 地址栏会停在用户上次手输的半截内容上。
+    if (_urlFocus.hasFocus) return;
     _syncedUrl = expected;
     // 不能在 build 里直接给 TextEditingController.text 赋值：它会 notifyListeners，
     // 触发正在 build 的 TextField 重建。推到帧末再同步。
@@ -1441,20 +1468,23 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 正在跑冻结：防止同一轮被两条路径同时触发。
   bool _freezing = false;
 
-  /// 打开标签页总览。先给当前标签截一张快照，卡片才有图可看。
+  /// 打开标签页总览。页面留在树上不卸载（0.8.1），所以进总览时先暂停网页媒体。
   ///
-  /// 0.8.1：进总览时暂停活动标签的网页媒体。页面现在留在树上（不再卸载），
-  /// 不停声就会「看着标签列表，后台还在放」；退出总览不自动续播，与 0.6.1 一致。
+  /// 0.8.2：**先开总览，再截图**。以前是 `await _captureThumbnail` 之后才
+  /// `setState`，大页面上要等几十到上百毫秒，按钮看着像没反应；而且截图带
+  /// 单飞锁，上一张还在截时这次返回 null，旧图会被抹掉（见 `_onThumbnail`）。
+  /// 缩略图只是卡片上的锦上添花，晚一帧补上来没人会注意。
+  ///
+  /// 退出总览不自动续播，与 0.6.1「切走即停声」一致。
   Future<void> _openGrid() async {
-    final id = _windows.activeId;
-    if (id != null) {
-      _pauseWindowMedia(id);
-      await _captureThumbnail(id);
-    }
     if (!mounted) return;
+    setState(() => _showGrid = true);
     // 总览盖上来以后地址栏仍然在树上：先收键盘，否则输入框被盖住、键盘还举着
     _urlFocus.unfocus();
-    setState(() => _showGrid = true);
+    final id = _windows.activeId;
+    if (id == null) return;
+    _pauseWindowMedia(id);
+    unawaited(_captureThumbnail(id));
   }
 
 }
