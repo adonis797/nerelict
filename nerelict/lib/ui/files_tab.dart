@@ -80,7 +80,6 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _app = context.read<AppState>();
-    _app.addBackInterceptor(_handleSystemBack);
     _app.addListener(_onAppNotify);
     _index.addListener(_onIndexChanged);
     WidgetsBinding.instance.addObserver(this);
@@ -95,7 +94,6 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   void dispose() {
     _app.removeListener(_onAppNotify);
     _index.removeListener(_onIndexChanged);
-    _app.removeBackInterceptor(_handleSystemBack);
     WidgetsBinding.instance.removeObserver(this);
     _searchCtrl.dispose();
     _searchFocus.dispose();
@@ -117,34 +115,39 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     _ensureIndex();
   }
 
-  /// 系统返回的优先级：退多选 → 退搜索 → 退筛选 → 退下载目录视图 → pop 回浏览器。
+  /// 这一页是否「没有子状态可退」——只有全退完了，返回键才该离开页面。
   ///
-  /// 文件页现在是 push 在浏览器上面的路由：返回键先问这些子状态，
-  /// 都退完了才 `Navigator.pop` 回浏览器（路由自己完成，不需要 HomeScreen 切 tab）。
-  Future<bool> _handleSystemBack() async {
+  /// 0.8.2：文件页从 0.7.0 起是 push 出来的路由，而全仓只有根路由挂 `PopScope`。
+  /// 系统返回只问**栈顶路由**（`Navigator.maybePop` 里的 `lastEntry`），
+  /// 所以以前挂在 `AppState` 上的拦截器永远不会被调用——多选 / 搜索中按返回，
+  /// 整页会直接关掉。现在由本页自己挂 `PopScope`，`canPop` 就是这个 getter。
+  bool get _canLeaveFiles =>
+      !_selecting &&
+      _query.isEmpty &&
+      _view != _FilesView.downloads &&
+      _filter == null;
+
+  /// 系统返回的优先级：退多选 → 退搜索 → 退「下载」视图 → 退筛选。
+  ///
+  /// 都退完了就不再拦：`canPop` 为 true，路由自己 pop 回浏览器。
+  /// （以前末尾还有一段 `Navigator.pop`，现在由 `canPop` 表达，不必再手写。）
+  void _unwindSubState() {
     if (_selecting) {
       _clearSelection();
-      return true;
+      return;
     }
     if (_query.isNotEmpty) {
       _searchCtrl.clear();
       setState(() => _query = '');
-      return true;
+      return;
     }
     if (_view == _FilesView.downloads) {
       _switchToStorage();
-      return true;
+      return;
     }
     if (_filter != null) {
       setState(() => _filter = null);
-      return true;
     }
-    // 子状态都退完了：关掉这一层路由，回到浏览器
-    if (Navigator.of(context).canPop()) {
-      Navigator.of(context).pop();
-      return true;
-    }
-    return false;
   }
 
   @override
@@ -768,7 +771,18 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       counts[f.kind] = (counts[f.kind] ?? 0) + 1;
     }
 
-    return Scaffold(
+    return PopScope<Object?>(
+      // 0.8.2：文件页自己挂 `PopScope`。系统返回只问**栈顶路由**
+      // （`Navigator.maybePop` 里的 `lastEntry`），根路由那个 `PopScope`
+      // 在 push 出来的页面上根本不参与——以前挂在 `AppState` 上的拦截器
+      // 是死代码，多选 / 搜索中按返回会直接把整页关掉。
+      // 子状态都在时 `canPop` 为 false，返回被这里拦下逐层退；退完自动放行。
+      canPop: _canLeaveFiles,
+      onPopInvokedWithResult: (bool didPop, Object? _) {
+        if (didPop) return;
+        _unwindSubState();
+      },
+      child: Scaffold(
       // 与设置页同一个原因：文件页已是独立路由，透明会露出 Material 底色（黑）。
       backgroundColor: p.bg,
       appBar: _selecting ? _selectionAppBar(files) : _normalAppBar(state, visible),
@@ -901,6 +915,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
               p: p,
             )
           : null,
+      ),
     );
   }
 

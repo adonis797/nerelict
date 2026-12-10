@@ -213,6 +213,15 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   每一个 `PopEntry`，两处都会执行（0.8.0 就是这样出现「后退一页 + 再按一次退出」，
   连按两次直接退出 App）。切换器是 `Stack` 盖在页面上的浮层，**不要写回
   `body: _showGrid ? grid : page`**——那会把活的 WebView 整棵下树，回页面必然 reload。
+  **但「一条链」只覆盖根路由**（0.8.2）：`Navigator.maybePop` 只问栈顶路由的
+  `popDisposition`（`navigator.dart` 里的 `lastEntry`），根路由的 `PopScope`
+  在 push 出来的页面上**根本不参与**——所以 `AppState` 拦截器只对「根路由是栈顶」时有效。
+  **push 出来的页面有子状态要退，就自己挂 `PopScope(canPop: !hasSubState)`**，
+  不要指望 `addBackInterceptor`（`FilesTab` 就这么白挂了一条自 0.7.0 起的死代码，
+  而 `verify_v35` 的 `contains('_handleSystemBack')` 一直绿着——源码断言防不了这个）。
+- **页面层消费返回之后，退出武装作废**（0.8.2）：`exitArmAfterPageBack` 是纯函数。
+  「再按一次退出」只对同一种情境的连续两次有效，中间夹了一次后退 / 回首页 / 收总览，
+  第二次按下的语义就不是退出。
 - **文件页默认全盘、下载目录进菜单**：`lib/ui/files_tab.dart` 默认递归扫描整个内部存储
   （`_view == _FilesView.storage`，走 `lib/services/storage_scanner.dart`），下载目录是「更多」
   菜单里的入口（`_view == _FilesView.downloads` → `AppState.localFiles`）。

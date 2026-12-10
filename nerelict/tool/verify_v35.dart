@@ -218,7 +218,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.1+53'), 'pubspec 基础版本为 0.8.1 / code 53');
+  check(pubspec.contains('version: 0.8.2+54'), 'pubspec 基础版本为 0.8.2 / code 54');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.1'"), '设置页版本为 0.8.1');
+  check(settingsFile.contains("appVersion = '0.8.2'"), '设置页版本为 0.8.2');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -363,7 +363,11 @@ void main() {
   check(downloadPage.contains('Dismissible'), '下载卡片支持滑动操作');
   check(downloadPage.contains('_SwipeHint'), '滑动有方向提示');
   check(filesTab.contains('去浏览器嗅探'), '文件空状态有引导按钮');
-  check(filesTab.contains('_handleSystemBack'), '文件页返回先收筛选');
+  // 0.8.2：文件页自己挂 PopScope（以前挂 AppState 拦截器是死代码——
+  // 系统返回只问栈顶路由，根路由的 PopScope 不参与）
+  check(filesTab.contains('PopScope<Object?>(') &&
+      filesTab.contains('_unwindSubState'),
+      '文件页返回先收筛选（PopScope + 逐层退子状态）');
   // 0.8.0：完整面板抽到 sniff_sheet.dart，两处共用
   final sheet = read('lib/ui/sniff_sheet.dart');
   check(sheet.contains('SniffGroup'), '嗅探面板按类型分组');
@@ -531,7 +535,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 52;
+  const int publishedVersionCode = 53;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -542,7 +546,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.1', '当前展示版本为 0.8.1');
+  check(semver == '0.8.2', '当前展示版本为 0.8.2');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -1050,9 +1054,10 @@ void main() {
   final backIdx = main37.indexOf('await state.handleBack()');
   check(backIdx > 0 && !main37.contains('setTab'),
       '返回键先问页面状态；没有底部导航可切');
-  check(files37.contains('Navigator.of(context).canPop()') &&
-          files37.contains('Navigator.of(context).pop()'),
-      '文件页子状态退完后 pop 回浏览器');
+  // 0.8.2：文件页自挂 PopScope，退完子状态自动放行（不再手工 pop）
+  check(files37.contains('PopScope<Object?>(') &&
+          files37.contains('canPop: _canLeaveFiles'),
+      '文件页子状态退完后自动放行回浏览器（canPop 表达）');
 
   stdout.writeln('=== 39. 文件索引：补扫下载目录 / 看图 / 装机 ===');
   final scanner39 = read('lib/services/storage_scanner.dart');
@@ -2288,7 +2293,8 @@ void main() {
 
   // 退无可退时不要和「关播放器」抢：交回上层处理
   final sb = bodyOf(tabs049, 'Future<bool> _handlePageBack()', 2600);
-  check(sb.contains('await controller.canGoBack()') &&
+  // 0.8.2：canGoBack 加了 400ms 超时，不再是 `await controller.canGoBack()` 的字面形态
+  check(sb.contains('.canGoBack()') &&
       sb.contains('await controller.goBack()'),
       '网页还能后退就退页，退到底才回首页');
   check(sb.contains('PageBack.notHandled') &&
@@ -2704,6 +2710,81 @@ void main() {
   check(agents081.contains('返回键只有一个调度者') &&
       agents081.contains('back_router.dart'),
       'AGENTS 写明返回键只有一个调度者');
+
+  stdout.writeln('=== 55. 0.8.2 返回键归位到每条路由 ===');
+  final files082 = read('lib/ui/files_tab.dart');
+  final tabs082 = read('lib/ui/browser_windows_page.dart');
+  final main082 = read('lib/main.dart');
+  final router082 = read('lib/services/back_router.dart');
+
+  // 文件页：从「AppState 拦截器」改成「自己挂 PopScope」
+  check(!files082.contains('addBackInterceptor') &&
+      !files082.contains('removeBackInterceptor'),
+      '文件页不再向 AppState 登记拦截器（根路由拿不到栈顶路由的返回）');
+  check(files082.contains('PopScope<Object?>(') &&
+      files082.contains('canPop: _canLeaveFiles'),
+      '文件页自己挂 PopScope，canPop 由子状态决定');
+  check(files082.contains('bool get _canLeaveFiles') &&
+      files082.contains('!_selecting') &&
+      files082.contains('_query.isEmpty') &&
+      files082.contains("_view != _FilesView.downloads") &&
+      files082.contains('_filter == null'),
+      '多选 / 搜索 / 下载视图 / 筛选四件套都参与判定');
+  check(files082.contains('void _unwindSubState()') &&
+      !files082.contains('Future<bool> _handleSystemBack()'),
+      '_handleSystemBack 改名 _unwindSubState，不再返回 bool');
+  final unwind082 = bodyOf(files082, 'void _unwindSubState()', 900);
+  check(unwind082.isNotEmpty && !unwind082.contains('Navigator.of(context).pop'),
+      '退子状态里不再手工 pop（放行交给 canPop）');
+  check(files082.contains('onPopInvokedWithResult: (bool didPop, Object? _)') &&
+      files082.contains('if (didPop) return;'),
+      'PopScope 只在被拦下时退子状态，放行时不动');
+
+  // 总览：先开再截图
+  final openGrid082 = bodyOf(tabs082, 'Future<void> _openGrid()', 700);
+  final setIdx = openGrid082.indexOf('setState(() => _showGrid = true)');
+  final capIdx082 = openGrid082.indexOf('_captureThumbnail(id)');
+  check(setIdx > 0 && capIdx082 > 0 && setIdx < capIdx082,
+      '先 setState 开总览，截图放在后面（重页面上不再像没反应）');
+  check(tabs082.contains('unawaited(_captureThumbnail(id))'),
+      '截图不 await，不挡打开总览');
+  // 取到下一个方法之前为止，避免把 _forgetTab 里的 remove 算进来
+  final thumb082 = bodyOf(tabs082, 'void _onThumbnail(', 432);
+  check(thumb082.contains('if (image == null) return;') &&
+      !thumb082.contains('_thumbnails.remove('),
+      '截图返回 null 不再删掉已有缩略图（并发时的那张好图）');
+
+  // 地址栏：有焦点时让路
+  final sync082 = bodyOf(tabs082, 'void _syncUrlBar(', 700);
+  final focusIdx = sync082.indexOf('_urlFocus.hasFocus');
+  final stampIdx = sync082.indexOf('_syncedUrl = expected');
+  check(focusIdx > 0 && stampIdx > 0 && focusIdx < stampIdx,
+      '有焦点时不同步，且**不**推进 _syncedUrl（否则失焦后永远同步不回来）');
+  check(tabs082.contains('_urlFocus.addListener(_onUrlFocusChanged)') &&
+      tabs082.contains('void _onUrlFocusChanged()'),
+      '失焦时补一次地址同步');
+
+  // 返回链：超时兜底 + 不阻塞
+  check(tabs082.contains('.timeout(const Duration(milliseconds: 400)'),
+      'canGoBack 有 400ms 超时（JS 卡死时返回键不至于失灵）');
+  check(tabs082.contains('unawaited(_refreshNav(id, controller))'),
+      '后退后的导航状态刷新不挡返回');
+
+  // 退出武装：消费即作废
+  check(router082.contains('DateTime? exitArmAfterPageBack('),
+      '武装作废抽成纯函数（可 dart run 测）');
+  check(main082.contains('final consumed = await state.handleBack();') &&
+      main082.contains('exitArmAfterPageBack(_lastBackAt, consumed)'),
+      'HomeScreen 页面层消费返回后清武装');
+
+  // 关闭其他：只剩一个标签就收总览
+  check(tabs082.contains('if (_windows.count <= 1) _showGrid = false'),
+      '「关闭其他」只剩一个标签时收起总览');
+
+  // 文档
+  final readme082 = read('README.md');
+  check(readme082.contains('v0.8.2') && readme082.contains('返回键归位到每条路由'),
+      'README 版本历史写了 0.8.2');
 
   stdout.writeln();
   if (failures.isEmpty) {
