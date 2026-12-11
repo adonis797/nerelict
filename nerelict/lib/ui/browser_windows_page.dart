@@ -252,6 +252,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _onActiveWindowChanged() {
     if (_disposed) return;
     final current = _windows.activeId;
+    // 0.8.3：活动会话必须跟着可见标签走。以前 `BrowserHost.activate` 全仓没有调用点，
+    // `_activeId` 永远停在第一个建 WebView 的标签上，`AppState.sniffed`
+    // 因此一直读那个标签的列表——⚡ 面板切标签后串台。
+    // 放在下面那个 `return` 之前：首次进入（`switched == false`）也要归位。
+    if (current != null) _app.browserHost.activate(current);
     // 优先用状态层记下的「上一个」：页面反复进出时它才是准的；
     // 页面自己的 `_lastActiveId` 只在同一次进入里兜底（比如首次建标签）。
     final previous = _windows.previousActiveId ?? _lastActiveId;
@@ -462,6 +467,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _onSessionReady(String id, BrowserSession session) {
     if (_disposed) return;
     _sessions[id] = session;
+    // 0.8.3：冷启动恢复时活动标签的 view 可能晚于别的标签就绪，
+    // 到这一刻才登记进 BrowserHost——补一次 activate，不留空窗
+    if (id == _windows.activeId) _app.browserHost.activate(id);
     // 这个回调来自子组件的 initState，而子组件正是在父级 build 过程中创建的：
     // 直接 setState 会在 debug 下抛「setState() called during build」。
     // 本帧结束后再刷新角标，用户看不出差别。
@@ -698,6 +706,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     showSniffedSheet(
       context,
       app,
+      session.store,
       (media) async {
         app.selectResource(media.id);
         app.openPlayer(
@@ -1380,7 +1389,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _forgetTab(id);
     _windows.close(id);
     // 关掉当前标签会换一个活动标签：自己重建一次（见 _onActiveWindowChanged 的说明）
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {
+        // 0.8.3：只剩一个标签就没有「切换」可言，与「关闭其他」口径一致
+        if (_windows.count <= 1) _showGrid = false;
+      });
+    }
     // 0.8.0：根路由下不能 pop（标签数恒 ≥1，总有页面可画）。
   }
 
@@ -1414,7 +1428,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     }
     _windows.closeGroup(groupId);
     // 整组关掉可能把活动标签换走：自己重建一次
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {
+        if (_windows.count <= 1) _showGrid = false;
+      });
+    }
     // 0.8.0：根路由不能 pop（标签数恒 ≥1）
   }
 
@@ -1696,7 +1714,6 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       ),
     );
     _app.addListener(_syncPopupGuard);
-    PageCookieProbe.attach(_readDocumentCookieLength);
     _app.browserHost.register(_session);
     widget.onSessionReady(widget.windowId, _session);
     widget.onCaptureReady(widget.windowId, captureThumbnail);
@@ -1729,7 +1746,6 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     _disposed = true;
     _loadWatchdog?.cancel();
     _app.removeListener(_syncPopupGuard);
-    PageCookieProbe.attach(null);
     widget.onCaptureGone(widget.windowId);
     widget.onScrollReaderGone(widget.windowId);
     widget.onLoaderGone(widget.windowId);
@@ -1770,7 +1786,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             _shieldNotified = false;
             _mseNotified = false;
             _shieldedLayers = 0;
-            PageCookieProbe.clear();
+            PageCookieProbe.clear(Uri.tryParse(url)?.host ?? '');
             // 0.8.0：广告跳转拦截（从主界面下沉）
             _handleAdNavigation(url);
             // 只清本窗口：其它窗口的列表属于各自的 session
@@ -1805,7 +1821,10 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             unawaited(_restoreScrollIfAny());
             // 页面加载完再读一次「页面可见 Cookie」：
             // 挑战与登录态都是在这一步之后才落到 Cookie 上的
-            unawaited(PageCookieProbe.refresh(Uri.tryParse(url)?.host ?? ''));
+            unawaited(PageCookieProbe.refresh(
+              Uri.tryParse(url)?.host ?? '',
+              _readDocumentCookieLength,
+            ));
             // 0.8.0：WebView 自己的错误页也会回调 onPageFinished，标题固定是
             // 「网页无法打开」。HTTP 状态错误（4xx/5xx）不走 onWebResourceError，
             // 只能靠这一步兜底，否则用户看到的是没有重试入口的原生错误页。

@@ -10,11 +10,16 @@
 ///
 /// 刻意保持极简且无副作用：不参与鉴权判断、不缓存 Cookie 值、不落盘。
 /// 纯 Dart（无 Flutter 依赖），下载器可以在同步的错误文案里直接读 [lastLength]。
+///
+/// 0.8.3：以前这里是「一个静态 `_reader` + 一槽读数」，每个标签 view 都来 `attach`
+/// 自己的读法（最后一个赢），而**任意**一个标签销毁就 `attach(null)`、
+/// **任意**页面开始加载就 `clear()`——多标签下探针基本等于废掉。
+/// 现在读法由调用方每次自己带进来，读数按 host 存，换页只作废当前页面那个 host。
 class PageCookieProbe {
   const PageCookieProbe._();
 
-  /// 由 `browser_tab` 注入：在本页执行一次 `document.cookie.length`。
-  static Future<int?> Function()? _reader;
+  /// 每个 host 最近一次的读数（host 一律小写）。
+  static final Map<String, int> _byHost = <String, int>{};
 
   /// 最近一次读到的字符数；`null` 表示从未读到（没有 WebView、注入失败或页面还没加载完）。
   static int? lastLength;
@@ -22,16 +27,15 @@ class PageCookieProbe {
   /// 最近一次读取对应的 host，换站时用来判断要不要丢弃旧值。
   static String lastHost = '';
 
-  static void attach(Future<int?> Function()? reader) {
-    _reader = reader;
-  }
-
-  /// 刷新一次读数。失败时保留旧值，不把「读不到」当成「没有 Cookie」。
+  /// 刷新一次读数。`reader` 由调用方（某个标签的 view）提供自己的读法——
+  /// 不再有一个全局的单例读法可以被别人踩掉。
   ///
-  /// 调用点只有两处：页面加载完成、以及 403 之后补刷一次给下一次重试用。
-  static Future<void> refresh(String host) async {
-    final reader = _reader;
-    if (reader == null) return;
+  /// 失败时保留旧值，不把「读不到」当成「没有 Cookie」。
+  static Future<void> refresh(
+    String host,
+    Future<int?> Function() reader,
+  ) async {
+    if (host.isEmpty) return;
     int? value;
     try {
       value = await reader();
@@ -39,19 +43,36 @@ class PageCookieProbe {
       return;
     }
     if (value == null) return;
+    final h = host.toLowerCase();
+    _byHost[h] = value;
     lastLength = value;
-    lastHost = host.toLowerCase();
+    lastHost = h;
   }
 
   /// 取某个 host 的读数；host 不一致说明是上一个站点的旧值，宁可返回 null。
   static int? lengthFor(String host) {
+    final h = host.toLowerCase();
+    final hit = _byHost[h];
+    if (hit != null) return hit;
+    // 兼容：从未走过 refresh 时（测试 / 旧路径直接写字段）仍按最近一次读数判断
     if (lastLength == null) return null;
     if (lastHost.isEmpty) return lastLength;
-    return lastHost == host.toLowerCase() ? lastLength : null;
+    return lastHost == h ? lastLength : null;
   }
 
-  static void clear() {
-    lastLength = null;
-    lastHost = '';
+  /// 换页时作废读数。只影响传入的这个 host；不传则全部清空（测试 / 复位用）。
+  static void clear([String? host]) {
+    if (host == null) {
+      _byHost.clear();
+      lastLength = null;
+      lastHost = '';
+      return;
+    }
+    final h = host.toLowerCase();
+    _byHost.remove(h);
+    if (lastHost == h) {
+      lastLength = null;
+      lastHost = '';
+    }
   }
 }

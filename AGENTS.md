@@ -107,6 +107,11 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - **MP4 转换只做无重编码转封装**（`MediaExtractor` + `MediaMuxer`，`Mp4Converter.kt`），不引入 FFmpeg；只搬 H.264/HEVC + AAC 样本，其它编码明确报不支持。
 - **播放器分层不要打穿**：`media_source` → `player_core`（抽象接口，UI 只依赖它）→ `player_ui`；`download_cache`（本地代理）与 `media_session`（原生通知/音频焦点）是两条可独立关闭的旁路。
 - 网络用 `dio`，AES-128 解密用 `pointycastle`，播放用 `video_player`（Android 底层 media3/ExoPlayer）。**新增依赖前先确认能否用现有依赖实现。**
+- **活动会话必须跟着可见标签走（0.8.3）**：`BrowserHost.activate` 是唯一入口，
+  切标签（`_onActiveWindowChanged`）与会话就绪（`_onSessionReady`）两处都要调，
+  否则 `AppState.sniffed` 会一直读第一个建 WebView 的标签——⚡ 面板串台。
+  判定在 `lib/state/active_session_rule.dart`（纯 Dart，可 `dart run` 测）。
+  面板取数一律用「打开它的那个会话的 `store`」，**不要读 `AppState.sniffed`**。
 - **多窗口与主界面能力对等（0.6.0）**：每个窗口一个 `BrowserSession`
   （`lib/services/browser_session.dart`）：controller + 四个 JS 通道（Sniff / Player / Float / Click）
   + 注入 + 一份 `SniffStore`。**不要再往 `AppState` 塞全局嗅探表**——0.5.3 的

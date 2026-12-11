@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import '../models/player_request.dart' show PlayerMode;
 import '../models/sniffed_media.dart';
 import '../services/click_sniff.dart';
+import '../services/sniff_store.dart';
 
 import '../state/app_state.dart';
 import 'app_theme.dart';
@@ -72,6 +73,7 @@ void downloadFromMedia(
 void showSniffedSheet(
   BuildContext pageContext,
   AppState state,
+  SniffStore store,
   Future<void> Function(SniffedMedia media) onPlay, {
   required void Function(String url) onOpenPage,
 }) {
@@ -100,6 +102,7 @@ void showSniffedSheet(
       child: SniffSheet(
         pageContext: pageContext,
         state: state,
+        store: store,
         onPlay: onPlay,
         onOpenPage: onOpenPage,
         hasPlayer: hasPlayer,
@@ -118,6 +121,7 @@ class SniffSheet extends StatefulWidget {
     super.key,
     required this.pageContext,
     required this.state,
+    required this.store,
     required this.onPlay,
     required this.onOpenPage,
     required this.hasPlayer,
@@ -125,6 +129,13 @@ class SniffSheet extends StatefulWidget {
 
   final BuildContext pageContext;
   final AppState state;
+
+  /// 这份面板要展示的嗅探结果（0.8.3）。
+  ///
+  /// 以前读 `state.sniffed`——那是「活动会话」的 store，而活动会话曾经永远停在
+  /// 第一个建 WebView 的标签上，于是切标签后列表串台。现在由打开面板的一方
+  /// 直接把当前标签的 store 递进来，数据与「我打开的是哪个标签」强绑定。
+  final SniffStore store;
   final Future<void> Function(SniffedMedia media) onPlay;
   final void Function(String url) onOpenPage;
   final bool hasPlayer;
@@ -188,9 +199,9 @@ class SniffSheetState extends State<SniffSheet> {
     return ListenableBuilder(
       listenable: widget.state,
       builder: (context, _) {
-        final all = widget.state.sniffed;
+        final all = widget.store.items;
         final items = _visible(all);
-        final hints = widget.state.clickHints;
+        final hints = widget.store.hints;
         final overlayCount = all.where((m) => m.overlayPlay).length;
         final adCount = all.where((m) => m.suspectAd).length;
         final counts = <SniffGroup, int>{
