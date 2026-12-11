@@ -670,7 +670,7 @@ class _HomeScreenState extends State<HomeScreen>
               ),
             // 0.8.0：主界面就是标签 #1 —— 根路由不再自建 WebView，
             // 直接渲染当前活动标签的页面；标签数把它算进去。
-            const TabBrowserHost(showGridInitially: false),
+            const TabBrowserHost(),
           ],
         ),
       ),

@@ -216,8 +216,15 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   `AppState.addBackInterceptor` 登记、在 `dispose` 里注销，由 `HomeScreen` 统一调用。
   **同一路由里绝不能再挂第二个 `PopScope`**：框架把「被拦下的返回」广播给该路由注册的
   每一个 `PopEntry`，两处都会执行（0.8.0 就是这样出现「后退一页 + 再按一次退出」，
-  连按两次直接退出 App）。切换器是 `Stack` 盖在页面上的浮层，**不要写回
-  `body: _showGrid ? grid : page`**——那会把活的 WebView 整棵下树，回页面必然 reload。
+  连按两次直接退出 App）。**切换器是独立路由**（0.8.4）：`Navigator.push` 一条
+  `PageRouteBuilder(opaque: false)`，页面作为下层路由继续存活，返回由 `Navigator` 自己 pop
+  ——所以判定表里**没有**「总览」这一维，不要再把 `gridShown` 加回来。
+  两条底线：**不要写回 `body: _showGrid ? grid : page`**（那会把活的 WebView 整棵下树，
+  回页面必然 reload）；**`_closeGrid()` 必须先判 `_gridOpen` 与 `canPop`**，
+  它被点卡片 / 新建 / 关闭其他 / 关闭全部多处调用，判错一次就把根路由弹掉（整屏黑）。
+  路由的 `builder` 只跑一次，内容重建靠 `_gridListenable`
+  （`Listenable.merge([_windows, _app, _settings, _gridTicker])`），
+  缩略图这类宿主内部变化要 `_gridTicker.tick()`，否则切换器停在打开那一刻的图。
   **但「一条链」只覆盖根路由**（0.8.2）：`Navigator.maybePop` 只问栈顶路由的
   `popDisposition`（`navigator.dart` 里的 `lastEntry`），根路由的 `PopScope`
   在 push 出来的页面上**根本不参与**——所以 `AppState` 拦截器只对「根路由是栈顶」时有效。
