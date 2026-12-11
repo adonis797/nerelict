@@ -218,7 +218,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.3+55'), 'pubspec 基础版本为 0.8.3 / code 55');
+  check(pubspec.contains('version: 0.8.4+56'), 'pubspec 基础版本为 0.8.4 / code 56');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.3'"), '设置页版本为 0.8.3');
+  check(settingsFile.contains("appVersion = '0.8.4'"), '设置页版本为 0.8.4');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -535,7 +535,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 54;
+  const int publishedVersionCode = 55;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -546,7 +546,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.3', '当前展示版本为 0.8.3');
+  check(semver == '0.8.4', '当前展示版本为 0.8.4');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -2265,9 +2265,8 @@ void main() {
   final hbT = bodyOf(tabs049, 'Future<bool> _handlePageBack()');
   check(!hbT.contains('closePlayer()'),
       '页面层不再自己关播放器（顺序交给壳层，避免两边各关一次）');
-  check(hbT.contains('resolvePageBack(') &&
-      hbT.contains('gridShown: _showGrid'),
-      '页面层返回由 back_router 判定');
+  check(hbT.contains('resolvePageBack(') && !hbT.contains('gridShown'),
+      '页面层返回由 back_router 判定（0.8.4 起不再有「总览」这一维）');
 
   // 问题 1：标签页不再无条件离开
   check(tabs049.contains('Future<bool> _handlePageBack()') &&
@@ -2339,14 +2338,15 @@ void main() {
   final main078 = read('lib/main.dart');
 
   // 点「标签页」按钮就该看到总览：默认落在当前页等于「点了没反应」
-  // 0.8.0：_showGrid 初值由参数决定——标签页入口先看总览，根路由直接看页面
-  check(tabs078.contains('late bool _showGrid = widget.showGridInitially;') &&
-      tabs078.contains('this.showGridInitially = false'),
-      '总览初值由参数决定（根路由直接看页面）');
-  check(tabs078.contains('gridShown: _showGrid') &&
-      tabs078.contains('PageBack.closeGrid') &&
+  // 0.8.4：切换器是路由，没有「进来先看总览」这种初值了
+  check(!tabs078.contains('_showGrid') &&
+      !tabs078.contains('showGridInitially') &&
+      tabs078.contains('bool _gridOpen = false;'),
+      '切换器不再是页面内状态（0.8.4 改成独立路由）');
+  check(!tabs078.contains('PageBack.closeGrid') &&
+      tabs078.contains('Navigator.of(context).push(_gridRoute())') &&
       !tabs078.contains('widget.onExit'),
-      '总览态按返回：收起总览回到当前标签（总览不进返回栈）');
+      '切换器是独立路由：返回由 Navigator pop，不进判定表');
   check(tabs078.contains('onNew: () {'),
       '总览里能新建标签');
 
@@ -2562,8 +2562,9 @@ void main() {
       '根路由渲染 TabBrowserHost，不再用 BrowserTab');
   check(!File('lib/ui/browser_tab.dart').existsSync(),
       'browser_tab.dart 已删除（两套实现收成一套）');
-  check(main080.contains('showGridInitially: false'),
-      '根路由直接显示活动标签的页面，不先看总览');
+  check(!main080.contains('showGridInitially') &&
+      main080.contains('const TabBrowserHost()'),
+      '根路由只放 TabBrowserHost，没有「先看总览」的初值（0.8.4）');
 
   // mainId 与独立主界面 store
   check(!host080.contains('static const String mainId'),
@@ -2638,11 +2639,13 @@ void main() {
       router081.contains('if (!pageTried) return ShellBack.askPage;') &&
       router081.contains('if (hasPlayer) return ShellBack.closeMini;'),
       '壳层顺序：播放器 → 页面层 → 小窗 → 退出');
-  check(router081.contains('if (gridShown) return PageBack.closeGrid;') &&
+  check(!router081.contains('gridShown') &&
+      !router081.contains('PageBack.closeGrid') &&
+      !router081.contains('enum PageBack {\n  /// 总览') &&
       router081.contains('if (!hasPage) return PageBack.notHandled;') &&
       router081.contains('if (canGoBack) return PageBack.backInPage;') &&
       router081.contains('return PageBack.goHome;'),
-      '页面层顺序：收总览 → 后退 → 回首页 → 交回壳层');
+      '页面层顺序：后退 → 回首页 → 交回壳层（总览维随路由化删除）');
 
   // 同一路由只能有一个 PopScope
   check(!tabs081.contains('onPopInvokedWithResult'),
@@ -2659,13 +2662,14 @@ void main() {
       '根路由先问壳层，再问页面层');
 
   // 切换器盖在页面上，不再替换 body
-  check(tabs081.contains('body: Stack(') &&
-      !tabs081.contains('body: _showGrid'),
-      'body 是 Stack，不再是 _showGrid 三元');
-  check(tabs081.contains('if (_showGrid)') &&
-      tabs081.contains('Positioned.fill(') &&
+  check(!tabs081.contains('body: Stack(') &&
+      !tabs081.contains('if (_showGrid)') &&
+      tabs081.contains('body: SafeArea('),
+      '页面就是 body，切换器不再和它挤在同一棵树里（0.8.4）');
+  check(tabs081.contains('if (_showGrid)') == false &&
+      tabs081.contains('Route<void> _gridRoute()') &&
       tabs081.contains('IndexedStack('),
-      '总览用 Positioned.fill 盖在 IndexedStack 上');
+      '切换器是一条 opaque:false 的路由，页面留在 IndexedStack 里');
   final openGrid081 = () {
     final i = tabs081.indexOf('Future<void> _openGrid()');
     return i < 0 ? '' : tabs081.substring(i, (i + 520).clamp(0, tabs081.length));
@@ -2744,13 +2748,13 @@ void main() {
       'PopScope 只在被拦下时退子状态，放行时不动');
 
   // 总览：先开再截图
-  final openGrid082 = bodyOf(tabs082, 'Future<void> _openGrid()', 700);
-  final setIdx = openGrid082.indexOf('setState(() => _showGrid = true)');
-  final capIdx082 = openGrid082.indexOf('_captureThumbnail(id)');
-  check(setIdx > 0 && capIdx082 > 0 && setIdx < capIdx082,
-      '先 setState 开总览，截图放在后面（重页面上不再像没反应）');
-  check(tabs082.contains('unawaited(_captureThumbnail(id))'),
-      '截图不 await，不挡打开总览');
+  final openGrid082 = bodyOf(tabs082, 'Future<void> _openGrid()', 900);
+  final capIdx082 = openGrid082.indexOf('unawaited(_captureThumbnail(id))');
+  final pushIdx082 = openGrid082.indexOf('push(_gridRoute())');
+  check(capIdx082 > 0 && pushIdx082 > 0,
+      '截图与 push 都在 _openGrid 里');
+  check(!openGrid082.contains('await _captureThumbnail'),
+      '截图不 await，不挡着打开切换器（重页面上不再像没反应）');
   // 取到下一个方法之前为止，避免把 _forgetTab 里的 remove 算进来
   final thumb082 = bodyOf(tabs082, 'void _onThumbnail(', 432);
   check(thumb082.contains('if (image == null) return;') &&
@@ -2780,9 +2784,9 @@ void main() {
       main082.contains('exitArmAfterPageBack(_lastBackAt, consumed)'),
       'HomeScreen 页面层消费返回后清武装');
 
-  // 关闭其他：只剩一个标签就收总览
-  check(tabs082.contains('if (_windows.count <= 1) _showGrid = false'),
-      '「关闭其他」只剩一个标签时收起总览');
+  // 关闭其他：只剩一个标签就收起切换器（0.8.4 改成 pop 路由）
+  check(tabs082.contains('if (_windows.count <= 1) _closeGrid();'),
+      '「关闭其他」只剩一个标签时收起切换器');
 
   // 文档
   final readme082 = read('README.md');
@@ -2839,10 +2843,10 @@ void main() {
   // 关标签 / 整组：只剩一个时收总览（与「关闭其他」同一口径）
   final closeWin083 = bodyOf(tabs083, 'void _closeWindow(String id)', 700);
   final closeGrp083 = bodyOf(tabs083, "void _closeGroup(String groupId)", 900);
-  check(closeWin083.contains('if (_windows.count <= 1) _showGrid = false'),
-      '关单个标签后只剩一个：收起总览');
-  check(closeGrp083.contains('if (_windows.count <= 1) _showGrid = false'),
-      '整组关闭后只剩一个：收起总览');
+  check(closeWin083.contains('if (_windows.count <= 1) _closeGrid();'),
+      '关单个标签后只剩一个：收起切换器');
+  check(closeGrp083.contains('if (_windows.count <= 1) _closeGrid();'),
+      '整组关闭后只剩一个：收起切换器');
 
   // 文档
   final readme083 = read('README.md');
@@ -2850,6 +2854,72 @@ void main() {
       'README 版本历史写了 0.8.3');
   check(read('../AGENTS.md').contains('活动会话必须跟着可见标签走'),
       'AGENTS 写明活动会话随标签走');
+
+  stdout.writeln('=== 57. 0.8.4 切换器做成路由 ===');
+  final tabs084 = read('lib/ui/browser_windows_page.dart');
+  final router084 = read('lib/services/back_router.dart');
+  final main084 = read('lib/main.dart');
+
+  // 页面内状态彻底消失
+  check(!tabs084.contains('_showGrid'), '页面里不再有 _showGrid');
+  check(!tabs084.contains('showGridInitially') && !main084.contains('showGridInitially'),
+      'showGridInitially 参数已删（不再有「进来先看总览」）');
+
+  // 打开：一条 opaque:false 的路由
+  final gridRoute084 = bodyOf(tabs084, 'Route<void> _gridRoute()', 900);
+  check(gridRoute084.contains('PageRouteBuilder<void>(') &&
+      gridRoute084.contains('opaque: false'),
+      '切换器是 PageRouteBuilder + opaque:false（下层页面继续存活并绘制）');
+  check(gridRoute084.contains('transitionDuration') &&
+      gridRoute084.contains('ReverseTransitionDuration') ||
+      gridRoute084.contains('reverseTransitionDuration'),
+      '正反两个方向的转场时长都在');
+  check(gridRoute084.contains('FadeTransition(') &&
+      gridRoute084.contains('ScaleTransition('),
+      '转场是淡入 + 轻微缩放，不再硬切');
+  final open084 = bodyOf(tabs084, 'Future<void> _openGrid()', 900);
+  check(open084.contains('Navigator.of(context).push(_gridRoute())'),
+      '_openGrid 真的 push 了切换器路由');
+  check(open084.contains('if (!mounted || _gridOpen) return;'),
+      '重复点按钮不会叠出两条切换器路由');
+
+  // 关闭：两道守卫
+  final close084 = bodyOf(tabs084, 'void _closeGrid()', 500);
+  check(close084.contains('if (!_gridOpen) return;') &&
+      close084.contains('nav.canPop()'),
+      '收起切换器有 _gridOpen + canPop 双守卫（否则会 pop 掉根路由）');
+
+  // 路由内容靠合并监听重建
+  check(tabs084.contains('Listenable.merge(<Listenable>[_windows, _settings, _gridTicker])') &&
+      !tabs084.contains('merge(<Listenable>[_windows, _app'),
+      '切换器监听 标签 / 设置 / ticker，**不挂 AppState**（每秒数次通知会把网格带抖）');
+  final build084 = bodyOf(tabs084, 'Widget _buildGrid()', 700);
+  check(build084.contains('listenable: _gridListenable') == false &&
+      build084.contains('TabGridView(') &&
+      build084.contains('tabs: _windows.windows'),
+      '内容用现取的数据画（TabGridView 收到的是当前标签列表）');
+  check(tabs084.contains('listenable: _gridListenable'),
+      'route 的 pageBuilder 里挂了 ListenableBuilder');
+  check(tabs084.contains('_gridTicker.tick()'),
+      '缩略图 / 会话变化会 tick 路由重建');
+
+  // 判定表少一维
+  check(!router084.contains('gridShown') && !router084.contains('PageBack.closeGrid'),
+      'resolvePageBack 不再有总览维（返回由 Navigator pop 路由）');
+  check(tabs084.contains('PageBack.notHandled') &&
+      !tabs084.contains('case PageBack.closeGrid'),
+      '页面层 switch 里没有 closeGrid 分支');
+
+  // body 不再和切换器挤在一起
+  check(tabs084.contains('body: SafeArea(') && !tabs084.contains('body: Stack('),
+      'body 只有页面本体');
+
+  // 文档
+  final readme084 = read('README.md');
+  check(readme084.contains('v0.8.4') && readme084.contains('切换器做成路由'),
+      'README 版本历史写了 0.8.4');
+  check(read('../AGENTS.md').contains('切换器是独立路由'),
+      'AGENTS 写明切换器是路由');
 
   stdout.writeln();
   if (failures.isEmpty) {

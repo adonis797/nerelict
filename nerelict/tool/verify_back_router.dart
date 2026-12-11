@@ -33,9 +33,8 @@ ShellBack shell({
       exitArmed: exitArmed,
     );
 
-PageBack page({bool grid = false, bool hasPage = false, bool canGoBack = false}) =>
+PageBack page({bool hasPage = false, bool canGoBack = false}) =>
     resolvePageBack(
-      gridShown: grid,
       hasPage: hasPage,
       canGoBack: canGoBack,
     );
@@ -66,12 +65,11 @@ void main() {
           ShellBack.closeMini,
       '小窗还在时先收窗，不直接退出');
 
-  stdout.writeln('=== 4. 页面层：总览不进返回栈 ===');
-  check(page(grid: true) == PageBack.closeGrid, '总览态：收起总览');
-  check(page(grid: true, hasPage: true) == PageBack.closeGrid,
-      '总览盖着网页也先收总览（用户看不见下面）');
-  check(page(grid: true, hasPage: true, canGoBack: true) == PageBack.closeGrid,
-      '总览态不先退网页（按了没反应的那种）');
+  stdout.writeln('=== 4. 页面层：切换器不再是这一维（0.8.4）===');
+  check(PageBack.values.length == 3,
+      '页面层只剩 3 个动作（后退 / 回首页 / 交回）；closeGrid 已随路由化删除');
+  check(!PageBack.values.any((v) => v.name == 'closeGrid'),
+      '总览的「收起」不再由返回判定处理——它自己的路由被 Navigator pop');
 
   stdout.writeln('=== 5. 页面层：网页 → 首页 ===');
   check(page(hasPage: true, canGoBack: true) == PageBack.backInPage,
@@ -87,7 +85,7 @@ void main() {
   var stuck = 0;
   for (final hasPlayer in <bool>[false, true]) {
     for (final mini in <bool>[false, true]) {
-      for (final grid in <bool>[false, true]) {
+      {
         for (final hasPage in <bool>[false, true]) {
           for (final canGoBack in <bool>[false, true]) {
             for (final armed in <bool>[false, true]) {
@@ -100,7 +98,6 @@ void main() {
                 executesShell = true;
               } else {
                 final pageAction = page(
-                  grid: grid,
                   hasPage: hasPage,
                   canGoBack: canGoBack,
                 );
@@ -126,7 +123,8 @@ void main() {
       }
     }
   }
-  check(combos == 64, '穷举了 64 种组合（播放器 × 小窗 × 总览 × 网页 × 能后退 × 退出武装）');
+  check(combos == 32,
+      '穷举了 32 种组合（播放器 × 小窗 × 网页 × 能后退 × 退出武装；总览维已随路由化删除）');
   check(multi == 0, '没有任何组合会同时执行页面层与壳层动作');
   check(stuck == 0, '每个组合恰好有一个动作，不会卡在「没人做」');
 
@@ -165,9 +163,10 @@ void main() {
   check(shell(hasPlayer: true, mini: true) == ShellBack.askPage &&
       page(hasPage: true, canGoBack: true) == PageBack.backInPage,
       '小窗开着也能先退网页');
-  // 切换器打开时小窗仍在，返回先收切换器
-  check(page(grid: true, hasPage: true, canGoBack: true) == PageBack.closeGrid,
-      '在切换器里按返回先收起它');
+  // 切换器是独立路由：它开着时根路由不是栈顶，系统返回由 Navigator 直接 pop，
+  // 根本走不到这里——所以判定表里不再有它（0.8.4）
+  check(!PageBack.values.any((v) => v.name == 'closeGrid'),
+      '切换器开着时的返回不在判定表里（路由自己 pop）');
 
   stdout.writeln('');
   if (failures.isEmpty) {

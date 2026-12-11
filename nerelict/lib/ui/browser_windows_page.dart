@@ -78,30 +78,17 @@ import 'settings_tab.dart';
 /// 0.8.0 把主界面也变成标签后，两边共用这一个组件——**标签状态由应用级
 /// `WindowsState` 持有**，这里不建 Provider，也不再有「进入 / 离开标签页」的语义。
 ///
-/// [showGridInitially] 为 true 时先看总览；根路由传 false，直接显示活动标签的页面。
 /// 0.8.1：返回键不再由这里挂 `PopScope`，改为向 `AppState` 登记拦截器。
+/// 0.8.4：切换器是独立路由（`_openGrid` push），不再有「进来先看总览」这种初值。
 class TabBrowserHost extends StatelessWidget {
-  const TabBrowserHost({
-    super.key,
-    this.showGridInitially = false,
-  });
-
-  /// 进来是否先看总览。
-  final bool showGridInitially;
+  const TabBrowserHost({super.key});
 
   @override
-  Widget build(BuildContext context) => _BrowserWindowsView(
-        showGridInitially: showGridInitially,
-      );
+  Widget build(BuildContext context) => const _BrowserWindowsView();
 }
 
 class _BrowserWindowsView extends StatefulWidget {
-  const _BrowserWindowsView({
-    this.showGridInitially = false,
-  });
-
-  /// 进来是否先看总览。根路由传 false（它就是页面本身）。
-  final bool showGridInitially;
+  const _BrowserWindowsView();
 
   @override
   State<_BrowserWindowsView> createState() => _BrowserWindowsViewState();
@@ -138,12 +125,25 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 标签 id → 切走时截下的缩略图（0.7.0）。标签关掉时一并释放。
   final Map<String, ui.Image> _thumbnails = <String, ui.Image>{};
 
-  /// 是否正在看「标签页总览」：整页网格，不是底部弹窗（Chrome 的形态）。
+  /// 切换器是不是已经 push 上去了（0.8.4）。
   ///
-  /// 0.7.8：进来就先看总览。之前默认 false 是直接落在当前标签的网页上，
-  /// 用户点「标签页」按钮期待的是「看整体」，结果只看到刚才那一页，以为点错了。
-  /// 现在与 Chrome 一致：点按钮 → 总览（含新建），再点某张卡片才进那一页。
-  late bool _showGrid = widget.showGridInitially;
+  /// 它是**路由**，不是页面内状态：`_gridOpen` 只用来防止重复打开，
+  /// 以及让 [_closeGrid] 在没有路由时不去 pop 根路由（那会把整屏弹掉）。
+  bool _gridOpen = false;
+
+  /// 缩略图与「会话就绪」这类变化只有宿主自己知道，`WindowsState` 不会通知；
+  /// 切换器是路由、`builder` 只跑一次，不额外 tick 就永远停在打开那一刻的图。
+  final _GridTicker _gridTicker = _GridTicker();
+
+  late final SettingsState _settings;
+
+  /// 切换器路由内容的重建源：标签增删 / 分组归档 / 缩略图 / 嗅探角标 / 自动归档开关。
+  ///
+  /// **刻意不挂 `AppState`**：它每秒会被下载进度通知好几次，挂上去等于让切换器
+  /// 跟着 8Hz 重建（`files_tab.dart` 踩过同一个坑）。嗅探条数变化走
+  /// `onSessionChanged` 里的 `_gridTicker.tick()`，粒度刚好。
+  late final Listenable _gridListenable =
+      Listenable.merge(<Listenable>[_windows, _settings, _gridTicker]);
 
   /// 标签 id → 标签 view 登记的「截一张缩略图」方法。
   final Map<String, Future<ui.Image?> Function()> _capturers =
@@ -174,6 +174,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     super.initState();
     _windows = context.read<WindowsState>();
     _app = context.read<AppState>();
+    _settings = context.read<SettingsState>();
     // 切窗口的路径不止一条：点卡片、长按「窗口」、点「+」新建、`target=_blank`
     // 开新标签、在某个标签里导航……逐个入口加暂停都会漏（0.6.1 真机验证时
     // 「点 + 新建」就没停声）。统一收口在这里：活动窗口换了就停掉离开的那个。
@@ -397,12 +398,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     if (image == null) return;
     _thumbnails[id]?.dispose();
     setState(() => _thumbnails[id] = image);
+    _gridTicker.tick();
   }
 
   /// 关掉一个标签：缩略图与截取方法一起清掉，内存不留残影。
   void _forgetTab(String id) {
     _thumbnails.remove(id)?.dispose();
     _capturers.remove(id);
+    _gridTicker.tick();
   }
 
   /// 向指定窗口注入 `kPauseWebVideosJs`。窗口已关闭 / controller 不在时静默跳过。
@@ -467,6 +470,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _onSessionReady(String id, BrowserSession session) {
     if (_disposed) return;
     _sessions[id] = session;
+    _gridTicker.tick();
     // 0.8.3：冷启动恢复时活动标签的 view 可能晚于别的标签就绪，
     // 到这一刻才登记进 BrowserHost——补一次 activate，不留空窗
     if (id == _windows.activeId) _app.browserHost.activate(id);
@@ -509,14 +513,10 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       }
     }
     final action = resolvePageBack(
-      gridShown: _showGrid,
       hasPage: hasPage,
       canGoBack: canGoBack,
     );
     switch (action) {
-      case PageBack.closeGrid:
-        _closeGrid();
-        return true;
       case PageBack.backInPage:
         final id = activeId;
         if (id == null) return false;
@@ -542,10 +542,16 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     }
   }
 
-  /// 收起总览：直接回到当前标签的页面，不 reload（0.8.1）。
+  /// 收起切换器：pop 掉那条路由，回到下层的页面（不 reload）。
+  ///
+  /// `_gridOpen` 与 `canPop` 两道守卫都要有：这个方法被「点卡片 / 新建 /
+  /// 关闭其他 / 关闭全部 / 关到只剩一个」多处调用，任何一处判断失误都会把
+  /// 根路由弹掉——那是整屏变黑，不是「切回页面」。
   void _closeGrid() {
-    if (!_showGrid) return;
-    if (mounted) setState(() => _showGrid = false);
+    if (!_gridOpen) return;
+    _gridOpen = false;
+    final nav = Navigator.of(context);
+    if (nav.canPop()) nav.pop();
   }
 
   /// 「关闭全部标签」：这是真的关，二次确认。
@@ -626,13 +632,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       _forgetTab(id);
     }
     _windows.closeOthers(active.id);
-    if (mounted) {
-      setState(() {
-        // 0.8.2：只剩一个标签就没有「切换」可言，顺手收起总览，
-        // 否则用户对着一张卡片的网格，还得再按一次返回才能回到页面。
-        if (_windows.count <= 1) _showGrid = false;
-      });
-    }
+    if (mounted) setState(() {});
+    // 0.8.2：只剩一个标签就没有「切换」可言，顺手收起切换器
+    if (_windows.count <= 1) _closeGrid();
   }
 
   void _closeAllTabs() {
@@ -767,6 +769,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           onSessionReady: _onSessionReady,
           onSessionChanged: () {
             if (mounted) setState(() {});
+            _gridTicker.tick();
           },
           onCaptureReady: (id, capture) => _capturers[id] = capture,
           onCaptureGone: _capturers.remove,
@@ -797,115 +800,65 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
 
     return Scaffold(
       backgroundColor: p.bg,
-      // 0.8.1：总览用 Stack **盖在**页面上，而不是把整棵 `body` 换掉。
-      // 之前是 `_showGrid ? grid : page` 三元——进一次总览就把活着的
-      // `BrowserWindowView` 全部下树，回到页面上必然 reload，滚动 / 表单 /
-      // 播放进度全丢（0.7.8 与缩略图专题都以「不销毁」为前提）。
-      // 网格自己是不透明底色（`tab_grid.dart` 的 `Container(color: p.bg)`），
-      // 触摸也不会漏到下面的 WebView。
-      body: Stack(
-        children: <Widget>[
-          SafeArea(
-            bottom: false,
-            child: Column(
-              children: <Widget>[
-                // 0.7.4：标签停在首页时**不显示地址栏**——新标签就是一张主页，
-                // 与 Chrome / 夸克一致；只有真正打开了网址才切成「地址栏在顶部」的形态。
-                if (showHome)
-                  _buildHomeTopBar(p, active)
-                else ...<Widget>[
-                  _buildAddressBar(p, active),
-                  SizedBox(
-                    height: 1.6,
-                    child: NeonProgressBar(
-                      value: active?.loading == true
-                          ? (active!.progress <= 0 ? null : active.progress)
-                          : 1.0,
-                      visible: active?.loading == true,
-                    ),
-                  ),
-                ],
-                Expanded(
-                child: Stack(
-                  children: <Widget>[
-                    if (children.isEmpty)
-                      _EmptyWindowsView(onNew: _newWindow)
-                    else
-                      IndexedStack(index: stackIndex, children: children),
-                    // 首页盖在 WebView 上而不是替换它：切换窗口时不必重建页面，
-                    // 空白窗口的 WebView 也就停在 about:blank 上等着被导航
-                    if (showHome)
-                      Positioned.fill(
-                        child: BrowserHomeView(
-                          key: ValueKey<String>('window-home-${active.id}'),
-                          onOpen: (text) => _loadInWindow(active.id, text),
-                          onAction: _runHomeAction,
-                          onAddSite: _openFavoritesForQuickAccess,
-                        ),
-                      ),
-                    if (active != null && active.error != null && !showHome)
-                      Positioned.fill(
-                        child: TabLoadErrorCard(
-                          palette: p,
-                          url: active.url ?? '',
-                          message: active.error!,
-                          onRetry: _retriers[active.id],
-                          onRetryHttp: _httpRetriers[active.id],
-                          onHome: _goHomeActive,
-                        ),
-                      ),
-                  ],
+      // 0.8.4：切换器是独立路由（`_openGrid` 推一条 `opaque: false` 的路由），
+      // 页面就是这里的 body——不再和它挤在同一棵树里。下层路由在切换器打开时
+      // 仍然存活，所以进出总览不 reload（0.7.8 / 0.8.1 的前提继续成立）。
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: <Widget>[
+            // 0.7.4：标签停在首页时**不显示地址栏**——新标签就是一张主页，
+            // 与 Chrome / 夸克一致；只有真正打开了网址才切成「地址栏在顶部」的形态。
+            if (showHome)
+              _buildHomeTopBar(p, active)
+            else ...<Widget>[
+              _buildAddressBar(p, active),
+              SizedBox(
+                height: 1.6,
+                child: NeonProgressBar(
+                  value: active?.loading == true
+                      ? (active!.progress <= 0 ? null : active.progress)
+                      : 1.0,
+                  visible: active?.loading == true,
                 ),
               ),
-              // 0.8.0：底部工具条整段删除。后退交给系统返回；
-              // 前进不做（Chrome Android 也没有）；标签入口在右上角。
+            ],
+            Expanded(
+            child: Stack(
+              children: <Widget>[
+                if (children.isEmpty)
+                  _EmptyWindowsView(onNew: _newWindow)
+                else
+                  IndexedStack(index: stackIndex, children: children),
+                // 首页盖在 WebView 上而不是替换它：切换窗口时不必重建页面，
+                // 空白窗口的 WebView 也就停在 about:blank 上等着被导航
+                if (showHome)
+                  Positioned.fill(
+                    child: BrowserHomeView(
+                      key: ValueKey<String>('window-home-${active.id}'),
+                      onOpen: (text) => _loadInWindow(active.id, text),
+                      onAction: _runHomeAction,
+                      onAddSite: _openFavoritesForQuickAccess,
+                    ),
+                  ),
+                if (active != null && active.error != null && !showHome)
+                  Positioned.fill(
+                    child: TabLoadErrorCard(
+                      palette: p,
+                      url: active.url ?? '',
+                      message: active.error!,
+                      onRetry: _retriers[active.id],
+                      onRetryHttp: _httpRetriers[active.id],
+                      onHome: _goHomeActive,
+                    ),
+                  ),
               ],
             ),
           ),
-          // 总览盖在页面上：页面留在树上，进出总览不 reload（0.8.1）。
-          if (_showGrid)
-            Positioned.fill(
-              child: TabGridView(
-                tabs: windows,
-                activeId: state.activeId,
-                thumbnails: _thumbnails,
-                sniffCounts: <String, int>{
-                  for (final entry in _sessions.entries)
-                    entry.key: entry.value.store.count,
-                },
-                onOpen: _openTab,
-                onClose: _closeWindow,
-                onNew: () {
-                  _closeGrid();
-                  _newWindow();
-                },
-                onCloseAll: _confirmCloseAll,
-                onOpenDownloads: _openDownloadTasks,
-                // 0.7.3：分组与归档
-                groups: state.groups,
-                archived: state.archivedWindows,
-                autoArchive: context.read<SettingsState>().autoArchiveTabs,
-                onToggleAutoArchive: (enabled) =>
-                    context.read<SettingsState>().setAutoArchiveTabs(enabled),
-                onAddGroup: (name) => state.addGroup(name).id,
-                onRenameGroup: state.renameGroup,
-                onDeleteGroup: state.deleteGroup,
-                onCloseGroup: _closeGroup,
-                onSetGroup: state.moveToGroup,
-                onArchive: (id) => _archiveTab(id),
-                onUnarchive: (id) {
-                  state.unarchiveTab(id);
-                  _openTab(id);
-                },
-                onRestoreArchived: _restoreAllArchived,
-                onDeleteArchived: _deleteAllArchived,
-                // 0.7.9：最近关闭入口在这里；页面 ⋮ 已不重复放一份（0.8.1）
-                onShowClosedTabs: _showClosedTabs,
-                closedTabCount: state.closedTabs.length,
-                onCloseOthers: _confirmCloseOthers,
-              ),
-            ),
-        ],
+          // 0.8.0：底部工具条整段删除。后退交给系统返回；
+          // 前进不做（Chrome Android 也没有）；标签入口在右上角。
+          ],
+        ),
       ),
     );
   }
@@ -1389,12 +1342,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _forgetTab(id);
     _windows.close(id);
     // 关掉当前标签会换一个活动标签：自己重建一次（见 _onActiveWindowChanged 的说明）
-    if (mounted) {
-      setState(() {
-        // 0.8.3：只剩一个标签就没有「切换」可言，与「关闭其他」口径一致
-        if (_windows.count <= 1) _showGrid = false;
-      });
-    }
+    if (mounted) setState(() {});
+    // 0.8.3 起：只剩一个标签就没有「切换」可言，收起切换器（0.8.4 是 pop 路由）
+    if (_windows.count <= 1) _closeGrid();
     // 0.8.0：根路由下不能 pop（标签数恒 ≥1，总有页面可画）。
   }
 
@@ -1428,11 +1378,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     }
     _windows.closeGroup(groupId);
     // 整组关掉可能把活动标签换走：自己重建一次
-    if (mounted) {
-      setState(() {
-        if (_windows.count <= 1) _showGrid = false;
-      });
-    }
+    if (mounted) setState(() {});
+    if (_windows.count <= 1) _closeGrid();
     // 0.8.0：根路由不能 pop（标签数恒 ≥1）
   }
 
@@ -1472,7 +1419,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 先把快照标活、再激活，界面立刻切过去，页面在底下重新加载。
   void _openTab(String id) {
     if (_disposed || !mounted) return;
-    if (_showGrid) setState(() => _showGrid = false);
+    // 切换器若是开着的，点卡片就等于「关掉它」，走同一条 pop
+    _closeGrid();
     _openRestoredTab(id);
     _windows.activate(id);
     unawaited(_freezeOverflow());
@@ -1495,14 +1443,98 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   ///
   /// 退出总览不自动续播，与 0.6.1「切走即停声」一致。
   Future<void> _openGrid() async {
-    if (!mounted) return;
-    setState(() => _showGrid = true);
-    // 总览盖上来以后地址栏仍然在树上：先收键盘，否则输入框被盖住、键盘还举着
+    if (!mounted || _gridOpen) return;
+    // 地址栏在下层路由里还活着：先收键盘，否则输入框被盖住、键盘还举着
     _urlFocus.unfocus();
     final id = _windows.activeId;
-    if (id == null) return;
-    _pauseWindowMedia(id);
-    unawaited(_captureThumbnail(id));
+    if (id != null) {
+      _pauseWindowMedia(id);
+      // 0.8.2：截图不挡着打开；0.8.4 起它正好在转场那 200ms 里补上
+      unawaited(_captureThumbnail(id));
+    }
+    _gridOpen = true;
+    await Navigator.of(context).push(_gridRoute());
+    // 被系统返回 pop 掉时也要归位（`_closeGrid` 那条路已经先置 false）
+    if (mounted && _gridOpen) _gridOpen = false;
+  }
+
+  /// 切换器路由（0.8.4）。
+  ///
+  /// `opaque: false` 是这里的关键：下层那条（页面）继续存活并继续绘制，
+  /// 所以进出切换器不 reload，滚动 / 表单 / 播放进度都留着。
+  /// 用 `opaque: true` 的话，转场期间下层不会被绘制，动画会露出黑底。
+  Route<void> _gridRoute() {
+    return PageRouteBuilder<void>(
+      opaque: false,
+      transitionDuration: const Duration(milliseconds: 220),
+      reverseTransitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (context, animation, secondaryAnimation) =>
+          ListenableBuilder(
+        // 路由的 builder 只跑一次，数据靠这个合并监听刷新
+        listenable: _gridListenable,
+        builder: (context, _) => _buildGrid(),
+      ),
+      transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.96, end: 1).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
+  /// 切换器的内容。数据全部现取，所以每次重建都是最新的。
+  Widget _buildGrid() {
+    final p = paletteOf(context);
+    return Material(
+      color: p.bg,
+      child: TabGridView(
+        tabs: _windows.windows,
+        activeId: _windows.activeId,
+        thumbnails: _thumbnails,
+        sniffCounts: <String, int>{
+          for (final entry in _sessions.entries)
+            entry.key: entry.value.store.count,
+        },
+        onOpen: _openTab,
+        onClose: _closeWindow,
+        onNew: () {
+          _closeGrid();
+          _newWindow();
+        },
+        onCloseAll: _confirmCloseAll,
+        onOpenDownloads: _openDownloadTasks,
+        // 0.7.3：分组与归档
+        groups: _windows.groups,
+        archived: _windows.archivedWindows,
+        autoArchive: _settings.autoArchiveTabs,
+        onToggleAutoArchive: _settings.setAutoArchiveTabs,
+        onAddGroup: (name) => _windows.addGroup(name).id,
+        onRenameGroup: _windows.renameGroup,
+        onDeleteGroup: _windows.deleteGroup,
+        onCloseGroup: _closeGroup,
+        onSetGroup: _windows.moveToGroup,
+        onArchive: (id) => _archiveTab(id),
+        onUnarchive: (id) {
+          _windows.unarchiveTab(id);
+          _openTab(id);
+        },
+        onRestoreArchived: _restoreAllArchived,
+        onDeleteArchived: _deleteAllArchived,
+        // 0.7.9：最近关闭入口在这里；页面 ⋮ 已不重复放一份（0.8.1）
+        onShowClosedTabs: _showClosedTabs,
+        closedTabCount: _windows.closedTabs.length,
+        onCloseOthers: _confirmCloseOthers,
+      ),
+    );
   }
 
 }
@@ -2596,4 +2628,12 @@ String kRestoreScrollJs(double y) {
   } catch (e) {}
 })();
 ''';
+}
+
+/// 切换器路由的重建信号（0.8.4）。
+///
+/// 缩略图、会话就绪这些只存在宿主 State 里，`WindowsState` 不知道它们变了；
+/// 路由的 `builder` 又只跑一次——不单独 tick，切换器就永远停在打开那一刻的图。
+class _GridTicker extends ChangeNotifier {
+  void tick() => notifyListeners();
 }

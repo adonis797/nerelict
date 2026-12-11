@@ -52,10 +52,11 @@ ShellBack resolveShellBack({
 }
 
 /// 页面层（标签宿主）看到的一次返回该做什么。
+///
+/// 0.8.4：切换器已经是独立路由，「总览盖着页面」那种状态不会再走到这里——
+/// 它开着时根路由不是栈顶，系统返回由 `Navigator` 自己 pop 掉那条路由，
+/// `closeGrid` 因此整个删掉（判定表少一维，组合从 64 变 32）。
 enum PageBack {
-  /// 总览盖着页面：收起总览，回到当前标签（总览不进返回栈）。
-  closeGrid,
-
   /// 网页还能后退：退一页。
   backInPage,
 
@@ -67,11 +68,9 @@ enum PageBack {
 }
 
 PageBack resolvePageBack({
-  required bool gridShown,
   required bool hasPage,
   required bool canGoBack,
 }) {
-  if (gridShown) return PageBack.closeGrid;
   if (!hasPage) return PageBack.notHandled;
   if (canGoBack) return PageBack.backInPage;
   return PageBack.goHome;
