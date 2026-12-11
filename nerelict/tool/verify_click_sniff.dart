@@ -279,7 +279,8 @@ void main() {
   check(browser.contains('onClickEvent: _onClickEvent'), '标签接住 session 分发的点击事件');
   check(read('lib/ui/tab_page_view.dart').contains('浮层视频已捕获'), '浮层捕获有浮标文案');
   check(sheet.contains('浮层捕获'), '面板有浮层筛选');
-  check(sheet.contains('clickHints'), '面板展示跨域播放器候选');
+  // 0.8.3：面板改读传入的 store（`store.hints`），不再读全局活动 store
+  check(sheet.contains('store.hints'), '面板展示跨域播放器候选');
   check(sheet.contains('_overlayOnly'), '面板可只看浮层捕获');
   check(settings.contains('点击捕获浮层视频'), '设置页有开关');
   check(settingsState.contains("_kClickCapture = 'click_capture'"), '开关持久化键');

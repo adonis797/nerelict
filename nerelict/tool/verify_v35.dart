@@ -218,7 +218,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.2+54'), 'pubspec 基础版本为 0.8.2 / code 54');
+  check(pubspec.contains('version: 0.8.3+55'), 'pubspec 基础版本为 0.8.3 / code 55');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.2'"), '设置页版本为 0.8.2');
+  check(settingsFile.contains("appVersion = '0.8.3'"), '设置页版本为 0.8.3');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -535,7 +535,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 53;
+  const int publishedVersionCode = 54;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -546,7 +546,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.2', '当前展示版本为 0.8.2');
+  check(semver == '0.8.3', '当前展示版本为 0.8.3');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -891,7 +891,8 @@ void main() {
   final browser31 = read('lib/ui/browser_windows_page.dart');
   check(!browser31.contains('播放器在跨域页面内'),
       '跨域播放器不再每点一次就弹提示');
-  check(read('lib/ui/sniff_sheet.dart').contains('clickHints'),
+  // 0.8.3：面板改读传入的 store（`store.hints`），不再读全局活动 store
+  check(read('lib/ui/sniff_sheet.dart').contains('store.hints'),
       '跨域播放器仍记进候选，⚡ 面板仍可打开');
   check(browser31.contains('_mseNotified'), 'MSE 回扫提示每页只弹一次');
   check(browser31.contains('_shieldNotified'), '遮挡层提示仍然每页只弹一次');
@@ -1244,9 +1245,11 @@ void main() {
       'ExoPlayer 直连不被动过（当前播放是通的）');
   check(read('lib/services/page_cookie_probe.dart').contains('lastHost'),
       '页面 Cookie 读数按 host 存，换站不串');
-  // 0.8.0：探针挂在标签 view 里（主界面就是标签）
-  check(read('lib/ui/browser_windows_page.dart').contains('PageCookieProbe.attach('),
-      'WebView 侧注入读数探针');
+  // 0.8.3：探针不再有全局 attach（任一标签 dispose 会把大家的读法一起清掉）
+  check(!read('lib/ui/browser_windows_page.dart').contains('PageCookieProbe.attach(') &&
+      read('lib/ui/browser_windows_page.dart')
+          .contains('PageCookieProbe.refresh('),
+      'WebView 侧每次带自己的读法刷新探针（不再是全局单例）');
   check(projectFile('tool/verify_browser_headers.dart').existsSync(),
       '提供头映射与诊断的纯 Dart 断言');
   check(projectFile('docs/SPECS/v0.4.12-download-auth-recap.md').existsSync(),
@@ -2785,6 +2788,68 @@ void main() {
   final readme082 = read('README.md');
   check(readme082.contains('v0.8.2') && readme082.contains('返回键归位到每条路由'),
       'README 版本历史写了 0.8.2');
+
+  stdout.writeln('=== 56. 0.8.3 嗅探跟对人（接线型断言）===');
+  final host083 = read('lib/state/browser_host.dart');
+  final rule083 = read('lib/state/active_session_rule.dart');
+  final tabs083 = read('lib/ui/browser_windows_page.dart');
+  final sheet083 = read('lib/ui/sniff_sheet.dart');
+  final probe083 = read('lib/services/page_cookie_probe.dart');
+
+  // 判定本身
+  check(rule083.contains('String? resolveActiveSessionId(') &&
+      rule083.contains("if (preferred != null && live.contains(preferred))"),
+      '活动会话判定是纯函数（dart run 可测）');
+  check(host083.contains('resolveActiveSessionId(') &&
+      host083.contains('static String? resolveActiveId('),
+      'BrowserHost 转发这条判定');
+
+  // 接线：这一版的重点，断言的是**调用点**而不是被调用方存在
+  final activeCb083 = bodyOf(tabs083, 'void _onActiveWindowChanged()', 1600);
+  check(activeCb083.contains('browserHost.activate(current)'),
+      '切标签时真的调用了 browserHost.activate');
+  check(activeCb083.indexOf('browserHost.activate(current)') <
+          activeCb083.indexOf('if (!switched'),
+      'activate 在「没切换就 return」之前：首帧进入也要归位');
+  final sessCb083 = bodyOf(tabs083, 'void _onSessionReady(', 700);
+  check(sessCb083.contains('if (id == _windows.activeId)') &&
+      sessCb083.contains('browserHost.activate(id)'),
+      '会话就绪时若正是活动标签，补一次 activate（恢复冷启动的空窗）');
+
+  // 面板绑到当前标签的 store
+  check(tabs083.contains('session.store,\n'), '嗅探面板用当前会话的 store 取数');
+  check(sheet083.contains('final SniffStore store;') &&
+      sheet083.contains('final all = widget.store.items;') &&
+      sheet083.contains('final hints = widget.store.hints;'),
+      'SniffSheet 只认传进来的 store，不再读 AppState 的「活动」');
+  check(!sheet083.contains('widget.state.sniffed'), '面板不再读全局活动 store');
+
+  // 探针
+  check(!probe083.contains('static Future<int?> Function()? _reader') &&
+      probe083.contains('static final Map<String, int> _byHost'),
+      '探针没有全局读法槽了，读数按 host 存');
+  check(probe083.contains('static void clear([String? host])') &&
+      probe083.contains('static Future<void> refresh(\n    String host,'),
+      'clear 可按 host 作废、refresh 由调用方带读法');
+  check(tabs083.contains("PageCookieProbe.clear(Uri.tryParse(url)?.host ?? '')"),
+      '换页只作废当前页面那个 host 的读数');
+  check(tabs083.contains('_readDocumentCookieLength,\n            )'),
+      '刷新时把本页的读法传进去');
+
+  // 关标签 / 整组：只剩一个时收总览（与「关闭其他」同一口径）
+  final closeWin083 = bodyOf(tabs083, 'void _closeWindow(String id)', 700);
+  final closeGrp083 = bodyOf(tabs083, "void _closeGroup(String groupId)", 900);
+  check(closeWin083.contains('if (_windows.count <= 1) _showGrid = false'),
+      '关单个标签后只剩一个：收起总览');
+  check(closeGrp083.contains('if (_windows.count <= 1) _showGrid = false'),
+      '整组关闭后只剩一个：收起总览');
+
+  // 文档
+  final readme083 = read('README.md');
+  check(readme083.contains('v0.8.3') && readme083.contains('嗅探跟对人'),
+      'README 版本历史写了 0.8.3');
+  check(read('../AGENTS.md').contains('活动会话必须跟着可见标签走'),
+      'AGENTS 写明活动会话随标签走');
 
   stdout.writeln();
   if (failures.isEmpty) {
