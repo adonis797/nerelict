@@ -219,8 +219,10 @@ void main() {
       '不调用 clearCache，避免清掉其它窗口的共享缓存');
   check(page.contains('bool get _alive'), '平台回调有生命周期守卫');
   check(page.contains('_released.add(controller)'), 'controller 释放按身份去重');
-  check(!page.contains('SniffChannel') && !page.contains('kSniffJs'),
-      '多窗口不注入嗅探脚本，避免全局单例串扰');
+  // 0.8.0 起每个标签都有自己的 BrowserSession + 注入，串扰靠「一标签一份 store」
+  // 解决，而不是靠「不注入」；0.8.5 的重新嗅探还会显式再跑一次 kSniffJs。
+  check(page.contains('BrowserSession.attach(') && page.contains('store: _store'),
+      '每个标签各自注入嗅探，串扰由会话隔离（一份 store + 四个通道）挡住');
   check(page.contains('_windows.openBlank()') && !page.contains('_showNewWindowDialog'),
       '新建窗口直接落在首页，不再先弹「输入网址」对话框');
   check(page.contains('BrowserHomeView('),

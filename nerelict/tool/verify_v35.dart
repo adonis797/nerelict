@@ -218,7 +218,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.4+56'), 'pubspec 基础版本为 0.8.4 / code 56');
+  check(pubspec.contains('version: 0.8.5+57'), 'pubspec 基础版本为 0.8.5 / code 57');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.4'"), '设置页版本为 0.8.4');
+  check(settingsFile.contains("appVersion = '0.8.5'"), '设置页版本为 0.8.5');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -535,7 +535,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 55;
+  const int publishedVersionCode = 56;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -546,7 +546,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.4', '当前展示版本为 0.8.4');
+  check(semver == '0.8.5', '当前展示版本为 0.8.5');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -2890,7 +2890,7 @@ void main() {
       '收起切换器有 _gridOpen + canPop 双守卫（否则会 pop 掉根路由）');
 
   // 路由内容靠合并监听重建
-  check(tabs084.contains('Listenable.merge(<Listenable>[_windows, _settings, _gridTicker])') &&
+  check(tabs084.contains('Listenable.merge(<Listenable>[_windows, _settings, _hostTicker])') &&
       !tabs084.contains('merge(<Listenable>[_windows, _app'),
       '切换器监听 标签 / 设置 / ticker，**不挂 AppState**（每秒数次通知会把网格带抖）');
   final build084 = bodyOf(tabs084, 'Widget _buildGrid()', 700);
@@ -2900,7 +2900,7 @@ void main() {
       '内容用现取的数据画（TabGridView 收到的是当前标签列表）');
   check(tabs084.contains('listenable: _gridListenable'),
       'route 的 pageBuilder 里挂了 ListenableBuilder');
-  check(tabs084.contains('_gridTicker.tick()'),
+  check(tabs084.contains('_hostTicker.tick()'),
       '缩略图 / 会话变化会 tick 路由重建');
 
   // 判定表少一维
@@ -2920,6 +2920,58 @@ void main() {
       'README 版本历史写了 0.8.4');
   check(read('../AGENTS.md').contains('切换器是独立路由'),
       'AGENTS 写明切换器是路由');
+
+  stdout.writeln('=== 58. 0.8.5 重新嗅探、面板跟着动 ===');
+  final sheet085 = read('lib/ui/sniff_sheet.dart');
+  final tabs085 = read('lib/ui/browser_windows_page.dart');
+  final readme085 = read('README.md');
+
+  // 面板：重建源与按钮
+  check(sheet085.contains('Listenable.merge(<Listenable>[widget.state, widget.ticker])'),
+      '面板监听 AppState + 宿主 ticker（否则开着时列表不动）');
+  check(sheet085.contains('final Future<void> Function() onResniff;') &&
+      sheet085.contains('final Listenable ticker;'),
+      'SniffSheet 收 onResniff / ticker 两个参数');
+  check(sheet085.contains('Icons.refresh') && sheet085.contains('正在重新嗅探'),
+      '头部与空态都有「重新嗅探」，跑的时候转圈');
+  check(sheet085.contains('if (_resniffing) return;'),
+      '重扫按钮挡住连点');
+  check(!sheet085.contains('雷达图标手动嗅探'),
+      '空态不再指向不存在的「雷达图标手动嗅探」');
+
+  // 宿主：四支脚本与顺序
+  final resniff085 = bodyOf(tabs085, 'Future<void> _resniff(BrowserSession session)', 700);
+  final o1 = resniff085.indexOf('kClickSniffResetJs');
+  final o2 = resniff085.indexOf('kClickSniffJs');
+  final o3 = resniff085.indexOf('await session.run(kSniffJs)');
+  final o4 = resniff085.indexOf('kManualSniffJs');
+  check(o1 > 0 && o2 > o1 && o3 > o2 && o4 > o3,
+      '重扫顺序：重置点击捕获 → 重挂点击脚本 → 嗅探器 → 手动扫一轮');
+  check(resniff085.contains('session.store.clearHints()'),
+      '重扫顺带清掉旧的点击提示');
+  check(tabs085.contains('onResniff: () => _resniff(session)') &&
+      tabs085.contains('ticker: _hostTicker,'),
+      '面板拿到重扫回调与宿主 ticker');
+
+  // 两支脚本不再是孤儿
+  check(tabs085.contains('session.run(kClickSniffResetJs)'),
+      'kClickSniffResetJs 有了调用点（此前全仓零引用）');
+  check(tabs085.contains('session.run(kManualSniffJs)'),
+      'kManualSniffJs 不再只在 MSE 兜底分支里被跑');
+
+  // ticker 释放
+  final dispose085 = bodyOf(tabs085, 'void dispose()', 700);
+  check(dispose085.contains('_hostTicker.dispose()'),
+      '宿主销毁时释放 ticker（0.8.4 漏的）');
+
+  // 文档冲突
+  // 只查功能表那一行：版本历史里回顾「以前有个菜单项」是合理的
+  check(!readme085.contains('自动（点到透明整屏层时）/ 菜单'),
+      'README 功能表不再承诺不存在的「清理页面遮挡层」菜单项');
+  check(readme085.contains('仅自动') || readme085.contains('自动（点到透明整屏层时）'),
+      'README 的遮挡层清理写明只走自动');
+  check(readme085.contains('v0.8.5') && readme085.contains('重新嗅探'),
+      'README 版本历史写了 0.8.5');
 
   stdout.writeln();
   if (failures.isEmpty) {
