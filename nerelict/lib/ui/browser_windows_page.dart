@@ -2326,17 +2326,25 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     final settings = context.read<SettingsState>();
     if (!settings.autoTakeover) return;
     if (_app.player != null) return;
+    String url;
+    String title;
+    try {
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      url = (data['url'] as String?)?.trim() ?? '';
+      title = (data['title'] as String?) ?? '';
+    } catch (_) {
+      return;
+    }
+    if (url.isEmpty || !url.startsWith('http')) return;
+    // 0.8.6：抑制只针对**刚关掉的那个视频**。以前只看时间戳，
+    // 于是关掉播放器后 10 秒内点别的视频也不接管，像是功能坏了。
     final closedAt = _app.playerClosedAt;
     if (closedAt != null &&
+        url == _app.playerClosedUrl &&
         DateTime.now().difference(closedAt) < const Duration(seconds: 10)) {
       return;
     }
-    try {
-      final data = jsonDecode(raw) as Map<String, dynamic>;
-      final url = (data['url'] as String?)?.trim() ?? '';
-      if (url.isEmpty || !url.startsWith('http')) return;
-      _openPlayer(url, (data['title'] as String?) ?? '');
-    } catch (_) {}
+    _openPlayer(url, title);
   }
 
   /// 点击捕获：m3u8 / 分片进本窗口列表（store 已收），浮层命中直接起播。

@@ -285,7 +285,13 @@ void main() {
   check(settings.contains('点击捕获浮层视频'), '设置页有开关');
   check(settingsState.contains("_kClickCapture = 'click_capture'"), '开关持久化键');
   check(settingsState.contains('_clickCapture = true'), '默认开启');
-  check(appState.contains('notifySniffUpdated'), 'AppState 在 session 变化时通知 UI');
+  // 0.8.6：`notifySniffUpdated()` 已删——它从来没有调用点，接上等于让每条嗅探
+  // 都触发一次整棵 AppState 重建。UI 靠两条作用域化链路刷新：
+  // 切换器听宿主 ticker，嗅探面板听 Listenable.merge([AppState, 宿主 ticker])。
+  check(!appState.contains('void notifySniffUpdated') &&
+      read('lib/ui/sniff_sheet.dart')
+          .contains('Listenable.merge(<Listenable>[widget.state, widget.ticker])'),
+      '嗅探变化靠作用域化监听刷新面板，不再有「全局 notify」死接口');
   final store = read('lib/services/sniff_store.dart');
   check(store.contains(r'点击/${event.from.isEmpty'), '归因来源可区分');
   check(store.contains('_hints.clear()'), '换页清空跨域候选');

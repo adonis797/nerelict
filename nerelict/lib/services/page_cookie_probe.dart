@@ -19,7 +19,12 @@ class PageCookieProbe {
   const PageCookieProbe._();
 
   /// 每个 host 最近一次的读数（host 一律小写）。
+  ///
+  /// 0.8.6：加 32 条上限，按写入顺序淘汰最早的。这张表只服务 403 诊断文案，
+  /// 32 个 host 足够覆盖一次会话里能同时开的站点数；再留着「只增不减」的容器，
+  /// 和旁边「刻意保持极简」的说法自相矛盾。
   static final Map<String, int> _byHost = <String, int>{};
+  static const int _maxHosts = 32;
 
   /// 最近一次读到的字符数；`null` 表示从未读到（没有 WebView、注入失败或页面还没加载完）。
   static int? lastLength;
@@ -44,7 +49,12 @@ class PageCookieProbe {
     }
     if (value == null) return;
     final h = host.toLowerCase();
+    // 先删再插：同一个 host 重复读时要挪到最新，不要被当成新条目
+    _byHost.remove(h);
     _byHost[h] = value;
+    while (_byHost.length > _maxHosts) {
+      _byHost.remove(_byHost.keys.first);
+    }
     lastLength = value;
     lastHost = h;
   }
