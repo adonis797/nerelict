@@ -76,6 +76,8 @@ void showSniffedSheet(
   SniffStore store,
   Future<void> Function(SniffedMedia media) onPlay, {
   required void Function(String url) onOpenPage,
+  required Future<void> Function() onResniff,
+  required Listenable ticker,
 }) {
   final p = paletteOf(pageContext);
 
@@ -106,6 +108,8 @@ void showSniffedSheet(
         onPlay: onPlay,
         onOpenPage: onOpenPage,
         hasPlayer: hasPlayer,
+        onResniff: onResniff,
+        ticker: ticker,
       ),
     ),
   ).whenComplete(() {
@@ -125,6 +129,8 @@ class SniffSheet extends StatefulWidget {
     required this.onPlay,
     required this.onOpenPage,
     required this.hasPlayer,
+    required this.onResniff,
+    required this.ticker,
   });
 
   final BuildContext pageContext;
@@ -140,6 +146,14 @@ class SniffSheet extends StatefulWidget {
   final void Function(String url) onOpenPage;
   final bool hasPlayer;
 
+  /// 「重新嗅探」：重置点击捕获 + 全量重扫（0.8.5）。由宿主提供，面板只负责触发。
+  final Future<void> Function() onResniff;
+
+  /// 嗅探结果存在每个标签自己的 `SniffStore` 里，变化只通知到宿主，
+  /// `AppState` 不知道——只监听 `state` 的话面板开着时列表不会动。
+  /// 宿主在会话变化时 tick 这个 `Listenable`，面板跟着一起听。
+  final Listenable ticker;
+
   @override
   State<SniffSheet> createState() => SniffSheetState();
 }
@@ -147,6 +161,14 @@ class SniffSheet extends StatefulWidget {
 class SniffSheetState extends State<SniffSheet> {
   final TextEditingController _search = TextEditingController();
   String _query = '';
+
+  /// 结果在 `SniffStore`（会话里），生命在宿主里——两边都要听（0.8.5）。
+  /// 只监听 `widget.state` 的话，页面继续嗅到资源时列表不会动。
+  late final Listenable _listen =
+      Listenable.merge(<Listenable>[widget.state, widget.ticker]);
+
+  /// 正在重扫：按钮转圈并挡住连点
+  bool _resniffing = false;
   SniffGroup? _group;
 
   /// 只看「点击后浮层播放」的捕获结果
@@ -175,6 +197,17 @@ class SniffSheetState extends State<SniffSheet> {
     }).toList();
   }
 
+  /// 重新嗅探：宿主负责重置点击捕获 + 全量重扫，这里只挡连点、管转圈。
+  Future<void> _resniff() async {
+    if (_resniffing) return;
+    setState(() => _resniffing = true);
+    try {
+      await widget.onResniff();
+    } finally {
+      if (mounted) setState(() => _resniffing = false);
+    }
+  }
+
   void _downloadAll(List<SniffedMedia> items) {
     for (final m in items) {
       final pageTitle = m.pageTitle.trim();
@@ -197,7 +230,7 @@ class SniffSheetState extends State<SniffSheet> {
   Widget build(BuildContext context) {
     final p = paletteOf(context);
     return ListenableBuilder(
-      listenable: widget.state,
+      listenable: _listen,
       builder: (context, _) {
         final all = widget.store.items;
         final items = _visible(all);
@@ -238,10 +271,24 @@ class SniffSheetState extends State<SniffSheet> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    '先点一下页面里的视频封面，或点地址栏右侧的雷达图标手动嗅探',
+                                    '先点一下页面里的视频封面，或在这里重新嗅探一次',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                         fontSize: 11.5, color: p.textDisabled),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  TextButton.icon(
+                                    onPressed: _resniffing ? null : _resniff,
+                                    icon: _resniffing
+                                        ? const SizedBox(
+                                            width: 14,
+                                            height: 14,
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2),
+                                          )
+                                        : const Icon(Icons.refresh, size: 16),
+                                    label: Text(
+                                        _resniffing ? '正在重新嗅探' : '重新嗅探'),
                                   ),
                                 ],
                               ),
@@ -317,6 +364,20 @@ class SniffSheetState extends State<SniffSheet> {
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
             ),
+          IconButton(
+            tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（含重置点击捕获）',
+            icon: _resniffing
+                ? SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+                    ),
+                  )
+                : Icon(Icons.refresh, size: 18, color: p.accent),
+            onPressed: _resniffing ? null : _resniff,
+          ),
           IconButton(
             tooltip: '清空嗅探结果',
             icon: Icon(Icons.delete_outline, size: 18, color: p.textFaint),

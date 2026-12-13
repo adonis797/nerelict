@@ -131,9 +131,10 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 以及让 [_closeGrid] 在没有路由时不去 pop 根路由（那会把整屏弹掉）。
   bool _gridOpen = false;
 
-  /// 缩略图与「会话就绪」这类变化只有宿主自己知道，`WindowsState` 不会通知；
-  /// 切换器是路由、`builder` 只跑一次，不额外 tick 就永远停在打开那一刻的图。
-  final _GridTicker _gridTicker = _GridTicker();
+  /// 缩略图、会话就绪、嗅探结果这类变化只有宿主自己知道，`WindowsState` 与
+  /// `AppState` 都不会通知：切换器是路由（`builder` 只跑一次）、嗅探面板只监听
+  /// `AppState`——不额外 tick，一个会停在打开那一刻的图，一个列表压根不动。
+  final _HostTicker _hostTicker = _HostTicker();
 
   late final SettingsState _settings;
 
@@ -141,9 +142,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   ///
   /// **刻意不挂 `AppState`**：它每秒会被下载进度通知好几次，挂上去等于让切换器
   /// 跟着 8Hz 重建（`files_tab.dart` 踩过同一个坑）。嗅探条数变化走
-  /// `onSessionChanged` 里的 `_gridTicker.tick()`，粒度刚好。
+  /// `onSessionChanged` 里的 `_hostTicker.tick()`，粒度刚好。
   late final Listenable _gridListenable =
-      Listenable.merge(<Listenable>[_windows, _settings, _gridTicker]);
+      Listenable.merge(<Listenable>[_windows, _settings, _hostTicker]);
 
   /// 标签 id → 标签 view 登记的「截一张缩略图」方法。
   final Map<String, Future<ui.Image?> Function()> _capturers =
@@ -398,14 +399,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     if (image == null) return;
     _thumbnails[id]?.dispose();
     setState(() => _thumbnails[id] = image);
-    _gridTicker.tick();
+    _hostTicker.tick();
   }
 
   /// 关掉一个标签：缩略图与截取方法一起清掉，内存不留残影。
   void _forgetTab(String id) {
     _thumbnails.remove(id)?.dispose();
     _capturers.remove(id);
-    _gridTicker.tick();
+    _hostTicker.tick();
   }
 
   /// 向指定窗口注入 `kPauseWebVideosJs`。窗口已关闭 / controller 不在时静默跳过。
@@ -428,6 +429,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     }
     _controllers.clear();
     _urlFocus.removeListener(_onUrlFocusChanged);
+    _hostTicker.dispose();
     _urlCtrl.dispose();
     _urlFocus.dispose();
     super.dispose();
@@ -470,7 +472,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   void _onSessionReady(String id, BrowserSession session) {
     if (_disposed) return;
     _sessions[id] = session;
-    _gridTicker.tick();
+    _hostTicker.tick();
     // 0.8.3：冷启动恢复时活动标签的 view 可能晚于别的标签就绪，
     // 到这一刻才登记进 BrowserHost——补一次 activate，不留空窗
     if (id == _windows.activeId) _app.browserHost.activate(id);
@@ -723,7 +725,24 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         final id = _windows.activeId;
         if (id != null) _loadInWindow(id, url);
       },
+      onResniff: () => _resniff(session),
+      ticker: _hostTicker,
     );
+  }
+
+  /// 重新嗅探（0.8.5）：重置点击捕获 + 全量重扫。
+  ///
+  /// 0.8.0 删 `browser_tab.dart` 时把「手动嗅探」入口一起带走了，`kManualSniffJs`
+  /// 从此只在 MSE 兜底分支里被跑；`kClickSniffResetJs` 更是零引用。
+  /// 这里把两者合起来：先让点击会话从 #1 重新计数，再补齐嗅探器重扫一轮。
+  Future<void> _resniff(BrowserSession session) async {
+    if (_disposed) return;
+    await session.run(kClickSniffResetJs);
+    await session.run(kClickSniffJs);
+    await session.run(kSniffJs);
+    await session.run(kManualSniffJs);
+    session.store.clearHints();
+    if (mounted) _toast('已重置点击捕获并重新嗅探');
   }
 
   /// 卸载窗口页面。
@@ -769,7 +788,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           onSessionReady: _onSessionReady,
           onSessionChanged: () {
             if (mounted) setState(() {});
-            _gridTicker.tick();
+            _hostTicker.tick();
           },
           onCaptureReady: (id, capture) => _capturers[id] = capture,
           onCaptureGone: _capturers.remove,
@@ -2634,6 +2653,6 @@ String kRestoreScrollJs(double y) {
 ///
 /// 缩略图、会话就绪这些只存在宿主 State 里，`WindowsState` 不知道它们变了；
 /// 路由的 `builder` 又只跑一次——不单独 tick，切换器就永远停在打开那一刻的图。
-class _GridTicker extends ChangeNotifier {
+class _HostTicker extends ChangeNotifier {
   void tick() => notifyListeners();
 }
