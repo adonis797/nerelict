@@ -212,13 +212,15 @@ void main() {
       '底部切页保留全部播放形态（不仅小窗）');
   final browser = read('lib/ui/browser_windows_page.dart');
   check(browser.contains('context.read<AppState>().showToast'), '收藏等反馈统一走轻提示');
-  // 0.8.0：收藏反馈统一走 showToast 的轻提示，不带快捷动作按钮
-  check(!browser.contains('actionLabel:'), '收藏等反馈统一走轻提示');
+  // 0.9.0：收藏改回带一个「查看收藏」出口——0.8.0 当时的「不带动作」是为了去重，
+  // 但收藏是「做完就找不到」的动作，反而更需要入口。
+  check(browser.contains("actionLabel: '查看收藏'"),
+      '收藏等反馈走轻提示，且带「查看收藏」出口');
   check(!browser.contains('SnackBar'), '浏览器页不再散落 SnackBar');
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.8+60'), 'pubspec 基础版本为 0.8.8 / code 60');
+  check(pubspec.contains('version: 0.9.0+61'), 'pubspec 基础版本为 0.9.0 / code 61');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.8'"), '设置页版本为 0.8.8');
+  check(settingsFile.contains("appVersion = '0.9.0'"), '设置页版本为 0.9.0');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -535,7 +537,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 59;
+  const int publishedVersionCode = 60;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -546,7 +548,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.8', '当前展示版本为 0.8.8');
+  check(semver == '0.9.0', '当前展示版本为 0.9.0');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -3107,6 +3109,78 @@ void main() {
   // 行为测试存在
   check(projectFile('tool/pull_js_test.js').existsSync(),
       '提供下拉刷新的 JS 行为测试（Node，不进 Dart 回归链）');
+
+  stdout.writeln('=== 62. 0.9.0 浮层不再挡路，失败只说一次 ===');
+  final player090 = read('lib/ui/player_page.dart');
+  final main090 = read('lib/main.dart');
+  final tabs090 = read('lib/ui/browser_windows_page.dart');
+  final win090 = read('lib/models/browser_window.dart');
+  final settings090 = read('lib/ui/settings_tab.dart');
+  final fav090 = read('lib/ui/web_favorites_page.dart');
+  final sheet090 = read('lib/ui/sniff_sheet.dart');
+
+  // P0-1：菜单不再被视频区高度截断
+  check(player090.contains('final body = ConstrainedBox(') &&
+      player090.contains('height: size.height,'),
+      '菜单开着时这一层撑到整屏（以前只铺满面板那块 ~402dp）');
+  check(player090.contains('Positioned(left: 0, right: 0, bottom: 0, child: body)'),
+      '面板本身仍贴底，菜单在整屏上居中');
+  check(player090.contains('MediaQuery.of(context).size.height * 0.7'),
+      '菜单限高从 50% 提到 70%');
+  check(player090.contains('_moreBelow') && player090.contains('Icons.expand_more'),
+      '内容没露完时底部有渐隐 + 箭头提示');
+
+  // P0-2：小窗避让底部面板
+  check(main090.contains('bottomSheetDepth') &&
+      main090.contains('BottomSheetObserver()'),
+      '用 NavigatorObserver 数底部面板层数');
+  check(main090.contains('final sheetOpen = bottomSheetDepth.value > 0;'),
+      '小窗位置按「面板是否开着」切换');
+  check(main090.contains('小窗可拖动'),
+      '首次进小窗提示一次「可拖动」');
+
+  // P1：错误态只说一次
+  check(!player090.contains('无法直接播放该内容：\$_error'),
+      '播放器不再有第二处同义错误文案（红横幅已删）');
+  check(tabs090.contains('child: ColoredBox(') &&
+      tabs090.contains('color: p.bg,'),
+      '失败时先用页面底色盖住 WebView 原生错误页');
+
+  // P1：地址栏与历史
+  check(tabs090.contains('TextSelection(baseOffset: 0, extentOffset: text.length)'),
+      '聚焦地址栏自动全选（不再把新地址拼在原地址后面）');
+  check(tabs090.contains('_urlFocus.hasFocus ? p.accent : p.border'),
+      '聚焦态描边换成强调色');
+  check(tabs090.contains('if (!isErrorPage) await _recordHistory(url, title);'),
+      '失败页不写浏览历史');
+
+  // P1：本地地址不再被强升 HTTPS
+  check(win090.contains('bool isLocalOrPrivateHost(String host)') &&
+      win090.contains('192') && win090.contains('172'),
+      '本机 / 内网网段判定是纯函数');
+  check(win090.contains('preferHttp') &&
+      win090.contains("'\${preferHttp ? 'http' : 'https'}://\$text'"),
+      '补 scheme 时本地地址走 http');
+
+  // P1：两处反馈缺口
+  check(settings090.contains('清空诊断日志？') &&
+      settings090.contains('showDialog<bool>('),
+      '清空诊断日志有二次确认');
+  check(fav090.split('toggleQuickAccess').length >= 3 &&
+      fav090.contains('已加到首页常用站点'),
+      '常用站点的加/移都有 toast');
+
+  // P2：关键动作给出口
+  check(tabs090.contains("actionLabel: '查看收藏'"),
+      '「收藏本页」的提示带「查看收藏」');
+  check(sheet090.contains("actionLabel: '查看任务'") &&
+      player090.contains("actionLabel: '查看任务'"),
+      '下载入队的提示带「查看任务」（复用通知点击那条钩子）');
+
+  // 文档
+  check(read('README.md').contains('v0.9.0') ||
+      read('README.md').contains('浮层不再挡路'),
+      'README 版本历史写了 0.9.0');
 
   stdout.writeln();
   if (failures.isEmpty) {

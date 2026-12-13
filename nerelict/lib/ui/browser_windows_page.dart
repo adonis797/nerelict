@@ -451,7 +451,16 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
 
   /// 地址栏失焦：补一次地址同步（有焦点时 `_syncUrlBar` 会让路给输入内容）。
   void _onUrlFocusChanged() {
-    if (_disposed || _urlFocus.hasFocus) return;
+    if (_disposed) return;
+    // 0.9.0：聚焦即全选。以前光标落在原地址末尾，直接输入会把新地址拼在后面
+    // （`https://example.cohttps//test-streams…`），还顺手写进了历史。
+    if (_urlFocus.hasFocus) {
+      final text = _urlCtrl.text;
+      if (text.isNotEmpty) {
+        _urlCtrl.selection =
+            TextSelection(baseOffset: 0, extentOffset: text.length);
+      }
+    }
     if (mounted) setState(() {});
   }
 
@@ -901,13 +910,18 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                   ),
                 if (active != null && active.error != null && !showHome)
                   Positioned.fill(
-                    child: TabLoadErrorCard(
-                      palette: p,
-                      url: active.url ?? '',
-                      message: active.error!,
-                      onRetry: _retriers[active.id],
-                      onRetryHttp: _httpRetriers[active.id],
-                      onHome: _goHomeActive,
+                    // 0.9.0：先用页面底色把 WebView 自带的错误页整块盖住。
+                    // 以前只盖卡片本身，上半屏还是原生那句「网页无法打开」，两套文案并存。
+                    child: ColoredBox(
+                      color: p.bg,
+                      child: TabLoadErrorCard(
+                        palette: p,
+                        url: active.url ?? '',
+                        message: active.error!,
+                        onRetry: _retriers[active.id],
+                        onRetryHttp: _httpRetriers[active.id],
+                        onHome: _goHomeActive,
+                      ),
                     ),
                   ),
               ],
@@ -1044,7 +1058,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
               decoration: BoxDecoration(
                 color: p.surfaceAlt,
                 borderRadius: BorderRadius.circular(19),
-                border: Border.all(color: p.border),
+                // 聚焦时描边换成强调色，配合「自动全选」告诉用户「可以直接覆盖输入」
+                border: Border.all(
+                  color: _urlFocus.hasFocus ? p.accent : p.border,
+                  width: _urlFocus.hasFocus ? 1.4 : 1,
+                ),
               ),
               padding: const EdgeInsets.only(left: 12, right: 2),
               child: Row(
@@ -1295,7 +1313,16 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       iconUrl: w.iconUrl,
     );
     if (!mounted) return;
-    _toast(nowFav ? '已收藏本页' : '已取消收藏');
+    if (nowFav) {
+      // 0.9.0：收藏这种「做完就找不到」的动作给一个出口，别让用户自己去翻
+      _app.showToast(
+        '已收藏本页',
+        actionLabel: '查看收藏',
+        onAction: () => unawaited(_openFavoritesForQuickAccess()),
+      );
+    } else {
+      _toast('已取消收藏');
+    }
     setState(() {}); // 菜单文案跟着换（收藏本页 / 取消收藏）
   }
 
@@ -1927,7 +1954,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             if (!_alive) return;
             _windows.markFinished(widget.windowId, title);
             await _refreshNav();
-            await _recordHistory(url, title);
+            // 0.9.0：失败页不写历史——以前会把「网页无法打开」当标题记进去，
+            // 用户翻历史看到一堆打不开的地址。判定与下面的兜底同源。
+            final pageTitlePre = title ?? '';
+            final isErrorPage = pageTitlePre.contains('网页无法打开') ||
+                pageTitlePre.contains('Webpage not available');
+            if (!isErrorPage) await _recordHistory(url, title);
             unawaited(_inject());
             unawaited(_syncIconFromJs());
             // 唤醒重建的标签：页面加载完再滚回原位
