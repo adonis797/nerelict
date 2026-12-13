@@ -218,7 +218,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.5+57'), 'pubspec 基础版本为 0.8.5 / code 57');
+  check(pubspec.contains('version: 0.8.6+58'), 'pubspec 基础版本为 0.8.6 / code 58');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.5'"), '设置页版本为 0.8.5');
+  check(settingsFile.contains("appVersion = '0.8.6'"), '设置页版本为 0.8.6');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -535,7 +535,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 56;
+  const int publishedVersionCode = 57;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -546,7 +546,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.5', '当前展示版本为 0.8.5');
+  check(semver == '0.8.6', '当前展示版本为 0.8.6');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -2972,6 +2972,38 @@ void main() {
       'README 的遮挡层清理写明只走自动');
   check(readme085.contains('v0.8.5') && readme085.contains('重新嗅探'),
       'README 版本历史写了 0.8.5');
+
+  stdout.writeln('=== 59. 0.8.6 三个小口子 ===');
+  final app086 = read('lib/state/app_state.dart');
+  final tabs086 = read('lib/ui/browser_windows_page.dart');
+  final probe086 = read('lib/services/page_cookie_probe.dart');
+
+  // 死 API 删掉
+  check(!app086.contains('void notifySniffUpdated'),
+      'notifySniffUpdated 已删除（没有调用点，接上会把每条嗅探变成整树重建）');
+
+  // 播放器抑制按地址
+  check(app086.contains('String? playerClosedUrl;'),
+      'AppState 记下「关掉的是哪个视频」');
+  final closeP086 = bodyOf(app086, 'void closePlayer()', 700);
+  check(closeP086.contains('playerClosedUrl = _player?.url;'),
+      'closePlayer 同时记地址与时间');
+  final reset086 = bodyOf(app086, 'void _resetPageData(', 500);
+  check(reset086.contains('playerClosedUrl = null;') &&
+      reset086.contains('playerClosedAt = null;'),
+      '换页时地址与时间一起清');
+  final msg086 = bodyOf(tabs086, 'Future<void> _onPlayerMessage(String raw)', 900);
+  final urlIdx = msg086.indexOf("url = (data['url']");
+  final guardIdx = msg086.indexOf('url == _app.playerClosedUrl');
+  check(urlIdx > 0 && guardIdx > urlIdx,
+      '先解析出地址，再按「同址」判断抑制（不会误伤别的视频）');
+
+  // 探针表上限
+  check(probe086.contains('static const int _maxHosts = 32;') &&
+      probe086.contains('while (_byHost.length > _maxHosts)'),
+      '探针 host 表有 32 条上限并淘汰最早的');
+  check(readme085.contains('v0.8.6') || readme085.contains('三个小口子'),
+      'README 版本历史写了 0.8.6');
 
   stdout.writeln();
   if (failures.isEmpty) {

@@ -54,7 +54,23 @@ Future<void> main() async {
   check(PageCookieProbe.lastLength == 3 && PageCookieProbe.lastHost == 'c.com',
       'lastLength / lastHost 跟着最新一次读数走（下载器判跨域要用）');
 
-  stdout.writeln('=== 5. 复位 ===');
+  stdout.writeln('=== 5. host 表有上限（0.8.6）===');
+  PageCookieProbe.clear();
+  for (var i = 0; i < 40; i++) {
+    await PageCookieProbe.refresh('h$i.com', reads(i));
+  }
+  check(PageCookieProbe.lengthFor('h39.com') == 39, '最新的 host 还在');
+  check(PageCookieProbe.lengthFor('h0.com') == null,
+      '最早的 host 被淘汰（不会只增不减）');
+  // 40 条写进去、上限 32：h0..h7 被淘汰，h8 是最早留下的一条
+  check(PageCookieProbe.lengthFor('h7.com') == null &&
+      PageCookieProbe.lengthFor('h8.com') == 8,
+      '淘汰按写入顺序：保留 h8 起的 32 条');
+  await PageCookieProbe.refresh('h39.com', reads(40));
+  check(PageCookieProbe.lengthFor('h39.com') == 40,
+      '重复读同一个 host 只是更新，不占新条目');
+
+  stdout.writeln('=== 6. 复位 ===');
   PageCookieProbe.clear();
   check(PageCookieProbe.lastLength == null &&
       PageCookieProbe.lastHost.isEmpty &&

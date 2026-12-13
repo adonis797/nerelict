@@ -629,6 +629,7 @@ class AppState extends ChangeNotifier {
       // 正在播放的文件已被改名/删除，关闭浮层避免指向失效地址
       _player = null;
       _playerMode = PlayerMode.panel;
+      playerClosedUrl = current.url;
       playerClosedAt = DateTime.now();
     }
   }
@@ -685,6 +686,12 @@ class AppState extends ChangeNotifier {
   /// 上次关闭浮层的时间，避免返回网页后被同一个视频反复接管
   DateTime? playerClosedAt;
 
+  /// 上次关闭浮层时那个视频的地址（0.8.6）。
+  ///
+  /// 只靠时间戳会把「同一个视频」误做成「任何视频」：关掉播放器后 10 秒内
+  /// 点列表里另一个视频也不会接管。抑制必须同时比对地址。
+  String? playerClosedUrl;
+
   void openPlayer({
     required String url,
     String title = '',
@@ -722,6 +729,8 @@ class AppState extends ChangeNotifier {
   void closePlayer() {
     if (_player == null && _playerMode == PlayerMode.panel) return;
     logD('Player', 'close (mode=${_playerMode.name})');
+    // 记下**是哪个视频**被关掉的：自动接管的抑制只该针对它，不该误伤别的视频（0.8.6）
+    playerClosedUrl = _player?.url;
     _player = null;
     _playerMode = PlayerMode.panel;
     // 关掉播放后画中画没有意义：不重置这个标记，整个界面会一直是「只剩视频」。
@@ -799,10 +808,14 @@ class AppState extends ChangeNotifier {
     _player = null;
     _playerMode = PlayerMode.panel;
     playerClosedAt = null;
+    playerClosedUrl = null;
   }
 
-  /// 主界面 session 里的嗅探列表变了：让 UI 重算 ⚡ 面板与数量角标。
-  void notifySniffUpdated() => notifyListeners();
+  // 0.8.6：原 `notifySniffUpdated()` 已删除。
+  // 它没有调用点，注释里的「让 UI 重算面板与角标」实际上靠两条作用域化链路完成：
+  // 切换器听 `_hostTicker`，嗅探面板听 `Listenable.merge([AppState, _hostTicker])`。
+  // 如果接上它，每条嗅探都会触发一次整棵 `AppState` 重建（一页能冒出几十条），
+  // 与 `files_tab` 那次「8Hz 重建」是同一个坑——不要再加回来。
 
   // ---- 点击捕获：识别「点开才加载」的浮层播放器 ----
   //
