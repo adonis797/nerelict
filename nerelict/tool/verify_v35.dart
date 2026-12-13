@@ -218,7 +218,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.6+58'), 'pubspec 基础版本为 0.8.6 / code 58');
+  check(pubspec.contains('version: 0.8.7+59'), 'pubspec 基础版本为 0.8.7 / code 59');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.6'"), '设置页版本为 0.8.6');
+  check(settingsFile.contains("appVersion = '0.8.7'"), '设置页版本为 0.8.7');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -535,7 +535,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 57;
+  const int publishedVersionCode = 58;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -546,7 +546,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.6', '当前展示版本为 0.8.6');
+  check(semver == '0.8.7', '当前展示版本为 0.8.7');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -2094,8 +2094,11 @@ void main() {
       '切后台强制落盘');
   check(page072.contains('ensureRestored()'),
       '进标签页先等恢复完成，避免抢先生成一个');
-  check(page072.contains('_keepOnlyActiveLive'),
-      '恢复后只让当前标签活着（不预加载）');
+  // 0.8.7：冷启动从「只保当前 1 个」改成「保活动 + 最近两个」（kColdStartLive = 3）
+  check(page072.contains('void _keepRecentLive()') &&
+      page072.contains('kColdStartLive = 3') &&
+      page072.contains('leastRecentlyUsed.reversed'),
+      '恢复后保活最近 3 个标签（活动 + 最近两个）');
   check(page072.contains('reloadFromSnapshot'),
       '唤醒时按快照地址重新加载（view 复用旧 State，initState 不会重跑）');
   check(page072.contains('takeRestoreScroll'),
@@ -2684,8 +2687,10 @@ void main() {
   check(tabs081.contains("value: 'downloads'") &&
       tabs081.contains("value: 'history'") &&
       tabs081.contains("value: 'favorite'") &&
-      tabs081.contains("value: 'close'"),
-      '页面 ⋮ 只有下载任务 / 历史记录 / 收藏本页 / 关闭当前标签');
+      tabs081.contains("value: 'close'") &&
+      tabs081.contains("value: 'sniff'") &&
+      tabs081.contains("value: 'settings'"),
+      '页面 ⋮ 六项：嗅探资源 / 下载任务 / 历史记录 / 收藏本页 / 设置 / 关闭当前标签');
   check(!tabs081.contains("value: 'close_others'") &&
       !tabs081.contains("value: 'close_all'") &&
       !tabs081.contains("value: 'closed'"),
@@ -3004,6 +3009,70 @@ void main() {
       '探针 host 表有 32 条上限并淘汰最早的');
   check(readme085.contains('v0.8.6') || readme085.contains('三个小口子'),
       'README 版本历史写了 0.8.6');
+
+  stdout.writeln('=== 60. 0.8.7 切标签不重载 / 下拉刷新 / ⋮ 两项 ===');
+  final tabs087 = read('lib/ui/browser_windows_page.dart');
+  final sess087 = read('lib/services/browser_session.dart');
+  final pull087 = read('lib/services/pull_refresh_js.dart');
+  final readme087 = read('README.md');
+
+  // 切标签不再截图（本版核心怀疑对象）
+  final activeCb087 = bodyOf(tabs087, 'void _onActiveWindowChanged()', 2000);
+  check(!activeCb087.contains('_captureThumbnail'),
+      '切走标签不再截图（toImage 碰 platform view，重载的最大嫌疑）');
+  final openGrid087 = bodyOf(tabs087, 'Future<void> _openGrid()', 900);
+  check(openGrid087.contains('_captureThumbnail(id)'),
+      '缩略图只在打开切换器时截当前标签');
+
+  // 生命周期日志
+  check(tabs087.contains("logD('Tabs', 'switch "),
+      '切换标签有日志（谁切到谁、当前几个活的）');
+  check(tabs087.contains("logD('Tabs', 'controller ready ") &&
+      tabs087.contains("logD('Tabs', 'controller released "),
+      'controller 建 / 释放都有日志');
+  check(tabs087.contains("logD('Tabs', 'wake-reload ") &&
+      tabs087.contains("logD('Tabs', 'pull refresh "),
+      '唤醒重载与下拉刷新各自留痕');
+
+  // ⋮ 两项
+  final menu087 = bodyOf(tabs087, 'Widget _buildMoreMenu(', 2200);
+  check(menu087.contains("value: 'sniff'") &&
+      menu087.contains("value: 'settings'"),
+      '⋮ 有「嗅探资源」与「设置」');
+  check(menu087.contains('_sessions.containsKey(active.id)'),
+      '嗅探项按「有页面 + 会话就绪」置灰');
+  check(tabs087.contains('Future<void> _openSettings()') &&
+      tabs087.contains('await _openSettings();'),
+      '设置页入口抽成一个方法，首页三格与 ⋮ 共用');
+
+  // 下拉刷新：JS
+  check(pull087.contains('THRESHOLD = 72') &&
+      pull087.contains('scrollingElement') &&
+      pull087.contains('scrollTop <= 0'),
+      '下拉刷新只在页面顶部响应，阈值 72');
+  check(pull087.contains('PullChannel.postMessage(') &&
+      pull087.contains('__ssPullInjected'),
+      '松手才 post，且脚本只装一次');
+  check(pull087.contains("passive: true, capture: true"),
+      'touch 监听全部 passive（不阻断页面自己的滚动）');
+
+  // 下拉刷新：通道与注入
+  check(sess087.contains("'PullChannel'") &&
+      sess087.contains('handlers.onPullRefresh?.call()'),
+      'PullChannel 单独一条通道，不进点击归因状态机');
+  check(sess087.contains('kPullRefreshJs'),
+      '页面加载时注入下拉刷新脚本');
+  check(tabs087.contains('await controller.reload();'),
+      '下拉松手后真的重载');
+
+  // 冷启动保 3
+  check(tabs087.contains('void _keepRecentLive()') &&
+      tabs087.contains('kColdStartLive = 3'),
+      '冷启动保活 3 个（活动 + 最近两个）');
+
+  // 文档
+  check(readme087.contains('v0.8.7') || readme087.contains('下拉刷新'),
+      'README 版本历史写了 0.8.7');
 
   stdout.writeln();
   if (failures.isEmpty) {

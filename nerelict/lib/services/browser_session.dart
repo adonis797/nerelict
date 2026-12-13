@@ -8,6 +8,7 @@ import 'click_sniff_js.dart';
 import 'long_press.dart';
 import 'long_press_js.dart';
 import 'player_probe_js.dart';
+import 'pull_refresh_js.dart';
 import 'sniffer_js.dart';
 import 'sniff_store.dart';
 import 'video_float_js.dart';
@@ -89,6 +90,14 @@ class BrowserSession {
       ..addJavaScriptChannel(
         'ClickChannel',
         onMessageReceived: (msg) => _onClickRaw(msg.message),
+      )
+      // 0.8.7：下拉刷新。单独一条通道——塞进 ClickChannel 会污染点击归因的状态机
+      ..addJavaScriptChannel(
+        'PullChannel',
+        onMessageReceived: (msg) {
+          if (_disposed) return;
+          if (msg.message.trim() == 'pull') handlers.onPullRefresh?.call();
+        },
       );
   }
 
@@ -139,6 +148,8 @@ class BrowserSession {
       kSniffJs,
       kPlayerProbeJs,
       kVideoFloatJs,
+      // 0.8.7：下拉刷新（幂等注入，重复加载只补一次扫描）
+      kPullRefreshJs,
       if (clickCapture) kClickSniffJs,
       // 0.7.10：设置里关掉「长按菜单」时**不注入**，长按回到原生行为
       if (longPress) kLongPressJs,
@@ -176,6 +187,7 @@ class SessionHandlers {
     this.onBlank,
     this.onAttach,
     this.onLongPress,
+    this.onPullRefresh,
   });
 
   /// 嗅探列表变了（新增 / 清空）。主界面靠它触发 `notifyListeners`。
@@ -198,4 +210,7 @@ class SessionHandlers {
 
   /// 长按链接 / 图片（0.7.10）：去弹菜单。
   final void Function(LongPressEvent event)? onLongPress;
+
+  /// `PullChannel`：页面顶部下拉松手，要求刷新（0.8.7）。
+  final VoidCallback? onPullRefresh;
 }

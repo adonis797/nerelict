@@ -205,7 +205,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         // 0.7.2 冷启动恢复：标签都还在，但只有当前那个有资格立刻建 WebView。
         // 其余的保持冻结——一进来就并发建 5 个 WebView 既慢又费内存，
         // 用户点哪个再建哪个。
-        _keepOnlyActiveLive();
+        _keepRecentLive();
         final active = _windows.active;
         if (active != null && !active.isHome && active.isFrozen) {
           _wakeTab(active.id);
@@ -237,11 +237,23 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   ///
   /// 冷启动时 `TabCodec.applyLiveBudget` 会按预算标出 5 个活的，但那只是
   /// 「有资格」——真建 5 个 WebView 要几秒，用户多半只会看当前这一个。
-  void _keepOnlyActiveLive() {
+  /// 冷启动只保活 [kColdStartLive] 个：活动标签 + 最近用过的两个。
+  ///
+  /// 0.7.2 时只保当前那一个（为了不并发请求），但代价是「重启后切任何标签都重载」。
+  /// 0.8.7 起保 3 个：多数人一次会话就开 3~5 个，前 3 个切来切去不再重载；
+  /// 代价是启动时多两个页面开始加载——比「切一次等一次」划算。
+  static const int kColdStartLive = 3;
+
+  void _keepRecentLive() {
     final activeId = _windows.activeId;
     if (activeId == null) return;
+    final keep = <String>{activeId};
+    for (final id in _windows.leastRecentlyUsed.reversed) {
+      if (keep.length >= kColdStartLive) break;
+      keep.add(id);
+    }
     for (final w in _windows.windows) {
-      if (w.id == activeId || w.isFrozen) continue;
+      if (keep.contains(w.id) || w.isFrozen) continue;
       _windows.markFrozen(w.id);
     }
   }
@@ -273,9 +285,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     if (mounted) setState(() {});
 
     if (!switched || previous == null || previous == current) return;
+    logD('Tabs', 'switch $previous -> $current (live=${_windows.liveCount})');
     _pauseWindowMedia(previous);
-    // 离开的标签留一张快照给总览卡片（异步，不阻塞切换）
-    unawaited(_captureThumbnail(previous));
+    // 0.8.7：**切走时不再截图**。
+    // 截图走的是 `RenderRepaintBoundary.toImage`，而那个 boundary 里包着 WebView
+    // （Android platform view）。把 platform view 快照进图片在 hybrid composition 下
+    // 不被支持——轻则抛异常被 catch 吞掉（于是缩略图其实一直是空的），
+    // 重则扰动平台视图的合成，表现为「每次切标签页面都重载」。
+    // 缩略图改成只在打开切换器时截当前标签（那时页面马上被盖住，扰动看不见）。
     // 记下滚动位置：冻结后唤醒要滚回去，切换回来也用得上
     unawaited(_rememberScrollY(previous));
     // 新增的活标签（唤醒）之后，可能已经超过 5 个活的：把最久未用的冻掉
@@ -455,11 +472,13 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       unawaited(_releaseController(old));
     }
     _controllers[id] = controller;
+    logD('Tabs', 'controller ready $id (live=${_windows.liveCount})');
   }
 
   void _onControllerReleased(String id, WebViewController controller) {
     if (identical(_controllers[id], controller)) _controllers.remove(id);
     _sessions.remove(id);
+    logD('Tabs', 'controller released $id (live=${_windows.liveCount})');
     unawaited(_releaseController(controller));
   }
 
@@ -674,11 +693,31 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         await _openDownloadTasks();
         break;
       case HomeActionId.settings:
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(builder: (_) => const SettingsTab()),
-        );
+        await _openSettings();
         break;
     }
+  }
+
+  /// 进设置页（0.8.7：首页三格与页面 ⋮ 共用这一条）。
+  Future<void> _openSettings() async {
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const SettingsTab()),
+    );
+  }
+
+  /// 下拉刷新（0.8.7）：JS 在页面顶部检测到「下拉松手」后回调到这里。
+  ///
+  /// 只重载、不重置嗅探列表——刷新后页面会重新回包，`onPageStarted` 里本来就会
+  /// 清掉本页的旧资源。
+  Future<void> _onPullRefresh(String id) async {
+    if (_disposed) return;
+    final controller = _controllers[id];
+    if (controller == null) return;
+    logD('Tabs', 'pull refresh $id');
+    try {
+      await controller.reload();
+    } catch (_) {}
   }
 
   /// 常用站点的「从收藏添加」。
@@ -804,6 +843,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
             _retriers.remove(id);
             _httpRetriers.remove(id);
           },
+          onPullRefresh: _onPullRefresh,
           onLongPressOpen: (url) => _newWindow(url: url),
           onLongPressToast: _toast,
         ),
@@ -950,9 +990,25 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           case 'favorite':
             _toggleFavorite();
             break;
+          case 'sniff':
+            final session = _sessions[active?.id ?? ''];
+            if (session != null) unawaited(_showSniffSheet(session));
+            break;
+          case 'settings':
+            unawaited(_openSettings());
+            break;
         }
       },
       itemBuilder: (_) => <PopupMenuEntry<String>>[
+        // 0.8.7：嗅探原来只有地址栏那颗 ⚡，不好找；这里补一个入口。
+        // 首页没有页面可嗅，会话也可能还没建好——置灰而不是隐藏（同上）。
+        PopupMenuItem<String>(
+          value: 'sniff',
+          enabled: active != null &&
+              !active.isHome &&
+              _sessions.containsKey(active.id),
+          child: const Text('嗅探资源'),
+        ),
         const PopupMenuItem<String>(value: 'downloads', child: Text('下载任务')),
         const PopupMenuItem<String>(value: 'history', child: Text('历史记录')),
         // 停在首页时没有网址可收藏，置灰而不是隐藏——
@@ -962,6 +1018,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           enabled: active != null && !active.isHome,
           child: Text(_favoriteLabel),
         ),
+        // 0.8.7：设置原来只能从首页三格 / 切换器进，任何页面都该能直达
+        const PopupMenuItem<String>(value: 'settings', child: Text('设置')),
         // 0.8.1：关掉当前标签（标签数恒 ≥1，关掉最后一个是自动补首页标签）
         PopupMenuItem<String>(
           value: 'close',
@@ -1577,6 +1635,7 @@ class BrowserWindowView extends StatefulWidget {
     required this.onLoaderGone,
     required this.onRetryReady,
     required this.onRetryGone,
+    required this.onPullRefresh,
     required this.takeRestoreScroll,
     required this.onLongPressOpen,
     required this.onLongPressToast,
@@ -1589,6 +1648,9 @@ class BrowserWindowView extends StatefulWidget {
   final void Function(String id, WebViewController controller) onControllerReady;
   final void Function(String id, WebViewController controller)
       onControllerReleased;
+
+  /// 页面顶部下拉松手（0.8.7）：由宿主决定重载哪一条。
+  final void Function(String id) onPullRefresh;
 
   /// 窗口的能力包建好后登记给父级（顶部角标与抽屉要读它）。
   final void Function(String id, BrowserSession session) onSessionReady;
@@ -1762,6 +1824,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
         onBlank: _onBlank,
         onAttach: _onAttach,
         onLongPress: _showLongPressMenu,
+        onPullRefresh: () => widget.onPullRefresh(widget.windowId),
       ),
     );
     _app.addListener(_syncPopupGuard);
@@ -2246,6 +2309,8 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     if (_disposed) return;
     final url = _windows.byId(widget.windowId)?.url;
     if (url == null || !url.startsWith('http')) return;
+    // 唤醒冻结标签必然重载一次：日志里要能和「普通导航」分开，否则排查时会误判
+    logD('Tabs', 'wake-reload ${widget.windowId} url=$url');
     await _load(Uri.parse(url));
   }
 
