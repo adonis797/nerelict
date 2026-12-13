@@ -22,13 +22,24 @@ const String kPullRefreshJs = r'''
   var HIDE_DELAY = 600;
 
   var startY = null;
+  var startEl = null;
   var pulling = false;
   var bar = null;
   var hideTimer = null;
 
-  function atTop() {
-    var el = document.scrollingElement || document.documentElement;
-    return !el || el.scrollTop <= 0;
+  // 从触摸起点向上逐层看：任何一层已经滚走了，就不算「在顶部」。
+  //
+  // 只看 `document.scrollingElement.scrollTop` 是不够的：不少站点用
+  // `body{overflow:hidden}` + 内层 `div{overflow:auto}` 做滚动，文档级滚动量恒为 0，
+  // 于是滚到页面中段往下拖也会触发刷新（0.8.7 的 bug，0.8.8 修）。
+  function atTop(from) {
+    var el = from;
+    while (el && el !== document.documentElement) {
+      if (el.scrollTop > 0) return false;
+      el = el.parentElement;
+    }
+    var doc = document.scrollingElement || document.documentElement;
+    return !doc || doc.scrollTop <= 0;
   }
 
   function ensureBar() {
@@ -67,7 +78,8 @@ const String kPullRefreshJs = r'''
   }
 
   document.addEventListener('touchstart', function (e) {
-    if (!e.touches || e.touches.length !== 1 || !atTop()) {
+    startEl = e.target || null;
+    if (!e.touches || e.touches.length !== 1 || !atTop(startEl)) {
       startY = null;
       pulling = false;
       return;
@@ -81,13 +93,14 @@ const String kPullRefreshJs = r'''
     var dy = e.touches[0].clientY - startY;
     if (dy <= 0) { hideSoon(0); return; }
     // 拖到一半页面被滚动了（惯性 / 锚点跳转）：这次不算下拉
-    if (!atTop()) { pulling = false; startY = null; hideSoon(0); return; }
+    if (!atTop(startEl)) { pulling = false; startY = null; hideSoon(0); return; }
     show(dy >= THRESHOLD ? '松开刷新' : '下拉刷新');
   }, { passive: true, capture: true });
 
   document.addEventListener('touchcancel', function () {
     pulling = false;
     startY = null;
+    startEl = null;
     hideSoon(0);
   }, { passive: true, capture: true });
 
@@ -96,9 +109,10 @@ const String kPullRefreshJs = r'''
     var endY = startY;
     if (e.changedTouches && e.changedTouches.length) endY = e.changedTouches[0].clientY;
     var dy = (endY === null) ? 0 : (endY - startY);
-    var hit = dy >= THRESHOLD && atTop();
+    var hit = dy >= THRESHOLD && atTop(startEl);
     pulling = false;
     startY = null;
+    startEl = null;
     if (hit) {
       show('正在刷新');
       post();

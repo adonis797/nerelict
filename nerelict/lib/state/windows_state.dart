@@ -6,6 +6,7 @@ import '../models/browser_window.dart';
 import '../models/closed_tab.dart';
 import '../services/closed_tabs.dart';
 import '../services/tab_archive.dart';
+import '../services/tab_freeze.dart';
 import '../services/tab_groups.dart';
 import '../services/tab_store.dart';
 import 'window_registry.dart';
@@ -98,7 +99,13 @@ class WindowsState extends ChangeNotifier {
       _restoreStatus = result.status;
       if (result.tabs.isNotEmpty) {
         final tabs =
-            TabCodec.applyLiveBudget(result.tabs, activeId: result.activeId);
+            // 0.8.8：预算下沉到这里。以前按 maxLive（5）标活、再由页面裁到 3，
+            // 中间建一次树就会多建两个 WebView 并开始加载——行为依赖调度顺序。
+            TabCodec.applyLiveBudget(
+              result.tabs,
+              activeId: result.activeId,
+              budget: kColdStartLive,
+            );
         _registry.adopt(
           tabs,
           activeId: result.activeId,
