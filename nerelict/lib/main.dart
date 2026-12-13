@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/player_request.dart' show PlayerMode;
 import 'services/app_log.dart';
+import 'services/bottom_sheet_signal.dart';
 import 'services/back_router.dart';
 import 'services/download_notify.dart';
 import 'services/screen_awake.dart';
@@ -117,6 +118,9 @@ class M8BrowserApp extends StatelessWidget {
                 navigator: child ?? const SizedBox.shrink(),
               ),
             ),
+            // 0.9.0：让小窗知道「底部面板开着」——播放器层在 Navigator 之上，
+            // 否则右下角的小窗会盖住面板自己的按钮。
+            navigatorObservers: <NavigatorObserver>[BottomSheetObserver()],
             home: const HomeScreen(),
           ),
         ),
@@ -165,13 +169,19 @@ class _PlayerLayerState extends State<_PlayerLayer> {
   void initState() {
     super.initState();
     widget.state.addListener(_syncPlayerSession);
+    bottomSheetDepth.addListener(_onSheetChanged);
     _playerKey = _currentPlayerKey;
   }
 
   @override
   void dispose() {
     widget.state.removeListener(_syncPlayerSession);
+    bottomSheetDepth.removeListener(_onSheetChanged);
     super.dispose();
+  }
+
+  void _onSheetChanged() {
+    if (mounted) setState(() {});
   }
 
   String? get _currentPlayerKey {
@@ -181,10 +191,21 @@ class _PlayerLayerState extends State<_PlayerLayer> {
 
   /// 换了视频就回到顶部：避免上一个视频拖到半屏的位置影响新视频。
   /// 这里只改字段不 setState，AppState 的同一次通知已会让本层重建。
+  /// 「小窗可拖动」只提示一次（进程内）。真要跨启动只提示一次得加持久化键，
+  /// 这条提示的价值不值一个键位。
+  static bool _miniHintShown = false;
+
   void _syncPlayerSession() {
     final key = _currentPlayerKey;
     if (key == _playerKey) return;
     _playerKey = key;
+    if (widget.state.playerMode == PlayerMode.mini && !_miniHintShown) {
+      _miniHintShown = true;
+      // 提示放在会话切换之后，避免和「开始播放」的 toast 抢同一条
+      Future<void>.microtask(() {
+        if (mounted) widget.state.showToast('小窗可拖动，松手会自动贴边');
+      });
+    }
     _panelOffset = null;
     _dragOffset = null;
     _dragStart = null;
@@ -316,8 +337,13 @@ class _PlayerLayerState extends State<_PlayerLayer> {
           case PlayerMode.mini:
             final dockBottom = media.padding.bottom + _navBarHeight;
             final left = offset?.dx ?? size.width - _miniWidth - _sideMargin;
+            // 0.9.0：底部面板开着时把小窗挪到顶部——面板高度不可预测，
+            // 「往上抬一点」总会漏；顶部是唯一能保证不盖住面板按钮的位置。
+            final sheetOpen = bottomSheetDepth.value > 0;
             final top = offset?.dy ??
-                size.height - dockBottom - _miniHeight - _sideMargin;
+                (sheetOpen
+                    ? media.padding.top + _topInset
+                    : size.height - dockBottom - _miniHeight - _sideMargin);
             positioned = AnimatedPositioned(
               // 拖动时跟手（零动画），松手贴边时给一个短过渡
               duration: _dragOffset == null
@@ -327,7 +353,7 @@ class _PlayerLayerState extends State<_PlayerLayer> {
               left: left.clamp(
                   _sideMargin, size.width - _miniWidth - _sideMargin),
               top: top.clamp(
-                media.padding.top + 6,
+                media.padding.top + _topInset,
                 size.height -
                     media.padding.bottom -
                     _navBarHeight -
@@ -335,7 +361,20 @@ class _PlayerLayerState extends State<_PlayerLayer> {
                     6,
               ),
               width: _miniWidth,
-              child: panel,
+              // 0.9.0：纯黑方块容易被当成「渲染失败」，给一圈描边把它和加载态分开
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.22),
+                    width: 0.9,
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: panel,
+                ),
+              ),
             );
             break;
           case PlayerMode.panel:

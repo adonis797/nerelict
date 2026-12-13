@@ -503,7 +503,11 @@ class _FavoriteRow extends StatelessWidget {
                 context.read<AppState>().showToast(quickSitesFullMessage());
                 return;
               }
+              final wasQuick = item.quickAccess;
               state.toggleQuickAccess(item.url);
+              // 0.9.0：这个动作以前没有任何反馈，用户不知道点没点上
+              context.read<AppState>().showToast(
+                  wasQuick ? '已从常用站点移除' : '已加到首页常用站点');
             },
           ),
           Builder(
@@ -556,7 +560,11 @@ class _FavoriteRow extends StatelessWidget {
                           .showToast(quickSitesFullMessage());
                     }
                   } else {
+                    final wasQuick = item.quickAccess;
                     await state.toggleQuickAccess(item.url);
+                    if (!context.mounted) return;
+                    context.read<AppState>().showToast(
+                        wasQuick ? '已从常用站点移除' : '已加到首页常用站点');
                   }
                 } else if (action == 'top') {
                   final first =

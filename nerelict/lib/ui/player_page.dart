@@ -14,6 +14,7 @@ import '../services/hls_parser.dart' show HlsVariant;
 import '../services/media_source.dart';
 import '../services/playback_memory.dart';
 import '../services/app_log.dart';
+import '../services/download_notify.dart';
 import '../services/playback_error.dart';
 import '../services/file_share.dart';
 import '../services/floating_handoff.dart';
@@ -875,7 +876,12 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         headers: headers,
       );
       // 不切页、不关闭播放器：只在底部给一个约 0.5 秒的悬停提示
-      state.showHint(label == null ? '已加入下载队列' : '已加入下载队列 · $label');
+      // 0.9.0：给一个「查看任务」出口（播放器层在 Navigator 之上，借用通知点击那条钩子）
+      state.showToast(
+        label == null ? '已加入下载队列' : '已加入下载队列 · $label',
+        actionLabel: '查看任务',
+        onAction: DownloadNotify.instance.onOpenDownloads,
+      );
     }
 
     // 直链没有码率可选，直接入队
@@ -1788,11 +1794,11 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     final glassTint = p.glass;
     final glassBorder = p.glassBorder;
 
-    return Material(
-      color: Colors.transparent,
-      child: Stack(
-        children: [
-          ConstrainedBox(
+    // 0.9.0：菜单开着时把这一层撑到整屏。
+    // 以前 `_inlineOverlay` 的 `Positioned.fill` 只铺满「面板那块区域」（竖屏 16:9 约 402dp），
+    // 10 项菜单被截成 4 项、第 4 项压到 54px——看着像渲染故障。
+    // 父级只把高度夹到「屏幕 − 顶部位置」，所以请求 screen.height 就能拿到接近整屏。
+    final body = ConstrainedBox(
             // 顶部标题栏（含关闭按钮）永远在可视区内，竖屏视频只收窄不撑高。
             constraints: BoxConstraints(maxHeight: size.height * 0.72),
             child: DecoratedBox(
@@ -1840,9 +1846,24 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          ),
-          if (_inlinePanel != null) _inlineOverlay(),
-        ],
+          );
+    if (_inlinePanel == null) {
+      return Material(
+        color: Colors.transparent,
+        child: Stack(children: [body]),
+      );
+    }
+    return Material(
+      color: Colors.transparent,
+      child: SizedBox(
+        height: size.height,
+        child: Stack(
+          children: [
+            // 面板仍然贴底，菜单在整屏上居中
+            Positioned(left: 0, right: 0, bottom: 0, child: body),
+            _inlineOverlay(),
+          ],
+        ),
       ),
     );
   }
@@ -2095,10 +2116,11 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   }
 
   Widget _panelActions(AppPalette p) {
-    final core = _core;
     // 只展示真正有用的状态提示；画质档位 / 音轨数量不再在这里显示
     final status = _source.local ? '' : _statusLine();
-    if (status.isEmpty && !(core == null && _error != null)) {
+    // 0.9.0：错误文案只留居中卡片那一处。
+    // 以前同一句「Nerelict 无法直接播放该内容…」在居中卡与这条红色横幅各出现一次。
+    if (status.isEmpty) {
       return const SizedBox.shrink();
     }
     return Padding(
@@ -2112,15 +2134,6 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 10.5, color: p.textSub),
-            ),
-          if (core == null && _error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                'Nerelict 无法直接播放该内容：$_error',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 10.5, color: kDanger),
-              ),
             ),
         ],
       ),
@@ -2247,7 +2260,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 }
 
 /// 浮层内的通用选择面板：限高、可滚动，不受 Navigator 层级影响。
-class _InlineCard extends StatelessWidget {
+///
+/// 0.9.0：上限从屏幕的 50% 提到 70%，并在**真的能滚**时于底部压一条渐隐提示——
+/// 以前 10 项菜单在第 4 项处被截断，又没有滚动提示，用户会当成渲染故障。
+class _InlineCard extends StatefulWidget {
   const _InlineCard({
     super.key,
     required this.title,
@@ -2260,24 +2276,59 @@ class _InlineCard extends StatelessWidget {
   final List<Widget> children;
 
   @override
+  State<_InlineCard> createState() => _InlineCardState();
+}
+
+class _InlineCardState extends State<_InlineCard> {
+  final ScrollController _scroll = ScrollController();
+
+  /// 下面还有内容没露出来
+  bool _moreBelow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onScroll());
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!mounted || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final more = pos.maxScrollExtent > 0 &&
+        pos.pixels < pos.maxScrollExtent - 1;
+    if (more != _moreBelow) setState(() => _moreBelow = more);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = paletteOf(context);
     return ConstrainedBox(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.5,
+        maxHeight: MediaQuery.of(context).size.height * 0.7,
       ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
+      child: Stack(
+        children: <Widget>[
+          SingleChildScrollView(
+            controller: _scroll,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 6, 4, 2),
               child: Row(
                 children: [
                   Expanded(
                     child: Text(
-                      title,
+                      widget.title,
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -2290,15 +2341,42 @@ class _InlineCard extends StatelessWidget {
                     constraints: const BoxConstraints(
                         minWidth: kPlayerMinTap, minHeight: kPlayerMinTap),
                     icon: Icon(Icons.close, size: 18, color: p.textFaint),
-                    onPressed: onClose,
+                    onPressed: widget.onClose,
                   ),
                 ],
               ),
             ),
-            Divider(height: 1, color: p.border),
-            ...children,
-          ],
-        ),
+                Divider(height: 1, color: p.border),
+                ...widget.children,
+              ],
+            ),
+          ),
+          if (_moreBelow)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: Container(
+                  height: 26,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[
+                        p.surface.withValues(alpha: 0),
+                        p.surface,
+                      ],
+                    ),
+                  ),
+                  alignment: Alignment.bottomCenter,
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Icon(Icons.expand_more,
+                      size: 14, color: p.textFaint),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

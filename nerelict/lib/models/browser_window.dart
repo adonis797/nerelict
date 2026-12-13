@@ -74,11 +74,38 @@ class WindowInput {
   bool get isInvalid => kind == WindowInputKind.invalid;
 }
 
+/// 输入里没有 scheme 时，这个 host 该不该默认走 HTTP（0.9.0）。
+///
+/// 本机与内网地址几乎不可能有有效 TLS：给 `127.0.0.1:8899` 补 `https://` 必然报
+/// `ERR_SSL_PROTOCOL_ERROR`，而错误卡那时又没有「改用 HTTP」的出口——用户看到的就是
+/// 「打不开」。这类 host 直接按 HTTP 打开。
+bool isLocalOrPrivateHost(String host) {
+  final h = host.trim().toLowerCase();
+  if (h.isEmpty) return false;
+  if (h == 'localhost' || h == '::1' || h == '0.0.0.0') return true;
+  if (h.endsWith('.local') || h.endsWith('.localhost')) return true;
+  // IPv6 字面量（`[::1]` 已被上面的 ::1 覆盖，其余一律按内网处理）
+  if (h.contains(':')) return true;
+  final parts = h.split('.');
+  if (parts.length != 4) return false;
+  final nums = <int>[];
+  for (final part in parts) {
+    final n = int.tryParse(part);
+    if (n == null || n < 0 || n > 255) return false;
+    nums.add(n);
+  }
+  if (nums[0] == 127 || nums[0] == 10) return true;
+  if (nums[0] == 192 && nums[1] == 168) return true;
+  if (nums[0] == 172 && nums[1] >= 16 && nums[1] <= 31) return true;
+  return false;
+}
+
 /// 把地址栏输入解析成可加载的地址。
 ///
 /// 规则与主界面 `_open()` 保持一致：带空格、或不含 `.` 的输入按搜索词处理；
-/// 没写 scheme 时补 `https://`。只放行 http/https，`intent://`、`javascript:`
-/// 这类自定义 scheme 明确拒绝，免得把深链直接交给 WebView。
+/// 没写 scheme 时补 `https://`——**本机与内网除外**（见 [isLocalOrPrivateHost]）。
+/// 只放行 http/https，`intent://`、`javascript:` 这类自定义 scheme 明确拒绝，
+/// 免得把深链直接交给 WebView。
 WindowInput normalizeWindowInput(String raw) {
   final text = raw.trim();
   if (text.isEmpty) {
@@ -108,7 +135,12 @@ WindowInput normalizeWindowInput(String raw) {
     return WindowInput._(kind: WindowInputKind.search, searchTerm: text);
   }
 
-  final candidate = hasScheme ? text : 'https://$text';
+  // 补 scheme 前先看 host：本机 / 内网补 http，其余补 https
+  final rawHost = text.contains('://')
+      ? ''
+      : text.split('/').first.split(':').first;
+  final preferHttp = !hasScheme && isLocalOrPrivateHost(rawHost);
+  final candidate = hasScheme ? text : '${preferHttp ? 'http' : 'https'}://$text';
   final uri = Uri.tryParse(candidate);
   final scheme = uri?.scheme.toLowerCase() ?? '';
   if (uri == null ||

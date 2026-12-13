@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import '../models/player_request.dart' show PlayerMode;
 import '../models/sniffed_media.dart';
 import '../services/click_sniff.dart';
+import '../services/download_notify.dart';
 import '../services/sniff_store.dart';
 
 import '../state/app_state.dart';
@@ -223,7 +224,12 @@ class SniffSheetState extends State<SniffSheet> {
       );
     }
     Navigator.of(context).pop();
-    widget.state.showToast('已加入 ${items.length} 个下载任务');
+    // 0.9.0：批量下载是「做完就离开现场」的动作，给一个回下载页的出口
+    widget.state.showToast(
+      '已加入 ${items.length} 个下载任务',
+      actionLabel: '查看任务',
+      onAction: DownloadNotify.instance.onOpenDownloads,
+    );
   }
 
   @override

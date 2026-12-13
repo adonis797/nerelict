@@ -22,7 +22,7 @@ import 'widgets/app_menu.dart';
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
 
-  static const String appVersion = '0.8.8';
+  static const String appVersion = '0.9.0';
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -899,7 +899,31 @@ List<Widget> _aboutPage(
             '清空诊断日志',
             style: TextStyle(fontSize: 13, color: p.text),
           ),
-          onTap: () {
+          onTap: () async {
+            // 0.9.0：与「删除文件」「清空收藏」「删除历史」一致，先确认再动手。
+            // 日志是排查问题的唯一凭据，误点一次就没了。
+            final p2 = paletteOf(context);
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                backgroundColor: p2.surface,
+                title: Text('清空诊断日志？',
+                    style: TextStyle(fontSize: 15, color: p2.text)),
+                content: Text('排查问题时要靠它，清空后无法恢复。',
+                    style: TextStyle(fontSize: 12.5, color: p2.textSub)),
+                actions: <Widget>[
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: const Text('取消'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: const Text('清空'),
+                  ),
+                ],
+              ),
+            );
+            if (ok != true || !context.mounted) return;
             AppLog.instance.clear();
             context.read<AppState>().showToast('诊断日志已清空');
           },
