@@ -78,6 +78,7 @@ void showSniffedSheet(
   required void Function(String url) onOpenPage,
   required Future<void> Function() onResniff,
   required Listenable ticker,
+  required void Function(List<SniffedMedia> items) onPlayAll,
 }) {
   final p = paletteOf(pageContext);
 
@@ -110,6 +111,7 @@ void showSniffedSheet(
         hasPlayer: hasPlayer,
         onResniff: onResniff,
         ticker: ticker,
+        onPlayAll: onPlayAll,
       ),
     ),
   ).whenComplete(() {
@@ -131,6 +133,7 @@ class SniffSheet extends StatefulWidget {
     required this.hasPlayer,
     required this.onResniff,
     required this.ticker,
+    required this.onPlayAll,
   });
 
   final BuildContext pageContext;
@@ -148,6 +151,9 @@ class SniffSheet extends StatefulWidget {
 
   /// 「重新嗅探」：重置点击捕获 + 全量重扫（0.8.5）。由宿主提供，面板只负责触发。
   final Future<void> Function() onResniff;
+
+  /// 「播放全部」（0.9.0）：按当前列表顺序建一条播放队列，交给宿主开播。
+  final void Function(List<SniffedMedia> items) onPlayAll;
 
   /// 嗅探结果存在每个标签自己的 `SniffStore` 里，变化只通知到宿主，
   /// `AppState` 不知道——只监听 `state` 的话面板开着时列表不会动。
@@ -195,6 +201,14 @@ class SniffSheetState extends State<SniffSheet> {
           m.kindLabel.toLowerCase().contains(q) ||
           m.captureNote.toLowerCase().contains(q);
     }).toList();
+  }
+
+  /// 播放全部：把当前可见条目按列表顺序交给宿主建队列，然后收起面板——
+  /// 播放器是浮层，面板关掉才看得见画面。
+  void _playAll(List<SniffedMedia> items) {
+    if (items.isEmpty) return;
+    widget.onPlayAll(items);
+    Navigator.of(context).pop();
   }
 
   /// 重新嗅探：宿主负责重置点击捕获 + 全量重扫，这里只挡连点、管转圈。
@@ -363,6 +377,12 @@ class SniffSheetState extends State<SniffSheet> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
+            ),
+          if (items.isNotEmpty)
+            IconButton(
+              tooltip: '播放全部 ${items.length} 个',
+              icon: Icon(Icons.play_circle_outline, size: 20, color: p.accent),
+              onPressed: () => _playAll(items),
             ),
           IconButton(
             tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（含重置点击捕获）',

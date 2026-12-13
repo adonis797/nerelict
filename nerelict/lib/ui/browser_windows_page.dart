@@ -48,6 +48,7 @@ import '../services/session_policy.dart';
 import '../services/home_actions.dart';
 import '../services/long_press.dart';
 import '../services/page_cookie_probe.dart';
+import '../services/playlist.dart';
 import '../services/open_external.dart';
 import '../services/sniff_store.dart';
 import '../services/sniffer_js.dart';
@@ -765,6 +766,15 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       },
       onResniff: () => _resniff(session),
       ticker: _hostTicker,
+      onPlayAll: (items) => _app.playPlaylist(<PlaylistItem>[
+        for (final m in items)
+          PlaylistItem(
+            url: m.url,
+            title: m.pageTitle.trim().isEmpty ? m.suggestedName : m.pageTitle,
+            referer: m.pageUrl.isEmpty ? null : m.pageUrl,
+            headers: m.requestHeaders,
+          ),
+      ]),
     );
   }
 

@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/download_task.dart';
 import '../models/player_request.dart' show PlayerMode, PlayerRequest;
 import '../models/sniffed_media.dart';
+import '../services/playlist.dart';
 import '../services/app_log.dart';
 import '../services/click_sniff.dart';
 import '../services/conversion_policy.dart';
@@ -692,6 +693,54 @@ class AppState extends ChangeNotifier {
   /// 点列表里另一个视频也不会接管。抑制必须同时比对地址。
   String? playerClosedUrl;
 
+  /// 播放列表（0.9.0）：只存本次会话的临时队列，不落盘。
+  final Playlist _playlist = Playlist();
+  Playlist get playlist => _playlist;
+
+  /// 队列里有下一条（自动连播与「下一集」按钮都看它）。
+  bool get playlistHasNext => _playlist.hasNext;
+
+  /// 当前是不是「在播队列里的某一条」。只有多条目时才让 UI 显示上/下一集。
+  bool get playlistActive =>
+      _playlist.length > 1 && _playlist.current?.url == _player?.url;
+
+  void _setPlayer(PlayerRequest request) {
+    _player = request;
+    _playerMode = PlayerMode.panel;
+    notifyListeners();
+  }
+
+  PlayerRequest _requestOf(PlaylistItem item) => PlayerRequest(
+        url: item.url,
+        title: item.title,
+        referer: item.referer,
+        headers: item.headers,
+      );
+
+  /// 用一批条目开一个播放列表，从 [startAt] 开始放（0.9.0）。
+  void playPlaylist(List<PlaylistItem> items, {int startAt = 0}) {
+    _playlist.replaceAll(items, startAt: startAt);
+    final current = _playlist.current;
+    if (current == null) return;
+    _setPlayer(_requestOf(current));
+  }
+
+  /// 下一集：跨过队列末尾返回 false，不环绕。
+  bool playNextInPlaylist() {
+    final item = _playlist.next();
+    if (item == null) return false;
+    _setPlayer(_requestOf(item));
+    return true;
+  }
+
+  /// 上一集：已在开头返回 false。
+  bool playPrevInPlaylist() {
+    final item = _playlist.prev();
+    if (item == null) return false;
+    _setPlayer(_requestOf(item));
+    return true;
+  }
+
   void openPlayer({
     required String url,
     String title = '',
@@ -699,15 +748,16 @@ class AppState extends ChangeNotifier {
     bool local = false,
     Map<String, String> headers = const <String, String>{},
   }) {
-    _player = PlayerRequest(
+    // 单点一条就把队列丢掉：留着它会让人以为「下一集」还能用，
+    // 而用户此刻的意图明显只是看这一条。
+    _playlist.clear();
+    _setPlayer(PlayerRequest(
       url: url,
       title: title,
       referer: referer,
       local: local,
       headers: headers,
-    );
-    _playerMode = PlayerMode.panel;
-    notifyListeners();
+    ));
   }
 
   /// 下载页 / 历史页的「继续观看」：从进度记忆恢复一次播放。
@@ -733,6 +783,7 @@ class AppState extends ChangeNotifier {
     playerClosedUrl = _player?.url;
     _player = null;
     _playerMode = PlayerMode.panel;
+    _playlist.clear();
     // 关掉播放后画中画没有意义：不重置这个标记，整个界面会一直是「只剩视频」。
     _pipActive = false;
     playerClosedAt = DateTime.now();
@@ -807,6 +858,7 @@ class AppState extends ChangeNotifier {
     logD('Page', 'reset closed player');
     _player = null;
     _playerMode = PlayerMode.panel;
+    _playlist.clear();
     playerClosedAt = null;
     playerClosedUrl = null;
   }

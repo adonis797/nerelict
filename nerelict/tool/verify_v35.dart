@@ -218,7 +218,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.8.8+60'), 'pubspec 基础版本为 0.8.8 / code 60');
+  check(pubspec.contains('version: 0.9.0+61'), 'pubspec 基础版本为 0.9.0 / code 61');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -252,7 +252,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.8.8'"), '设置页版本为 0.8.8');
+  check(settingsFile.contains("appVersion = '0.9.0'"), '设置页版本为 0.9.0');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -535,7 +535,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 59;
+  const int publishedVersionCode = 60;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -546,7 +546,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.8.8', '当前展示版本为 0.8.8');
+  check(semver == '0.9.0', '当前展示版本为 0.9.0');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -3107,6 +3107,58 @@ void main() {
   // 行为测试存在
   check(projectFile('tool/pull_js_test.js').existsSync(),
       '提供下拉刷新的 JS 行为测试（Node，不进 Dart 回归链）');
+
+  stdout.writeln('=== 62. 0.9.0 播放列表与连播 ===');
+  final app090 = read('lib/state/app_state.dart');
+  final page090 = read('lib/ui/player_page.dart');
+  final sheet090 = read('lib/ui/sniff_sheet.dart');
+  final host090 = read('lib/ui/browser_windows_page.dart');
+  final model090 = read('lib/services/playlist.dart');
+
+  // 纯模型
+  check(model090.contains('class PlaylistItem') &&
+      model090.contains('class Playlist') &&
+      model090.contains('static const int maxItems = 50;'),
+      '队列是纯 Dart 模型，上限 50');
+  check(model090.contains('bool get hasNext => _cursor >= 0 && _cursor + 1 < _items.length;'),
+      '游标不环绕（末尾就是没有下一条）');
+
+  // 状态层
+  check(app090.contains('void playPlaylist(') &&
+      app090.contains('bool playNextInPlaylist(') &&
+      app090.contains('bool playPrevInPlaylist('),
+      'AppState 提供建队 / 下一条 / 上一条');
+  check(app090.contains('bool get playlistActive'),
+      '能判断「当前在播队列里的条目」，UI 据此显隐按钮');
+  final openP090 = bodyOf(app090, 'void openPlayer({', 1400);
+  check(openP090.contains('_playlist.clear()'),
+      '单点一条播放会清空队列（否则「下一个」指向用户没预期的条目）');
+
+  // 播放器：自动连播 + 按钮
+  final onValue090 = bodyOf(page090, 'void _onValue()', 1600);
+  check(onValue090.contains('playlistHasNext') &&
+      onValue090.contains('Future<void>.microtask') &&
+      onValue090.contains('playNextInPlaylist'),
+      '播完自动下一条，且延后到微任务（不在监听回调里换片）');
+  check(page090.contains('Icons.skip_previous') && page090.contains('Icons.skip_next'),
+      '控制条有上一个 / 下一个');
+  check(page090.split('playlistActive').length >= 3,
+      '两个按钮都按 playlistActive 显隐');
+
+  // 面板与接线
+  check(sheet090.contains('onPlayAll') && sheet090.contains('播放全部'),
+      '面板头部有「播放全部」');
+  check(sheet090.contains('widget.onPlayAll(items);') &&
+      sheet090.contains('Navigator.of(context).pop();'),
+      '点了先建队再收起面板（播放器是浮层，面板不关看不见画面）');
+  check(host090.contains('_app.playPlaylist(<PlaylistItem>[') &&
+      host090.contains('referer: m.pageUrl.isEmpty ? null : m.pageUrl'),
+      '建队时保留 referer 与请求头（回源身份不能丢）');
+
+  // 文档
+  check(read('README.md').contains('v0.9.0') ||
+      read('README.md').contains('播放列表与连播'),
+      'README 版本历史写了 0.9.0');
 
   stdout.writeln();
   if (failures.isEmpty) {

@@ -539,6 +539,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         !_completedSaved) {
       _completedSaved = true;
       _saveMemory(finished: true);
+      // 0.9.0：队列里还有下一条就自动续播。延后到微任务——在监听回调里直接换
+      // `_player` 会把当前 core 连同这个回调一起 dispose 掉。
+      final app = context.read<AppState>();
+      if (app.playlistHasNext) {
+        unawaited(Future<void>.microtask(() {
+          if (!_disposed) app.playNextInPlaylist();
+        }));
+      }
     }
   }
 
@@ -2030,6 +2038,13 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
               // 结果胶囊竖着排成一列盖在画面上（实测踩到）。
               Row(
                 children: <Widget>[
+                  // 0.9.0：只在播队列里的条目时才出现上/下一个
+                  if (context.read<AppState>().playlistActive)
+                    _barIcon(
+                      Icons.skip_previous,
+                      () => context.read<AppState>().playPrevInPlaylist(),
+                      tooltip: '播放上一个',
+                    ),
                   _barIcon(
                     Icons.replay_10,
                     () => core
@@ -2049,6 +2064,12 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                         .seekTo(value.position + const Duration(seconds: 10)),
                     tooltip: '前进 10 秒',
                   ),
+                  if (context.read<AppState>().playlistActive)
+                    _barIcon(
+                      Icons.skip_next,
+                      () => context.read<AppState>().playNextInPlaylist(),
+                      tooltip: '播放下一个',
+                    ),
                   const SizedBox(width: 2),
                   Expanded(
                     child: Row(
