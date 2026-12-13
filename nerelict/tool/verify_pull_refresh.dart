@@ -25,20 +25,30 @@ void main() {
   final js = kPullRefreshJs;
 
   stdout.writeln('=== 1. 只在页面顶部响应 ===');
-  check(js.contains('function atTop()'), '有「是否在顶部」判定');
+  check(js.contains('function atTop(from)'), '有「是否在顶部」判定（入参是触摸起点）');
   check(js.contains('document.scrollingElement') &&
       js.contains('scrollTop <= 0'),
       '判定读 scrollingElement / documentElement 的 scrollTop');
-  check(js.contains('if (!e.touches || e.touches.length !== 1 || !atTop())'),
+  check(js.contains('if (!e.touches || e.touches.length !== 1 || !atTop(startEl))'),
       'touchstart 不在顶部就直接放弃（不记录起点）');
-  check(js.contains('if (!atTop()) { pulling = false; startY = null; hideSoon(0); return; }'),
+  check(js.contains('if (!atTop(startEl)) { pulling = false; startY = null; hideSoon(0); return; }'),
       'touchmove 中途被滚走也放弃（惯性滚动不算下拉）');
+
+  stdout.writeln('=== 1b. 顶部判定要看内层滚动容器（0.8.8）===');
+  check(js.contains('function atTop(from)') && js.contains('var el = from;'),
+      'atTop 从触摸起点开始向上找');
+  check(js.contains('while (el && el !== document.documentElement)') &&
+      js.contains('if (el.scrollTop > 0) return false;') &&
+      js.contains('el = el.parentElement;'),
+      '逐层检查 ancestor 的 scrollTop（内层 div 滚动时文档级永远是 0）');
+  check(js.contains('startEl = e.target || null;'),
+      'touchstart 记下起点元素，供后面几处复用');
 
   stdout.writeln('=== 2. 松手才触发，且只发一次 ===');
   check(js.contains("PullChannel.postMessage('pull')"), '向上 post 的只有一条 pull');
   check(js.indexOf('THRESHOLD') < js.indexOf('post()'),
       '阈值判定在 post 之前');
-  check(js.contains('var hit = dy >= THRESHOLD && atTop();') &&
+  check(js.contains('var hit = dy >= THRESHOLD && atTop(startEl);') &&
       js.contains('if (hit) {'),
       'touchend 里才用 hit 决定是否刷新');
   check(js.split("'pull'").length == 2,

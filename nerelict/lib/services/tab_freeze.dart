@@ -17,6 +17,13 @@ const int maxTabs = 20;
 /// 无节制常驻会直接推高内存，低端机还会被系统回收后台实例。
 const int maxLive = 5;
 
+/// 冷启动时保活几个：活动标签 + 最近用过的两个（0.8.7）。
+///
+/// 只保当前那一个时（0.7.2），重启后切任何标签都要重载；保 3 个是多数人
+/// 一次会话的常用标签数。**恢复时就用这个预算**，别先按 [maxLive] 标活再裁——
+/// 中间只要建一次树，就会多建几个 WebView 并开始加载，随即被销毁。
+const int kColdStartLive = 3;
+
 /// 一次冻结判定的结果。
 class FreezePlan {
   const FreezePlan({required this.toFreeze, required this.allowed});

@@ -239,11 +239,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 「有资格」——真建 5 个 WebView 要几秒，用户多半只会看当前这一个。
   /// 冷启动只保活 [kColdStartLive] 个：活动标签 + 最近用过的两个。
   ///
-  /// 0.7.2 时只保当前那一个（为了不并发请求），但代价是「重启后切任何标签都重载」。
-  /// 0.8.7 起保 3 个：多数人一次会话就开 3~5 个，前 3 个切来切去不再重载；
-  /// 代价是启动时多两个页面开始加载——比「切一次等一次」划算。
-  static const int kColdStartLive = 3;
-
+  /// 真正的预算在恢复那一刻就生效了（`TabCodec.applyLiveBudget(budget: kColdStartLive)`，
+  /// 见 `windows_state.dart`）；这里只做兜底，防止恢复路径之外的调用把它撑大。
   void _keepRecentLive() {
     final activeId = _windows.activeId;
     if (activeId == null) return;
@@ -714,6 +711,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     if (_disposed) return;
     final controller = _controllers[id];
     if (controller == null) return;
+    // 0.8.8：正在加载就别再叠一次——连着拉两下会把第一次的加载打断
+    if (_windows.byId(id)?.loading == true) return;
     logD('Tabs', 'pull refresh $id');
     try {
       await controller.reload();
