@@ -48,6 +48,7 @@ import '../services/session_policy.dart';
 import '../services/home_actions.dart';
 import '../services/long_press.dart';
 import '../services/page_cookie_probe.dart';
+import '../services/playlist.dart';
 import '../services/open_external.dart';
 import '../services/sniff_store.dart';
 import '../services/sniffer_js.dart';
@@ -801,6 +802,24 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       },
       onResniff: () => _resniff(session),
       ticker: _hostTicker,
+      // 0.9.3：面板按顺序建队，身份（referer / headers）原样带走
+      onPlayAll: (items) {
+        final count = _app.playPlaylist(<PlaylistItem>[
+          for (final m in items)
+            PlaylistItem(
+              url: m.url,
+              title: m.pageTitle.trim().isEmpty ? m.suggestedName : m.pageTitle,
+              referer: m.pageUrl.isEmpty ? null : m.pageUrl,
+              headers: m.requestHeaders,
+            ),
+        ]);
+        if (count == 0) {
+          _toast('没有可播放的条目');
+          return;
+        }
+        // 截断必须说出来，不能静默少播
+        if (_app.playlist.truncated) _toast('仅播放前 ${Playlist.maxItems} 条');
+      },
     );
   }
 

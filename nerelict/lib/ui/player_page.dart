@@ -540,6 +540,15 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         !_completedSaved) {
       _completedSaved = true;
       _saveMemory(finished: true);
+      // 0.9.3：队列里还有下一条就自动续播。延后到微任务——在监听回调里直接换
+      // `_player` 会把当前 core 连同这个回调一起 dispose 掉。
+      // 播放失败（runtimeError）与定时关闭（上面已 return）都不会走到这里。
+      final app = context.read<AppState>();
+      if (app.playlistHasNext) {
+        unawaited(Future<void>.microtask(() {
+          if (!_disposed) app.playNextInPlaylist();
+        }));
+      }
     }
   }
 
@@ -2051,6 +2060,15 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
               // 结果胶囊竖着排成一列盖在画面上（实测踩到）。
               Row(
                 children: <Widget>[
+                  // 0.9.3：只在播队列里的条目时才出现；到首条 / 末条各自禁用
+                  if (context.read<AppState>().playlistActive)
+                    _barIcon(
+                      Icons.skip_previous,
+                      context.read<AppState>().playlistHasPrev
+                          ? context.read<AppState>().playPrevInPlaylist
+                          : null,
+                      tooltip: '播放上一个',
+                    ),
                   _barIcon(
                     Icons.replay_10,
                     () => core
@@ -2070,6 +2088,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                         .seekTo(value.position + const Duration(seconds: 10)),
                     tooltip: '前进 10 秒',
                   ),
+                  if (context.read<AppState>().playlistActive)
+                    _barIcon(
+                      Icons.skip_next,
+                      context.read<AppState>().playlistHasNext
+                          ? context.read<AppState>().playNextInPlaylist
+                          : null,
+                      tooltip: '播放下一个',
+                    ),
                   const SizedBox(width: 2),
                   Expanded(
                     child: Row(
@@ -2166,7 +2192,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 固定尺寸的图标按钮：命中区就是视觉外框，不再依赖 IconButton 的默认内边距。
   Widget _barIcon(
     IconData icon,
-    VoidCallback onTap, {
+    VoidCallback? onTap, {
     String? tooltip,
     double iconSize = 20,
     double width = kMinTap,

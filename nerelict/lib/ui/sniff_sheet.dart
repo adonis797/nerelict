@@ -79,6 +79,7 @@ void showSniffedSheet(
   required void Function(String url) onOpenPage,
   required Future<void> Function() onResniff,
   required Listenable ticker,
+  required void Function(List<SniffedMedia> items) onPlayAll,
 }) {
   final p = paletteOf(pageContext);
 
@@ -111,6 +112,7 @@ void showSniffedSheet(
         hasPlayer: hasPlayer,
         onResniff: onResniff,
         ticker: ticker,
+        onPlayAll: onPlayAll,
       ),
     ),
   ).whenComplete(() {
@@ -132,6 +134,7 @@ class SniffSheet extends StatefulWidget {
     required this.hasPlayer,
     required this.onResniff,
     required this.ticker,
+    required this.onPlayAll,
   });
 
   final BuildContext pageContext;
@@ -146,6 +149,9 @@ class SniffSheet extends StatefulWidget {
   final Future<void> Function(SniffedMedia media) onPlay;
   final void Function(String url) onOpenPage;
   final bool hasPlayer;
+
+  /// 「播放全部」（0.9.3）：按当前筛选顺序建一条播放队列，交给宿主开播。
+  final void Function(List<SniffedMedia> items) onPlayAll;
 
   /// 「重新嗅探」：重置点击捕获 + 全量重扫（0.8.5）。由宿主提供，面板只负责触发。
   final Future<void> Function() onResniff;
@@ -196,6 +202,17 @@ class SniffSheetState extends State<SniffSheet> {
           m.kindLabel.toLowerCase().contains(q) ||
           m.captureNote.toLowerCase().contains(q);
     }).toList();
+  }
+
+  /// 播放全部：按当前可见（含筛选）的顺序交给宿主建队，然后收起面板——
+  /// 播放器是浮层，面板不关就看不见画面。
+  void _playAll(List<SniffedMedia> items) {
+    if (items.isEmpty) {
+      widget.state.showToast('没有可播放的条目');
+      return;
+    }
+    widget.onPlayAll(items);
+    Navigator.of(context).pop();
   }
 
   /// 重新嗅探：宿主负责重置点击捕获 + 全量重扫，这里只挡连点、管转圈。
@@ -369,6 +386,13 @@ class SniffSheetState extends State<SniffSheet> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
+            ),
+          // 0.9.3：一次把当前筛选结果按顺序播完
+          if (items.isNotEmpty)
+            IconButton(
+              tooltip: '播放全部 ${items.length} 个',
+              icon: Icon(Icons.playlist_play, size: 22, color: p.accent),
+              onPressed: () => _playAll(items),
             ),
           IconButton(
             tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（含重置点击捕获）',
