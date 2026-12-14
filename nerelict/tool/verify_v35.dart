@@ -220,7 +220,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.2+63'), 'pubspec 基础版本为 0.9.2 / code 63');
+  check(pubspec.contains('version: 0.9.3+64'), 'pubspec 基础版本为 0.9.3 / code 64');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.2'"), '设置页版本为 0.9.2');
+  check(settingsFile.contains("appVersion = '0.9.3'"), '设置页版本为 0.9.3');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -537,7 +537,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 62;
+  const int publishedVersionCode = 63;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -548,7 +548,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.2', '当前展示版本为 0.9.2');
+  check(semver == '0.9.3', '当前展示版本为 0.9.3');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -3293,6 +3293,68 @@ void main() {
   check(read('README.md').contains('v0.9.2') ||
       read('README.md').contains('窗口能力对齐'),
       'README 版本历史写了 0.9.2');
+
+  stdout.writeln('=== 65. 0.9.3 播放列表与连播 ===');
+  final app093 = read('lib/state/app_state.dart');
+  final page093 = read('lib/ui/player_page.dart');
+  final sheet093 = read('lib/ui/sniff_sheet.dart');
+  final host093 = read('lib/ui/browser_windows_page.dart');
+  final model093 = read('lib/services/playlist.dart');
+
+  // 纯模型
+  check(model093.contains('class PlaylistItem') &&
+      model093.contains('class Playlist') &&
+      model093.contains('static const int maxItems = 50;'),
+      '队列是纯 Dart 模型，上限 50');
+  check(model093.contains('bool get hasNext => _cursor >= 0 && _cursor + 1 < _items.length;'),
+      '游标不环绕（末尾就是没有下一条）');
+
+  // 状态层
+  check(app093.contains('int playPlaylist(') &&
+      app093.contains('bool playNextInPlaylist(') &&
+      app093.contains('bool playPrevInPlaylist('),
+      'AppState 提供建队 / 下一条 / 上一条');
+  check(app093.contains('bool get playlistActive') &&
+      app093.contains('bool get playlistHasPrev') &&
+      app093.contains('bool get playlistHasNext'),
+      'UI 需要的三个状态位齐全');
+  final openP093 = bodyOf(app093, 'void openPlayer({', 1500);
+  check(openP093.contains('_playlist.clear()'),
+      '单点一条播放会清空队列');
+  check(app093.contains('_playlist.clear();') &&
+      app093.contains('playerClosedUrl = _player?.url;'),
+      '关闭播放器同样清队列');
+
+  // 播放器：自动连播 + 控制条
+  final onValue093 = bodyOf(page093, 'void _onValue()', 2000);
+  check(onValue093.contains('playlistHasNext') &&
+      onValue093.contains('Future<void>.microtask') &&
+      onValue093.contains('playNextInPlaylist'),
+      '播完自动下一条，且延后到微任务（不在监听回调里换片）');
+  check(page093.contains('Icons.skip_previous') && page093.contains('Icons.skip_next'),
+      '控制条有上一个 / 下一个');
+  check(page093.contains(': null,\n                      tooltip: \'播放上一个\',') &&
+      page093.contains(': null,\n                      tooltip: \'播放下一个\','),
+      '到首条 / 末条时按钮禁用（不是静默无反应）');
+
+  // 面板：播放全部 + 建队反馈
+  check(sheet093.contains('onPlayAll') && sheet093.contains('播放全部'),
+      '面板头部有「播放全部 N 个」');
+  check(sheet093.contains("widget.state.showToast('没有可播放的条目')"),
+      '空列表点播放全部会明确提示');
+  check(sheet093.contains('widget.onPlayAll(items);') &&
+      sheet093.contains('Navigator.of(context).pop();'),
+      '点了先建队再收起面板');
+  check(host093.contains('_app.playPlaylist(<PlaylistItem>[') &&
+      host093.contains('referer: m.pageUrl.isEmpty ? null : m.pageUrl'),
+      '建队保留 referer 与请求头');
+  check(host093.contains("_toast('仅播放前 \${Playlist.maxItems} 条')"),
+      '超过上限时提示截断，不静默少播');
+
+  // 文档
+  check(read('README.md').contains('v0.9.3') ||
+      read('README.md').contains('播放列表'),
+      'README 版本历史写了 0.9.3');
 
   stdout.writeln();
   if (failures.isEmpty) {
