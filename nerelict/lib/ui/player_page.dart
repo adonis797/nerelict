@@ -367,13 +367,18 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       // 还会把已经带好的 Referer 二次编码。
       final alreadyLocal = _source.url.startsWith('http://127.0.0.1:');
       final sourceHost = Uri.tryParse(_source.url)?.host.toLowerCase() ?? '';
-      if (_settings.playerStreamingCache &&
-          !_source.local &&
+      // 0.9.4：HLS 一律经本地代理回源，缓存开关只决定分片是否落盘。
+      // 直连时 ExoPlayer 的 HLS 子请求（分片 / 密钥）不保证带 `httpHeaders`，
+      // 分片验防盗链的站点（Iwara 等）就会只报一句 Source error；
+      // 代理在每一跳都带 UA / Referer / Cookie，和下载器用同一套身份。
+      if (!_source.local &&
           !alreadyLocal &&
           !_proxyDisabled &&
           !_proxyBlockedHosts.contains(sourceHost) &&
           _source.kind == MediaKind.hls) {
         try {
+          StreamingProxy.instance.cacheSegments =
+              _settings.playerStreamingCache;
           playbackUrl = await StreamingProxy.instance.playbackUrl(_source);
           _usingProxy = true;
         } catch (_) {
@@ -2169,7 +2174,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   String _statusLine() {
     final parts = <String>[
       if (_probe.hasDrm) '检测到加密标记',
-      if (_usingProxy) '边下边播缓存已启用',
+      if (_usingProxy && _settings.playerStreamingCache) '边下边播缓存已启用',
       if (_subtitleName != null) '字幕 · $_subtitleName',
     ];
     return parts.join(' · ');

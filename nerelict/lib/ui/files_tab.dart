@@ -63,6 +63,14 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   _SortBy _sortBy = _SortBy.modified;
   bool _sortDesc = true;
 
+  /// 列表与分类计数的缓存键：输入没变就不重新过滤 / 排序整个目录。
+  /// 文件页挂在 IndexedStack 上，下载进度会频繁触发 AppState 通知；
+  /// 以前每次重建都全量 sort，滚动和边下边看时都会发涩。
+  Object? _visibleKey;
+  List<LocalFile> _visibleCache = <LocalFile>[];
+  Object? _countsKey;
+  Map<LocalFileKind, int> _countsCache = <LocalFileKind, int>{};
+
   bool _selecting = false;
   final Set<String> _selected = <String>{};
 
@@ -750,7 +758,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     // 进度变化时这几个值不变就不会重建）：文件列表版本号、是否有未完成任务、
     // 上次扫描是否不完整、是否存在任何任务。
     final state = context.read<AppState>();
-    final (_, anyActive, lastScanIncomplete, hasTasks) = context
+    final (filesRev, anyActive, lastScanIncomplete, hasTasks) = context
         .select<AppState, (int, bool, bool, bool)>((s) => (
               s.filesRevision,
               s.hasUnfinishedTasks,
@@ -760,16 +768,29 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     final p = paletteOf(context);
     final isStorage = _view == _FilesView.storage;
     final files = isStorage ? _index.files : state.localFiles;
-    final visible = _visibleFiles(files);
     final scanning = isStorage && _index.scanning;
 
-    // 缓存只为仍然存在的文件保留，避免删改后越积越多
-    MediaProbe.instance.retainOnly(files.map((f) => f.path).toSet());
-
-    final counts = <LocalFileKind, int>{};
-    for (final f in files) {
-      counts[f.kind] = (counts[f.kind] ?? 0) + 1;
+    // 只在输入变化时重算。列表对象用身份比较，filesRev 兜住原地更新的情形。
+    final visibleKey =
+        (files, filesRev, _filter, _query, _sortBy, _sortDesc);
+    if (_visibleKey != visibleKey) {
+      _visibleKey = visibleKey;
+      _visibleCache = _visibleFiles(files);
     }
+    final visible = _visibleCache;
+
+    final countsKey = (files, filesRev);
+    if (_countsKey != countsKey) {
+      _countsKey = countsKey;
+      // 缓存只为仍然存在的文件保留，避免删改后越积越多
+      MediaProbe.instance.retainOnly(files.map((f) => f.path).toSet());
+      final counts = <LocalFileKind, int>{};
+      for (final f in files) {
+        counts[f.kind] = (counts[f.kind] ?? 0) + 1;
+      }
+      _countsCache = counts;
+    }
+    final counts = _countsCache;
 
     return PopScope<Object?>(
       // 0.8.2：文件页自己挂 `PopScope`。系统返回只问**栈顶路由**
@@ -1474,7 +1495,7 @@ class _FileRowState extends State<_FileRow> {
   void initState() {
     super.initState();
     _meta = MediaProbe.instance.peek(widget.file);
-    if (_meta == null) _loadMeta();
+    if (_meta == null) _deferProbe();
   }
 
   @override
@@ -1483,8 +1504,16 @@ class _FileRowState extends State<_FileRow> {
     if (oldWidget.file.path != widget.file.path ||
         oldWidget.file.size != widget.file.size) {
       _meta = MediaProbe.instance.peek(widget.file);
-      if (_meta == null) _loadMeta();
+      if (_meta == null) _deferProbe();
     }
+  }
+
+  /// 探测放到本帧之后：原生 `MediaMetadataRetriever` 在快速滚动时会
+  /// 和行构建挤在同一帧里，表现就是列表发涩。晚一帧补上元数据没人会注意。
+  void _deferProbe() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadMeta();
+    });
   }
 
   Future<void> _loadMeta() async {
@@ -1524,11 +1553,14 @@ class _FileRowState extends State<_FileRow> {
     final warn = meta?.attention ?? false;
     final isImage = file.kind == LocalFileKind.image;
 
-    return Material(
-      color: widget.selected
-          ? p.accent.withValues(alpha: 0.10)
-          : Colors.transparent,
-      borderRadius: BorderRadius.circular(10),
+    // Scaffold 已提供 Material 祖先，不必每行再套一层（少一个 layer / splash factory）。
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: widget.selected
+            ? p.accent.withValues(alpha: 0.10)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+      ),
       child: InkWell(
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
