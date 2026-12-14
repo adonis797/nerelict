@@ -220,7 +220,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.1+62'), 'pubspec 基础版本为 0.9.1 / code 62');
+  check(pubspec.contains('version: 0.9.2+63'), 'pubspec 基础版本为 0.9.2 / code 63');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.1'"), '设置页版本为 0.9.1');
+  check(settingsFile.contains("appVersion = '0.9.2'"), '设置页版本为 0.9.2');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -537,7 +537,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 61;
+  const int publishedVersionCode = 62;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -548,7 +548,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.1', '当前展示版本为 0.9.1');
+  check(semver == '0.9.2', '当前展示版本为 0.9.2');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -2352,8 +2352,9 @@ void main() {
       tabs078.contains('Navigator.of(context).push(_gridRoute())') &&
       !tabs078.contains('widget.onExit'),
       '切换器是独立路由：返回由 Navigator pop，不进判定表');
-  check(tabs078.contains('onNew: () {'),
-      '总览里能新建标签');
+  // 0.9.2：新建后不再收起切换器，直接转发 `_newWindow`
+  check(tabs078.contains('onNew: _newWindow,'),
+      '总览里能新建标签，且建完留在切换器');
 
   // 小窗（mini）不抢返回：先退网页，退无可退才收窗
   check(main078.contains('playerIsMini: state.playerMode == PlayerMode.mini') &&
@@ -3239,6 +3240,59 @@ void main() {
   check(read('README.md').contains('v0.9.1') ||
       read('README.md').contains('回到来源'),
       'README 版本历史写了 0.9.1');
+
+  stdout.writeln('=== 64. 0.9.2 窗口能力对齐与调试产物 ===');
+  final grid092 = read('lib/ui/tab_grid.dart');
+  final tabs092 = read('lib/ui/browser_windows_page.dart');
+  final scan092 = read('lib/services/storage_scanner.dart');
+  final fav092 = read('lib/ui/web_favorites_page.dart');
+
+  // ① 列表行补「⋯」，与网格共用同一份菜单
+  check(grid092.contains('if (onSetGroup != null || onArchive != null)\n              _CardMenu('),
+      '列表行尾部有「⋯」，且复用 `_CardMenu`（不另写一份）');
+  check(grid092.split('_CardMenu(').length >= 3,
+      '网格卡片与列表行都用 `_CardMenu`');
+  check(grid092.contains('this.groups = const <TabGroup>[],') &&
+      grid092.contains('final String? Function(String name)? onAddGroup;'),
+      '列表行接收分组 / 归档回调（与卡片同参）');
+
+  // ② 新建标签后留在切换器
+  check(tabs092.contains('onNew: _newWindow,') &&
+      !tabs092.contains('_closeGrid();\n          _newWindow();'),
+      '点「+」不再先收起切换器（能看到标签数 +1，也能连续新建）');
+
+  // ③ 同标题标签用「最近使用」区分
+  final notes092 = bodyOf(grid092, 'Map<String, String> _titleNotes()', 700);
+  check(notes092.contains('count[k] = (count[k] ?? 0) + 1') &&
+      notes092.contains('> 1'),
+      '只给「标题归一后重复」的标签加说明');
+  check(grid092.contains('String _ageNote(BrowserWindow w)') &&
+      grid092.contains("if (ms <= 0)") &&
+      grid092.contains("return '#"),
+      '没有 lastUsedAt 时退回 id 尾号');
+  check(grid092.contains("return '刚刚';") &&
+      grid092.contains("分钟前") &&
+      grid092.contains("小时前"),
+      '相对时间覆盖刚刚 / 分钟 / 小时');
+  check(grid092.contains('_hostLabel(host, note)'),
+      '网格卡片与列表行都用带说明的域名行');
+
+  // ④ 根目录 ui.xml 不算用户文档
+  check(scan092.contains("if (depth <= 1 && itemName.toLowerCase() == 'ui.xml')"),
+      '只按根目录 + 精确文件名排除 ui.xml');
+  check(!scan092.contains("endsWith('.xml')") ||
+      !scan092.contains('kDocumentExts'),
+      '没有按扩展名一刀切（用户 XML 仍可扫描）');
+
+  // ⑤ 常用站点 toast 带回首页出口
+  check(fav092.contains("actionLabel: '查看首页'") &&
+      fav092.contains('popUntil((r) => r.isFirst)'),
+      '常用站点提示带「查看首页」，点击回到首页');
+
+  // 文档
+  check(read('README.md').contains('v0.9.2') ||
+      read('README.md').contains('窗口能力对齐'),
+      'README 版本历史写了 0.9.2');
 
   stdout.writeln();
   if (failures.isEmpty) {

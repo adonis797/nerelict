@@ -271,6 +271,13 @@ Future<void> _walk(
       ctx.ignoredSegments++;
       continue;
     }
+    // 0.9.2：设备根目录下 `uiautomator` 产出的 ui.xml 不是用户文档。
+    // 只按「根目录（depth <= 1）+ 文件名精确匹配」排除——用户文档目录里的
+    // 同名或其它 XML 照旧列出，不做扩展名一刀切。
+    if (depth <= 1 && itemName.toLowerCase() == 'ui.xml') {
+      ctx.ignoredSegments++;
+      continue;
+    }
     if (dropSegments && looksLikeMediaSegment(itemName)) {
       ctx.ignoredSegments++;
       continue;
