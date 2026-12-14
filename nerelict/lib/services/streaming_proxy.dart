@@ -39,6 +39,14 @@ class StreamingProxy {
   /// 只放最近几份，播放器取完就不需要了，不落盘。
   final Map<String, String> _localPlaylists = <String, String>{};
 
+  /// 是否把分片落盘做边下边播缓存（0.9.4）。
+  ///
+  /// 这只是**磁盘缓存**开关，不再是「走不走代理」的开关：HLS 的播放列表、分片、
+  /// 密钥一律经本代理回源，才能保证每一跳都带 UA / Referer / Cookie。
+  /// 以前缓存关着就直连，ExoPlayer 的 HLS 子请求不保证携带 `httpHeaders`，
+  /// 于是 Iwara 这类「分片也验防盗链」的站点在默认设置下就报 Source error。
+  bool cacheSegments = true;
+
   /// 回源用的复用客户端。
   ///
   /// 以前每个分片请求都 `HttpClient()` 建一个再 `close(force: true)`：HLS 每 4~10 秒
@@ -259,8 +267,9 @@ class StreamingProxy {
       } else if (route.startsWith('/hls')) {
         await _playlist(request, target, referer, headerToken);
       } else if (route.startsWith('/seg')) {
+        // 0.9.4：仍然经代理回源（带鉴权头），只是缓存关的时候不落盘
         await _binary(request, target, referer,
-            cache: true, h: headerToken);
+            cache: cacheSegments, h: headerToken);
       } else if (route.startsWith('/key') || route.startsWith('/raw')) {
         await _binary(request, target, referer,
             cache: false, h: headerToken);

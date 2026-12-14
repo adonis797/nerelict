@@ -220,7 +220,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.3+64'), 'pubspec 基础版本为 0.9.3 / code 64');
+  check(pubspec.contains('version: 0.9.4+65'), 'pubspec 基础版本为 0.9.4 / code 65');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.3'"), '设置页版本为 0.9.3');
+  check(settingsFile.contains("appVersion = '0.9.4'"), '设置页版本为 0.9.4');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -537,7 +537,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 63;
+  const int publishedVersionCode = 64;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -548,7 +548,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.3', '当前展示版本为 0.9.3');
+  check(semver == '0.9.4', '当前展示版本为 0.9.4');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -3355,6 +3355,30 @@ void main() {
   check(read('README.md').contains('v0.9.3') ||
       read('README.md').contains('播放列表'),
       'README 版本历史写了 0.9.3');
+
+  stdout.writeln('=== 66. 0.9.4 HLS 一律走代理，缓存只管落盘 ===');
+  final page094 = read('lib/ui/player_page.dart');
+  final proxy094 = read('lib/services/streaming_proxy.dart');
+
+  check(!page094.contains('_settings.playerStreamingCache &&'),
+      'HLS 是否走代理不再取决于缓存开关');
+  check(page094.contains('_source.kind == MediaKind.hls') &&
+      page094.contains('StreamingProxy.instance.playbackUrl(_source)'),
+      'HLS 一律经本地代理回源');
+  check(page094.contains('StreamingProxy.instance.cacheSegments =') &&
+      page094.contains('_settings.playerStreamingCache'),
+      '缓存开关只决定分片是否落盘');
+  check(proxy094.contains('bool cacheSegments = true;'),
+      '代理对外暴露 cacheSegments');
+  check(proxy094.contains('cache: cacheSegments, h: headerToken)'),
+      '分片路由按 cacheSegments 决定是否落盘（仍经代理带鉴权头）');
+  check(page094.contains('if (_usingProxy && _settings.playerStreamingCache)'),
+      '「边下边播缓存已启用」只在缓存真的开着时显示');
+
+  // 文档
+  check(read('README.md').contains('v0.9.4') ||
+      read('README.md').contains('分片也验防盗链'),
+      'README 版本历史写了 0.9.4');
 
   stdout.writeln();
   if (failures.isEmpty) {
