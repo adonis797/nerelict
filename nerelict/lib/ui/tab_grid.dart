@@ -442,12 +442,31 @@ class _TabGridViewState extends State<TabGridView> {
   }
 
   /// 主体：有分组时按组分段（折叠的组只出一张组头），没有分组时沿用原来的平铺。
+  /// 同标题标签的区分说明（0.9.2）：标题归一后重复的才给，值形如「3 分钟前」。
+  ///
+  /// `lastUsedAt` 早就落盘了，这里只改显示层——加新字段要动持久化与回滚，不值。
+  Map<String, String> _titleNotes() {
+    final count = <String, int>{};
+    for (final t in widget.tabs) {
+      final k = t.displayTitle.trim();
+      if (k.isEmpty) continue;
+      count[k] = (count[k] ?? 0) + 1;
+    }
+    return <String, String>{
+      for (final t in widget.tabs)
+        if ((count[t.displayTitle.trim()] ?? 0) > 1) t.id: _ageNote(t),
+    };
+  }
+
   Widget _buildBody(List<BrowserWindow> visible) {
     final p = paletteOf(context);
     final buckets = _buckets;
+    final notes = _titleNotes();
     final grouped = buckets.any((b) => !b.isUngrouped);
     if (!grouped) {
-      return _listMode ? _buildList(visible) : _buildGrid(visible);
+      return _listMode
+          ? _buildList(visible, notes)
+          : _buildGrid(visible, notes);
     }
     // 分组模式：一段一段往下排，组头下面跟这个组的卡片
     final rows = <Widget>[];
@@ -472,7 +491,9 @@ class _TabGridViewState extends State<TabGridView> {
       if (!b.isCollapsed) {
         rows.add(inGroup.isEmpty
             ? const SizedBox.shrink()
-            : (_listMode ? _buildList(inGroup) : _buildGrid(inGroup)));
+            : (_listMode
+                ? _buildList(inGroup, notes)
+                : _buildGrid(inGroup, notes)));
       }
     }
     return ListView(
@@ -481,7 +502,7 @@ class _TabGridViewState extends State<TabGridView> {
     );
   }
 
-  Widget _buildGrid(List<BrowserWindow> items) {
+  Widget _buildGrid(List<BrowserWindow> items, Map<String, String> notes) {
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -498,6 +519,7 @@ class _TabGridViewState extends State<TabGridView> {
         selected: items[i].id == widget.activeId,
         thumbnail: widget.thumbnails[items[i].id],
         sniffCount: widget.sniffCounts[items[i].id] ?? 0,
+        note: notes[items[i].id],
         groups: widget.groups,
         onTap: () => widget.onOpen(items[i].id),
         onClose: () => widget.onClose(items[i].id),
@@ -511,7 +533,7 @@ class _TabGridViewState extends State<TabGridView> {
     );
   }
 
-  Widget _buildList(List<BrowserWindow> items) {
+  Widget _buildList(List<BrowserWindow> items, Map<String, String> notes) {
     return Column(
       children: <Widget>[
         for (var i = 0; i < items.length; i++) ...<Widget>[
@@ -521,6 +543,16 @@ class _TabGridViewState extends State<TabGridView> {
             selected: items[i].id == widget.activeId,
             thumbnail: widget.thumbnails[items[i].id],
             sniffCount: widget.sniffCounts[items[i].id] ?? 0,
+            note: notes[items[i].id],
+            // 0.9.2：列表行补「⋯」——同一对象在两种视图下能力要一致
+            groups: widget.groups,
+            onSetGroup: widget.onSetGroup == null
+                ? null
+                : (gid) => widget.onSetGroup!(items[i].id, gid),
+            onArchive: widget.onArchive == null
+                ? null
+                : () => widget.onArchive!(items[i].id),
+            onAddGroup: widget.onAddGroup,
             onTap: () => widget.onOpen(items[i].id),
             onClose: () => widget.onClose(items[i].id),
           ),
@@ -753,6 +785,7 @@ class _TabCard extends StatelessWidget {
     required this.sniffCount,
     required this.onTap,
     required this.onClose,
+    this.note,
     this.groups = const <TabGroup>[],
     this.onSetGroup,
     this.onArchive,
@@ -765,6 +798,9 @@ class _TabCard extends StatelessWidget {
   final int sniffCount;
   final VoidCallback onTap;
   final VoidCallback onClose;
+
+  /// 同标题时的区分说明（相对时间 / id 尾号），0.9.2。
+  final String? note;
 
   /// 可选的组（0.7.3）。
   final List<TabGroup> groups;
@@ -861,7 +897,7 @@ class _TabCard extends StatelessWidget {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      host.isEmpty ? '首页' : host,
+                      _hostLabel(host, note),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11, color: p.textFaint),
@@ -919,6 +955,11 @@ class _TabRow extends StatelessWidget {
     required this.sniffCount,
     required this.onTap,
     required this.onClose,
+    this.note,
+    this.groups = const <TabGroup>[],
+    this.onSetGroup,
+    this.onArchive,
+    this.onAddGroup,
   });
 
   final BrowserWindow window;
@@ -927,6 +968,15 @@ class _TabRow extends StatelessWidget {
   final int sniffCount;
   final VoidCallback onTap;
   final VoidCallback onClose;
+
+  /// 同标题时的区分说明（0.9.2）。
+  final String? note;
+
+  // 分组菜单（0.9.2）：与网格卡片共用同一个 `_CardMenu`，不另写一份。
+  final List<TabGroup> groups;
+  final void Function(String? groupId)? onSetGroup;
+  final VoidCallback? onArchive;
+  final String? Function(String name)? onAddGroup;
 
   @override
   Widget build(BuildContext context) {
@@ -989,7 +1039,7 @@ class _TabRow extends StatelessWidget {
                       ],
                       Expanded(
                         child: Text(
-                          host.isEmpty ? '首页' : host,
+                          _hostLabel(host, note),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style:
@@ -1016,6 +1066,15 @@ class _TabRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (onSetGroup != null || onArchive != null)
+              _CardMenu(
+                p: p,
+                window: window,
+                groups: groups,
+                onSetGroup: onSetGroup,
+                onArchive: onArchive,
+                onAddGroup: onAddGroup,
+              ),
             InkWell(
               customBorder: const CircleBorder(),
               onTap: onClose,
@@ -1131,6 +1190,26 @@ class _NoMatch extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 域名行：同标题时补「· 3 分钟前」这类区分说明（0.9.2）。
+String _hostLabel(String host, String? note) {
+  final base = host.isEmpty ? '首页' : host;
+  return note == null ? base : '$base · $note';
+}
+
+/// 同标题标签的区分说明：优先「最近使用」，没有记录时退回 id 尾号。
+String _ageNote(BrowserWindow w) {
+  final ms = w.lastUsedAt;
+  if (ms <= 0) {
+    final id = w.id;
+    return '#${id.length <= 4 ? id : id.substring(id.length - 4)}';
+  }
+  final d = DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms));
+  if (d.inMinutes < 1) return '刚刚';
+  if (d.inHours < 1) return '${d.inMinutes} 分钟前';
+  if (d.inDays < 1) return '${d.inHours} 小时前';
+  return '${d.inDays} 天前';
 }
 
 String _hostOf(BrowserWindow w) =>

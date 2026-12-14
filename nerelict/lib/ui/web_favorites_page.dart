@@ -507,7 +507,12 @@ class _FavoriteRow extends StatelessWidget {
               state.toggleQuickAccess(item.url);
               // 0.9.0：这个动作以前没有任何反馈，用户不知道点没点上
               context.read<AppState>().showToast(
-                  wasQuick ? '已从常用站点移除' : '已加到首页常用站点');
+                    wasQuick ? '已从常用站点移除' : '已加到首页常用站点',
+                    // 0.9.2：给一个回首页的出口——收藏页是独立路由，不说清就得自己退
+                    actionLabel: '查看首页',
+                    onAction: () =>
+                        Navigator.of(context).popUntil((r) => r.isFirst),
+                  );
             },
           ),
           Builder(
@@ -564,7 +569,11 @@ class _FavoriteRow extends StatelessWidget {
                     await state.toggleQuickAccess(item.url);
                     if (!context.mounted) return;
                     context.read<AppState>().showToast(
-                        wasQuick ? '已从常用站点移除' : '已加到首页常用站点');
+                      wasQuick ? '已从常用站点移除' : '已加到首页常用站点',
+                      actionLabel: '查看首页',
+                      onAction: () =>
+                          Navigator.of(context).popUntil((r) => r.isFirst),
+                    );
                   }
                 } else if (action == 'top') {
                   final first =

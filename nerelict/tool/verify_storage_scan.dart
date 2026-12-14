@@ -33,6 +33,13 @@ Future<void> main() async {
     await root.delete(recursive: true);
   }
 
+  final xmlRoot = await Directory.systemTemp.createTemp('nerelict_uixml_');
+  try {
+    await _testUiXmlFilter(xmlRoot);
+  } finally {
+    await xmlRoot.delete(recursive: true);
+  }
+
   final noiseRoot = await Directory.systemTemp.createTemp('nerelict_noise_');
   try {
     await _testNoiseFilter(noiseRoot);
@@ -133,6 +140,25 @@ void _testSniffKind() {
   check(kindOfName('a.bz2') == LocalFileKind.archive, '.bz2 归压缩包');
   check(kindOfName('a.log') == LocalFileKind.document, '.log 归文档');
   check(kindOfName('a.xyz') == LocalFileKind.other, '未知扩展名归其他');
+}
+
+/// 0.9.2：根目录下 `uiautomator` 的 ui.xml 不算用户文档，子目录里的 XML 照旧。
+Future<void> _testUiXmlFilter(Directory root) async {
+  Future<void> write(String rel, String body) async {
+    final f = File('${root.path}${Platform.pathSeparator}$rel');
+    await f.parent.create(recursive: true);
+    await f.writeAsString(body);
+  }
+
+  await write('ui.xml', '<hierarchy rotation="0"/>');
+  await write('Documents/keep.xml', '<doc/>');
+  await write('share/report.xml', '<report/>');
+
+  final result = await scanAllStorage(root: root.path);
+  final names = result.files.map((f) => f.name).toSet();
+  check(!names.contains('ui.xml'), '根目录 ui.xml（uiautomator 产物）不进文件页');
+  check(names.contains('keep.xml'), '用户文档目录里的 XML 照旧列出');
+  check(names.contains('report.xml'), '子目录里的 XML 不受影响（不是扩展名一刀切）');
 }
 
 Future<void> _testScan(Directory root) async {

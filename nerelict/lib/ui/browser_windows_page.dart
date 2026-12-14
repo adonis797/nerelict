@@ -1636,10 +1636,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         },
         onOpen: _openTab,
         onClose: _closeWindow,
-        onNew: () {
-          _closeGrid();
-          _newWindow();
-        },
+        // 0.9.2：新建后**留在切换器里**。以前先 `_closeGrid()` 再建，用户看不到
+        // 标签数 +1，也没法连着建第二个；现在建完仍停在网格/列表上。
+        onNew: _newWindow,
         onCloseAll: _confirmCloseAll,
         onOpenDownloads: _openDownloadTasks,
         // 0.7.3：分组与归档
