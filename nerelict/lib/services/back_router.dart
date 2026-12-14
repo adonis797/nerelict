@@ -60,6 +60,14 @@ enum PageBack {
   /// 网页还能后退：退一页。
   backInPage,
 
+  /// 这个标签是由另一个标签的链接打开的（`openerId` 还在），且自己没历史（0.9.1）。
+  ///
+  /// 典型场景：搜索结果里点一条 `target=_blank` 的链接，我们如实开了新标签；
+  /// 在新标签里按返回，用户期待的是「回到搜索结果」，不是「回首页」。
+  /// 处理方式是关掉这个新标签、回到来源标签——来源标签的 WebView 一直活着，
+  /// 关键词、筛选、分页与滚动位置原样保留。
+  returnToOpener,
+
   /// 退无可退：回首页，标签保留。
   goHome,
 
@@ -70,9 +78,12 @@ enum PageBack {
 PageBack resolvePageBack({
   required bool hasPage,
   required bool canGoBack,
+  bool hasOpener = false,
 }) {
   if (!hasPage) return PageBack.notHandled;
+  // 自己还有历史就老实退一页：来源标签只在「这一页是新开的、无路可退」时才有意义
   if (canGoBack) return PageBack.backInPage;
+  if (hasOpener) return PageBack.returnToOpener;
   return PageBack.goHome;
 }
 

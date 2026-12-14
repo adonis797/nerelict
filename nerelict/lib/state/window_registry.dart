@@ -132,12 +132,17 @@ class WindowRegistry {
   }
 
   /// 打开一个指定地址的窗口。同地址已经有窗口时只激活它，不产生第二个实例。
-  WindowOp open(String url, {String? title}) {
+  WindowOp open(String url, {String? title, String? openerId}) {
     final key = windowUrlKey(url);
     for (final w in _windows) {
       final existing = w.url;
       if (existing != null && windowUrlKey(existing) == key) {
         _activeId = w.id;
+        // 0.9.1：复用一个早就开着的标签时也补上来源——否则它按返回同样掉首页。
+        // 只在它本来没有来源时补，别把老关系覆盖掉。
+        if (w.openerId == null && openerId != null) {
+          update(w.id, (cur) => cur.copyWith(openerId: openerId));
+        }
         return WindowOp(true, id: w.id, message: '已切换到已有窗口', reused: true);
       }
     }
@@ -155,6 +160,8 @@ class WindowRegistry {
       title: title,
       phase: WindowPhase.loading,
       loading: true,
+      // 0.9.1：记住是谁打开的——返回时回得去，而不是掉到首页
+      openerId: openerId,
     ));
     _activeId = id;
     markUsed(id);

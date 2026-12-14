@@ -188,10 +188,20 @@ class BrowserWindow {
     this.groupId,
     this.archivedAt,
     this.lastUsedAt = 0,
+    this.openerId,
   });
 
   final String id;
   final DateTime createdAt;
+
+  /// 这个标签是从哪个标签的链接打开的（0.9.1）。
+  ///
+  /// 搜索结果点进来经常是 `target=_blank`，我们会如实开一个新标签；新标签本身
+  /// 没有任何历史，按「没历史就回首页」处理会把人从搜索结果里甩出去。
+  /// 记下来源标签，返回时才知道「回到刚才那一页」。
+  ///
+  /// 只存在内存里，不进 `toJson`：跨重启的标签是新的起点，来源标签可能已经不在。
+  final String? openerId;
 
   /// 窗口当前地址；也是下次进入多窗口页时恢复加载的依据。
   final String? url;
@@ -270,6 +280,7 @@ class BrowserWindow {
     Object? groupId = _kUnset,
     Object? archivedAt = _kUnset,
     int? lastUsedAt,
+    Object? openerId = _kUnset,
   }) {
     return BrowserWindow(
       id: id ?? this.id,
@@ -289,6 +300,7 @@ class BrowserWindow {
       archivedAt:
           identical(archivedAt, _kUnset) ? this.archivedAt : archivedAt as int?,
       lastUsedAt: lastUsedAt ?? this.lastUsedAt,
+      openerId: identical(openerId, _kUnset) ? this.openerId : openerId as String?,
     );
   }
 
