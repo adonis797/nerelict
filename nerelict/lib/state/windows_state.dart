@@ -175,8 +175,8 @@ class WindowsState extends ChangeNotifier {
     if (persist) _schedulePersist();
   }
 
-  WindowOp open(String url, {String? title}) {
-    final op = _registry.open(url, title: title);
+  WindowOp open(String url, {String? title, String? openerId}) {
+    final op = _registry.open(url, title: title, openerId: openerId);
     _changed();
     return op;
   }

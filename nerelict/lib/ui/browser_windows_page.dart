@@ -529,19 +529,33 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     if (hasPage) {
       final controller = _controllers[activeId];
       if (controller != null) {
+        var timedOut = false;
         try {
-          // 0.8.2：`canGoBack` 是一次 JS 往返，页面 JS 线程被长脚本占住时
-          // 可能长时间不返回，返回键看起来就是「失灵」。给个短超时兜底：
-          // 超时按「不能后退」处理，最坏是多退一层到首页，不会卡着没反应。
-          canGoBack = await controller
-              .canGoBack()
-              .timeout(const Duration(milliseconds: 400), onTimeout: () => false);
+          // 0.8.2：给个短超时兜底，避免页面忙时返回键像「失灵」。
+          // 0.9.1：超时**不再当成「不能后退」**——那会直接把用户送到首页
+          //（搜索结果点进详情后按返回，掉回首页就是这个表现之一）。
+          // 超时改用上一次刷新的缓存值，缓存也没有才按不能后退处理。
+          canGoBack = await controller.canGoBack().timeout(
+                const Duration(milliseconds: 400),
+                onTimeout: () {
+                  timedOut = true;
+                  return false;
+                },
+              );
         } catch (_) {}
+        if (timedOut) {
+          canGoBack = _windows.byId(activeId)?.canGoBack ?? false;
+          logD('Tabs', 'canGoBack timeout, using cached=$canGoBack');
+        }
       }
     }
+    // 来源标签只在本会话内有效：标签被关掉之后 hasOpener 就是 false
+    final openerId = active?.openerId;
+    final hasOpener = openerId != null && _windows.byId(openerId) != null;
     final action = resolvePageBack(
       hasPage: hasPage,
       canGoBack: canGoBack,
+      hasOpener: hasOpener,
     );
     switch (action) {
       case PageBack.backInPage:
@@ -556,6 +570,19 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
         } catch (_) {
           return false;
         }
+        return true;
+      case PageBack.returnToOpener:
+        // 0.9.1：关掉这个「从链接打开的新标签」，回到来源页。
+        // 来源页的 WebView 一直活着（或只是被冻结），关键词 / 筛选 / 分页 /
+        // 滚动位置都在它自己那边，不需要我们重建。
+        final id = activeId;
+        final opener = openerId;
+        if (id == null || opener == null) return false;
+        if (_windows.byId(opener) == null) return false;
+        _closeWindow(id);
+        if (!mounted) return true;
+        if (_windows.byId(opener)?.isFrozen == true) _wakeTab(opener);
+        _windows.activate(opener);
         return true;
       case PageBack.goHome:
         final id = activeId;
@@ -2527,7 +2554,8 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   /// `target=_blank`：开新窗口；满了就在本窗口打开并提示。
   Future<void> _onBlank(String url) async {
     if (!_alive) return;
-    final op = _windows.open(url);
+    // 0.9.1：把「谁打开的」记进新标签，返回时才知道回到哪
+    final op = _windows.open(url, openerId: widget.windowId);
     if (!op.ok) {
       _toast(op.message ?? '无法打开新标签');
       unawaited(_controller.loadRequest(Uri.parse(url)));

@@ -33,10 +33,15 @@ ShellBack shell({
       exitArmed: exitArmed,
     );
 
-PageBack page({bool hasPage = false, bool canGoBack = false}) =>
+PageBack page({
+  bool hasPage = false,
+  bool canGoBack = false,
+  bool hasOpener = false,
+}) =>
     resolvePageBack(
       hasPage: hasPage,
       canGoBack: canGoBack,
+      hasOpener: hasOpener,
     );
 
 void main() {
@@ -65,9 +70,19 @@ void main() {
           ShellBack.closeMini,
       '小窗还在时先收窗，不直接退出');
 
+  stdout.writeln('=== 4a. 页面层：从链接打开的新标签退回来源页（0.9.1）===');
+  check(page(hasPage: true, hasOpener: true) == PageBack.returnToOpener,
+      '没有历史但有来源：回到来源标签（而不是回首页）');
+  check(page(hasPage: true, canGoBack: true, hasOpener: true) == PageBack.backInPage,
+      '自己还有历史时优先退一页，来源只在无路可退时才用');
+  check(page(hasPage: true, hasOpener: false) == PageBack.goHome,
+      '没有来源也没有历史：仍然回首页（保持原行为）');
+  check(page(hasPage: false, hasOpener: true) == PageBack.notHandled,
+      '在首页时来源不影响判定');
+
   stdout.writeln('=== 4. 页面层：切换器不再是这一维（0.8.4）===');
-  check(PageBack.values.length == 3,
-      '页面层只剩 3 个动作（后退 / 回首页 / 交回）；closeGrid 已随路由化删除');
+  check(PageBack.values.length == 4,
+      '页面层 4 个动作（后退 / 退回来源 / 回首页 / 交回）；closeGrid 已随路由化删除');
   check(!PageBack.values.any((v) => v.name == 'closeGrid'),
       '总览的「收起」不再由返回判定处理——它自己的路由被 Navigator pop');
 
@@ -85,7 +100,7 @@ void main() {
   var stuck = 0;
   for (final hasPlayer in <bool>[false, true]) {
     for (final mini in <bool>[false, true]) {
-      {
+      for (final hasOpener in <bool>[false, true]) {
         for (final hasPage in <bool>[false, true]) {
           for (final canGoBack in <bool>[false, true]) {
             for (final armed in <bool>[false, true]) {
@@ -100,6 +115,7 @@ void main() {
                 final pageAction = page(
                   hasPage: hasPage,
                   canGoBack: canGoBack,
+                  hasOpener: hasOpener,
                 );
                 if (pageAction != PageBack.notHandled) {
                   executesPage = true;
@@ -123,8 +139,8 @@ void main() {
       }
     }
   }
-  check(combos == 32,
-      '穷举了 32 种组合（播放器 × 小窗 × 网页 × 能后退 × 退出武装；总览维已随路由化删除）');
+  check(combos == 64,
+      '穷举了 64 种组合（播放器 × 小窗 × 来源标签 × 网页 × 能后退 × 退出武装；总览维已随路由化删除）');
   check(multi == 0, '没有任何组合会同时执行页面层与壳层动作');
   check(stuck == 0, '每个组合恰好有一个动作，不会卡在「没人做」');
 

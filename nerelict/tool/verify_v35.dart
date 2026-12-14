@@ -220,7 +220,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.0+61'), 'pubspec 基础版本为 0.9.0 / code 61');
+  check(pubspec.contains('version: 0.9.1+62'), 'pubspec 基础版本为 0.9.1 / code 62');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.0'"), '设置页版本为 0.9.0');
+  check(settingsFile.contains("appVersion = '0.9.1'"), '设置页版本为 0.9.1');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -537,7 +537,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 60;
+  const int publishedVersionCode = 61;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -548,7 +548,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.0', '当前展示版本为 0.9.0');
+  check(semver == '0.9.1', '当前展示版本为 0.9.1');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -2267,7 +2267,7 @@ void main() {
 
   // 0.8.1：播放器归壳层（main.dart 的 resolveShellBack），页面层只管
   // 总览 / 网页后退 / 回首页——两段顺序写在 back_router.dart 的两个纯函数里
-  final hbT = bodyOf(tabs049, 'Future<bool> _handlePageBack()');
+  final hbT = bodyOf(tabs049, 'Future<bool> _handlePageBack()', 3200);
   check(!hbT.contains('closePlayer()'),
       '页面层不再自己关播放器（顺序交给壳层，避免两边各关一次）');
   check(hbT.contains('resolvePageBack(') && !hbT.contains('gridShown'),
@@ -2779,8 +2779,9 @@ void main() {
       '失焦时补一次地址同步');
 
   // 返回链：超时兜底 + 不阻塞
-  check(tabs082.contains('.timeout(const Duration(milliseconds: 400)'),
-      'canGoBack 有 400ms 超时（JS 卡死时返回键不至于失灵）');
+  check(tabs082.contains('milliseconds: 400') &&
+      tabs082.contains('canGoBack timeout, using cached='),
+      'canGoBack 有 400ms 超时，超时改用缓存值（0.9.1 起不再硬判「不能后退」）');
   check(tabs082.contains('unawaited(_refreshNav(id, controller))'),
       '后退后的导航状态刷新不挡返回');
 
@@ -3181,6 +3182,63 @@ void main() {
   check(read('README.md').contains('v0.9.0') ||
       read('README.md').contains('浮层不再挡路'),
       'README 版本历史写了 0.9.0');
+
+  stdout.writeln('=== 63. 0.9.1 搜索结果返回不再掉回首页 ===');
+  final win091 = read('lib/models/browser_window.dart');
+  final reg091 = read('lib/state/window_registry.dart');
+  final st091 = read('lib/state/windows_state.dart');
+  final rt091 = read('lib/services/back_router.dart');
+  final tabs091 = read('lib/ui/browser_windows_page.dart');
+
+  // 来源标签字段
+  check(win091.contains('final String? openerId;'),
+      'BrowserWindow 记住「从哪个标签打开」');
+  check(win091.contains('openerId: identical(openerId, _kUnset)'),
+      'copyWith 能保留来源');
+  check(!win091.contains("'openerId': openerId"),
+      '来源不进 toJson（跨重启的关系会悬空）');
+
+  // 打开时传来源
+  check(reg091.contains('WindowOp open(String url, {String? title, String? openerId})') &&
+      reg091.contains('openerId: openerId,'),
+      'Registry.open 接收并记录来源');
+  check(reg091.contains('if (w.openerId == null && openerId != null)'),
+      '复用已有标签时也补来源（点已在标签里的结果同样要能回去）');
+  check(st091.contains('WindowOp open(String url, {String? title, String? openerId})'),
+      'WindowsState 转发来源');
+  check(tabs091.contains('_windows.open(url, openerId: widget.windowId)'),
+      '_onBlank 把当前标签作为来源传进去');
+
+  // 判定表
+  check(rt091.contains('bool hasOpener = false') &&
+      rt091.contains('returnToOpener'),
+      '判定表新增「退回来源」这一维与动作');
+  final resolve091 = bodyOf(rt091, 'PageBack resolvePageBack(', 700);
+  check(resolve091.indexOf('if (canGoBack) return PageBack.backInPage;') <
+      resolve091.indexOf('if (hasOpener) return PageBack.returnToOpener;'),
+      '有历史优先退一页，来源只在无路可退时才用');
+
+  // 宿主处理
+  final back091 = bodyOf(tabs091, 'Future<bool> _handlePageBack()', 3000);
+  check(back091.contains('final hasOpener = openerId != null && _windows.byId(openerId) != null;'),
+      '来源标签被关掉后不再算有来源');
+  check(back091.contains('case PageBack.returnToOpener:') &&
+      back091.contains('_closeWindow(id);') &&
+      back091.contains('_windows.activate(opener);'),
+      '退回来源 = 关掉新标签 + 激活来源标签');
+  check(back091.contains('if (_windows.byId(opener)?.isFrozen == true) _wakeTab(opener);'),
+      '来源标签被冻结时先唤醒（唤醒会按快照恢复滚动位置）');
+
+  // 超时不再直接判「不能后退」
+  check(back091.contains('if (timedOut) {') &&
+      back091.contains('_windows.byId(activeId)?.canGoBack ?? false') &&
+      back091.contains('canGoBack timeout, using cached='),
+      'canGoBack 超时改用缓存值，并留日志');
+
+  // 文档
+  check(read('README.md').contains('v0.9.1') ||
+      read('README.md').contains('回到来源'),
+      'README 版本历史写了 0.9.1');
 
   stdout.writeln();
   if (failures.isEmpty) {
