@@ -47,6 +47,7 @@ class M8BrowserApp extends StatelessWidget {
             downloadConcurrency: () => settings.downloadConcurrency,
             wifiOnly: () => settings.wifiOnly,
             downloadRetries: () => settings.downloadRetries,
+            downloadSettings: settings,
             resolveExportDir: () async {
               final prefs = await SharedPreferences.getInstance();
               return prefs.getString(SettingsState.kDownloadDirUri);

@@ -958,6 +958,17 @@ class HlsDownloader {
   }
 
   /// 返回正文与**重定向后的最终 URI**，供相对分片解析使用。
+  ///
+  /// 相对 Location 必须逐跳基于上一跳 URI 解析，不能把最后一跳直接套回
+  /// 原始地址，否则多跳重定向后目录会算错。
+  Uri _resolveRedirectChain(Uri requested, Iterable<Uri> locations) {
+    var current = requested;
+    for (final location in locations) {
+      current = current.resolveUri(location);
+    }
+    return current;
+  }
+
   Future<({String body, Uri uri})> _fetchText(
     String url,
     String? referer,
@@ -991,9 +1002,11 @@ class HlsDownloader {
     if (!body.trimLeft().startsWith('#EXTM3U')) {
       throw Exception('返回内容不是有效的 m3u8');
     }
-    // 服务端常用相对 Location，此时 Dio 的 realUri 只是 "/path/index.m3u8"
-    // 这类相对引用；必须基于请求地址解析成绝对 URI，否则分片 URL 会缺 host。
-    final uri = Uri.parse(url).resolveUri(res.realUri);
+    // Dio 的 realUri 只是最后一跳的原始 Location，多跳相对地址必须逐跳解析。
+    final uri = _resolveRedirectChain(
+      Uri.parse(url),
+      res.redirects.map((hop) => hop.location),
+    );
     return (body: body, uri: uri);
     } catch (_) {
       // Dio 走不通时，换**播放代理同款**的 dart:io `HttpClient` 再取一次。
@@ -1064,9 +1077,10 @@ class HlsDownloader {
       final body = await res.transform(utf8.decoder).join();
       if (!body.trimLeft().startsWith('#EXTM3U')) return null;
       final base = Uri.parse(url);
-      final finalUri = res.redirects.isEmpty
-          ? base
-          : base.resolveUri(res.redirects.last.location);
+      final finalUri = _resolveRedirectChain(
+        base,
+        res.redirects.map((hop) => hop.location),
+      );
       return (body: body, uri: finalUri);
     } catch (_) {
       return null;
@@ -1209,7 +1223,10 @@ class HlsDownloader {
       final body = res.data ?? '';
       if (!body.trimLeft().startsWith('#EXTM3U')) return null;
       if (!isMasterPlaylist(body)) return null;
-      final base = Uri.parse(url).resolveUri(res.realUri);
+      final base = _resolveRedirectChain(
+        Uri.parse(url),
+        res.redirects.map((hop) => hop.location),
+      );
       final master = parseMasterPlaylistFull(body, base);
       return master.isEmpty ? null : master;
     } catch (_) {

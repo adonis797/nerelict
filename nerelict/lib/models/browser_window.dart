@@ -55,12 +55,19 @@ class WindowInput {
     this.url,
     this.searchTerm,
     this.message,
+    this.autoScheme = false,
   });
 
   final WindowInputKind kind;
 
   /// 归一化后的 http(s) 地址，仅 [WindowInputKind.url] 时有值。
   final String? url;
+
+  /// 用户没有写 scheme，且解析时自动补了 `https://`。
+  ///
+  /// 仅这类加载在失败后可以自动回退一次 HTTP；显式写了 scheme、搜索词与
+  /// 本机 / 内网地址自动补的 HTTP 都不算。
+  final bool autoScheme;
 
   /// 原始搜索词，仅 [WindowInputKind.search] 时有值。
   final String? searchTerm;
@@ -151,7 +158,11 @@ WindowInput normalizeWindowInput(String raw) {
       message: '仅支持 http / https 网址',
     );
   }
-  return WindowInput._(kind: WindowInputKind.url, url: uri.toString());
+  return WindowInput._(
+    kind: WindowInputKind.url,
+    url: uri.toString(),
+    autoScheme: !hasScheme && !preferHttp,
+  );
 }
 
 /// 窗口去重用的地址键：忽略协议外的大小写、末尾斜杠与 fragment。

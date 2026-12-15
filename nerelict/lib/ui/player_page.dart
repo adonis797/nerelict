@@ -359,8 +359,21 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
       Duration? resumeAt;
       if (_settings.playerAutoResume) {
-        final record = await _memory.get(_source.memoryKey);
+        var record = await _memory.get(
+          _source.memoryKey,
+          legacyKey: _source.legacyMemoryKey,
+        );
         if (!_initStillActive(run)) return;
+        if (record != null &&
+            record.key == _source.legacyMemoryKey &&
+            _source.legacyMemoryKey != _source.memoryKey) {
+          await _memory.migrateLegacy(
+            from: _source.legacyMemoryKey,
+            to: _source.memoryKey,
+          );
+          if (!_initStillActive(run)) return;
+          record = await _memory.get(_source.memoryKey) ?? record;
+        }
         if (record != null && record.resumable) {
           resumeAt = Duration(milliseconds: record.positionMs);
         }
@@ -370,14 +383,16 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       // 分片组合成的播放列表本身就是本机代理地址，再包一层只是白跑一遍，
       // 还会把已经带好的 Referer 二次编码。
       final alreadyLocal = _source.url.startsWith('http://127.0.0.1:');
-      // 0.9.4：HLS 一律经本地代理回源，缓存开关只决定分片是否落盘。
-      // 直连时 ExoPlayer 的 HLS 子请求（分片 / 密钥）不保证带 `httpHeaders`，
-      // 分片验防盗链的站点（Iwara 等）就会只报一句 Source error；
-      // 代理在每一跳都带 UA / Referer / Cookie，和下载器用同一套身份。
+      // HLS 与渐进式 MP4 经本地代理回源；缓存开关只决定分片是否落盘。
+      // 直连时 ExoPlayer 的 HLS 子请求（分片 / 密钥）不保证带凭证，渐进式视频
+      // 也无法把页面带来的鉴权头逐跳带齐。代理在每一跳都带 UA / Referer / Cookie，
+      // 并保留 Range / HEAD 语义；DASH 暂不经过这层。
+      final canProxy = _source.kind == MediaKind.hls ||
+          _source.kind == MediaKind.progressive;
       if (!_source.local &&
           !alreadyLocal &&
           _fallback.canUseProxy &&
-          _source.kind == MediaKind.hls) {
+          canProxy) {
         try {
           StreamingProxy.instance.cacheSegments =
               _settings.playerStreamingCache;
@@ -636,6 +651,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         updatedAt: now.millisecondsSinceEpoch,
         local: _source.local,
         referer: _source.referer,
+        customHeaders: _source.customHeaders,
       ),
     );
   }
@@ -1324,7 +1340,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         });
         break;
       case _MoreAction.clearMemory:
-        await _memory.remove(_source.memoryKey);
+        await _memory.remove(
+          _source.memoryKey,
+          legacyKey: _source.legacyMemoryKey,
+        );
         _toast('已清除本视频的播放进度');
         break;
     }

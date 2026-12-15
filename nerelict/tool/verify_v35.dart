@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.6+67'), 'pubspec 基础版本为 0.9.6 / code 67');
+  check(pubspec.contains('version: 0.9.7+68'), 'pubspec 基础版本为 0.9.7 / code 68');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.6'"), '设置页版本为 0.9.6');
+  check(settingsFile.contains("appVersion = '0.9.7'"), '设置页版本为 0.9.7');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -447,8 +447,10 @@ void main() {
   stdout.writeln('=== 20. P0 下载正确性 ===');
   final taskModel = read('lib/models/download_task.dart');
   final tasksPage = read('lib/ui/download_tasks_page.dart');
-  check(downloaderDart.contains('Uri.parse(url).resolveUri(res.realUri)'),
-      '重定向后的相对 Location 解析为绝对 URI');
+  check(
+      downloaderDart.contains('Uri _resolveRedirectChain(') &&
+          downloaderDart.contains('res.redirects.map((hop) => hop.location)'),
+      '多跳相对 Location 逐跳解析为绝对 URI');
   check(downloaderDart.contains('var base = first.uri'), '播放列表基于重定向后地址解析');
   check(downloaderDart.contains('String _partName(HlsSegment seg)'),
       '分片按 URL 身份命名');
@@ -478,10 +480,15 @@ void main() {
   stdout.writeln('=== 21. 播放代理与切页播放 ===');
   final proxy = read('lib/services/streaming_proxy.dart');
   final rewriter = read('lib/services/playlist_rewriter.dart');
-  check(proxy.contains('finalUriAfterRedirects(requested, response.redirects)'),
-      '播放列表按重定向后的最终 URI 解析');
+  check(
+      proxy.contains('current.resolve(rawLocation)') &&
+          proxy.contains('finalUri: current'),
+      '播放列表按逐跳解析后的最终 URI 解析');
   check(proxy.contains('rewritePlaylistUris('), '代理复用统一的改写逻辑');
-  check(proxy.contains('req.followRedirects = true'), '代理显式跟随重定向');
+  check(
+      proxy.contains('request.followRedirects = false') &&
+          proxy.contains('_kMaxRedirects = 8'),
+      '代理手动逐跳跟随重定向并限制跳数');
   check(proxy.contains('range == null'), 'Range 请求不命中整文件缓存');
   check(proxy.contains('cachedContentType(target)'), '缓存命中按扩展名给 MIME');
   check(proxy.contains('stableCacheKey(target)'), '缓存键使用稳定摘要');
@@ -539,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 66;
+  const int publishedVersionCode = 67;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -550,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.6', '当前展示版本为 0.9.6');
+  check(semver == '0.9.7', '当前展示版本为 0.9.7');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -1341,10 +1348,10 @@ void main() {
   // 自带的「网页无法打开」页，既没有重试入口也没有超时兜底；② 切到后台后小窗
   // 被系统冻住、退到桌面就彻底消失。
   final tab35 = read('lib/ui/browser_windows_page.dart');
-  // 0.8.0：标签 view 走的是「主框架一律处理」——`isForMainFrame != true` 在部分
-  // 回调路径里是 null，会把主框架失败静默吞掉（AGENTS.md 已记这条坑）
+  // 部分 Android WebView 回调里 `isForMainFrame` 是 null；只有明确为 false
+  // 才属于子框架，不能把 null 当成子框架静默忽略。
   check(
-      tab35.contains('error.isForMainFrame != true') &&
+      tab35.contains('error.isForMainFrame == false') &&
           tab35.contains('_onLoadFailed(error)'),
       '主框架加载错误一律处理，不静默吞掉');
   check(tab35.contains('_armLoadWatchdog') && tab35.contains('25'),
@@ -3816,6 +3823,70 @@ void main() {
       read('README.md').contains('v0.9.6') ||
           read('README.md').contains('错误卡和重试入口'),
       'README 版本历史写了 0.9.6');
+
+  stdout.writeln('=== 69. 0.9.7 加载护栏、代理鉴权与恢复链路 ===');
+  final browser097 = read('lib/ui/browser_windows_page.dart');
+  final proxy097 = read('lib/services/streaming_proxy.dart');
+  final player097 = read('lib/ui/player_page.dart');
+  final memory097 = read('lib/services/playback_memory.dart');
+  final app097 = read('lib/state/app_state.dart');
+  final main097 = read('lib/main.dart');
+
+  check(
+      browser097.contains('error.isForMainFrame == false') &&
+          browser097.contains('_loadGuard.acceptsPageCallback(') &&
+          browser097.contains('_loadGuard.acceptsFailure(') &&
+          browser097.contains('canAutoRetryHttp(') &&
+          browser097.contains('autoScheme: parsed.autoScheme'),
+      '主框架错误处理 null，并用加载代次拦住迟到回调');
+  check(
+      read('lib/services/web_load_guard.dart').contains('canAutoRetryHttp(') &&
+          read('lib/models/browser_window.dart').contains('autoScheme:'),
+      '自动补 HTTPS 的地址才具备一次 HTTP 回退资格');
+  check(
+      proxy097.contains('_kMaxRedirects = 8') &&
+          proxy097.contains('request.followRedirects = false'),
+      '渐进式媒体与 HLS 共用逐跳重定向代理');
+  check(
+      proxy097.contains('cookieInvalidator =') &&
+          proxy097.contains('_refreshCookieForRetry(') &&
+          proxy097.contains('alreadyRetried'),
+      '401 / 403 / 登录页会刷新 Cookie 且只重试一次');
+  check(
+      proxy097.contains('_sameOrigin(current, trustedOrigin)') &&
+          proxy097.contains('canForward ? headerToken : \'\''),
+      '页面鉴权头只发给同源目标');
+  check(
+      proxy097.contains('_copyUpstreamHeaders(') &&
+          proxy097.contains('HttpHeaders.contentRangeHeader') &&
+          proxy097.contains('accept-ranges'),
+      '渐进式代理保留 HEAD / Range 响应头');
+  check(
+      player097.contains('_source.kind == MediaKind.progressive') &&
+          player097.contains('customHeaders: _source.customHeaders') &&
+          player097.contains('legacyMemoryKey'),
+      'MP4 走代理，续播保存鉴权头并兼容旧键');
+  check(
+      memory097.contains('migrateLegacy(') &&
+          read('lib/services/media_source.dart')
+              .contains('playbackMemoryKeyForUri(uri)') &&
+          read('lib/services/playback_identity.dart')
+              .contains('playbackMemoryKeyForUri('),
+      '续播身份使用方案 / 端口 / 查询参数稳定键并迁移旧记录');
+  check(
+      app097.contains('Future<void> retryTask(DownloadTask task)') &&
+          app097.contains('downloadSettings?.addListener') &&
+          main097.contains('downloadSettings: settings'),
+      '失败下载可重试，并发 / 仅 Wi-Fi / 重试设置变化立即调度');
+  check(
+      projectFile('tool/verify_web_load_guard.dart').existsSync() &&
+          projectFile('tool/verify_v097_download_recovery.dart').existsSync() &&
+          projectFile('test/playback_memory_test.dart').existsSync(),
+      '提供加载、下载恢复与续播数据层行为测试');
+  check(
+      read('README.md').contains('v0.9.7') &&
+          read('README.md').contains('逐跳'),
+      'README 版本历史写清 0.9.7 更新要点');
 
   stdout.writeln();
   if (failures.isEmpty) {

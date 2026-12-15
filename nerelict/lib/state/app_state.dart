@@ -45,6 +45,7 @@ class AppState extends ChangeNotifier {
     this.downloadConcurrency,
     this.wifiOnly,
     this.downloadRetries,
+    this.downloadSettings,
   }) {
     _downloader = HlsDownloader(
       resolveTempDir: _partsDir,
@@ -77,6 +78,10 @@ class AppState extends ChangeNotifier {
       onHide: () => _foreground = false,
       onShow: () => _foreground = true,
     );
+    _lastDownloadConcurrency = _concurrency;
+    _lastWifiOnly = _wifiOnly;
+    _lastDownloadRetries = _retryLimit;
+    downloadSettings?.addListener(_onDownloadSettingsChanged);
     _bootstrap();
   }
 
@@ -96,6 +101,9 @@ class AppState extends ChangeNotifier {
   final int Function()? downloadConcurrency;
   final bool Function()? wifiOnly;
   final int Function()? downloadRetries;
+
+  /// 下载参数所在的设置对象；只监听变化并在轮询 getter 时读取最新值。
+  final Listenable? downloadSettings;
 
   /// 分片临时目录：放在应用私有支持目录，而不是系统临时目录。
   /// 系统清理临时目录时不会连分片一起删掉，因此重启后仍能续传。
@@ -277,14 +285,49 @@ class AppState extends ChangeNotifier {
 
   // ---- 下载调度：并发上限 / 仅 Wi-Fi / 失败自动重试 ----
   bool _pumping = false;
+  bool _pumpAgain = false;
   Timer? _wifiTimer;
   Timer? _retryTimer;
   bool? _wifiValue;
   DateTime _wifiCheckedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int? _lastDownloadConcurrency;
+  bool? _lastWifiOnly;
+  int? _lastDownloadRetries;
 
   int get _concurrency => (downloadConcurrency?.call() ?? 2).clamp(1, 3);
   bool get _wifiOnly => wifiOnly?.call() ?? false;
   int get _retryLimit => (downloadRetries?.call() ?? 1).clamp(0, 3);
+
+  void _onDownloadSettingsChanged() {
+    if (_disposed) return;
+    final concurrency = _concurrency;
+    final wifiOnlyNow = _wifiOnly;
+    final retryLimit = _retryLimit;
+    if (concurrency == _lastDownloadConcurrency &&
+        wifiOnlyNow == _lastWifiOnly &&
+        retryLimit == _lastDownloadRetries) {
+      return;
+    }
+    final wifiChanged = wifiOnlyNow != _lastWifiOnly;
+    _lastDownloadConcurrency = concurrency;
+    _lastWifiOnly = wifiOnlyNow;
+    _lastDownloadRetries = retryLimit;
+    if (wifiChanged) {
+      _wifiValue = null;
+      _wifiCheckedAt = DateTime.fromMillisecondsSinceEpoch(0);
+    }
+    refreshDownloadSchedule();
+  }
+
+  /// 下载并发、仅 Wi-Fi 或重试次数变化后立即重新调度排队任务。
+  void refreshDownloadSchedule() {
+    if (_disposed) return;
+    if (!_wifiOnly) {
+      _wifiTimer?.cancel();
+      _wifiTimer = null;
+    }
+    unawaited(_pump());
+  }
 
   Future<bool> _isOnWifi({bool force = false}) async {
     final fresh =
@@ -311,28 +354,50 @@ class AppState extends ChangeNotifier {
 
   /// 调度循环：把排队任务按并发上限放进运行槽位
   Future<void> _pump() async {
-    if (_pumping) return;
+    if (_pumping) {
+      // 在探测网络/准备任务期间设置或队列又变了：收尾后再跑一轮。
+      _pumpAgain = true;
+      return;
+    }
     _pumping = true;
     try {
-      while (_running.length < _concurrency) {
-        final task = _nextQueued();
-        if (task == null) break;
-        if (_wifiOnly && !await _isOnWifi()) {
-          logD('Download', 'waiting for wifi: ${task.id}');
-          _armWifiTimer();
-          break;
+      do {
+        _pumpAgain = false;
+        if (!_wifiOnly) {
+          _wifiTimer?.cancel();
+          _wifiTimer = null;
         }
-        task.retryAt = null;
-        _running[task.id] = _runTask(
-          task,
-          resume: task.bytes > 0 || task.doneSegments > 0,
-        );
-        notifyListeners();
-      }
+        while (!_disposed && _running.length < _concurrency) {
+          final task = _nextQueued();
+          if (task == null) break;
+          if (_wifiOnly) {
+            final onWifi = await _isOnWifi();
+            if (_disposed) return;
+            if (!_wifiOnly) continue;
+            if (!onWifi) {
+              logD('Download', 'waiting for wifi: ${task.id}');
+              _armWifiTimer();
+              break;
+            }
+          }
+          // 探测网络期间任务可能被暂停 / 删除，不能再把它塞进运行槽。
+          if (task.detached ||
+              task.status != TaskStatus.queued ||
+              _running.containsKey(task.id)) {
+            continue;
+          }
+          task.retryAt = null;
+          _running[task.id] = _runTask(
+            task,
+            resume: task.bytes > 0 || task.doneSegments > 0,
+          );
+          notifyListeners();
+        }
+      } while (!_disposed && _pumpAgain);
     } finally {
       _pumping = false;
     }
-    _armRetryTimer();
+    if (!_disposed) _armRetryTimer();
   }
 
   /// 仅 Wi-Fi 时被挡住：隔一会儿重新探测网络，连上 Wi-Fi 后自动继续
@@ -607,6 +672,7 @@ class AppState extends ChangeNotifier {
           updatedAt: record.updatedAt,
           local: true,
           referer: record.referer,
+          customHeaders: record.customHeaders,
         ));
       }
     }
@@ -1078,6 +1144,36 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// 手动重试失败任务：清理错误与自动重试状态，保留分片继续下载。
+  Future<void> retryTask(DownloadTask task) async {
+    if (task.resumeRequested || task.status != TaskStatus.failed) return;
+    task.resumeRequested = true;
+    try {
+      final previous = _running[task.id];
+      if (previous != null) {
+        try {
+          await previous;
+        } catch (_) {
+          // 旧协程收尾失败不应挡住手动重试
+        }
+      }
+      if (task.detached || task.status != TaskStatus.failed) return;
+
+      task.pauseRequested = false;
+      task.cancelRequested = false;
+      task.error = null;
+      task.status = TaskStatus.queued;
+      task.retryAt = null;
+      task.retryCount = 0;
+      logD('Download', 'retry manually ${task.id}');
+      notifyListeners();
+      _persistNow();
+      unawaited(_pump());
+    } finally {
+      task.resumeRequested = false;
+    }
+  }
+
   /// 「全部继续」：一次性恢复所有暂停中的任务
   Future<void> resumeAllPaused() async {
     final paused = _tasks.where((t) => t.status == TaskStatus.paused).toList();
@@ -1291,6 +1387,8 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _pumpAgain = false;
+    downloadSettings?.removeListener(_onDownloadSettingsChanged);
     _persistTimer?.cancel();
     _progressTimer?.cancel();
     _noticeTimer?.cancel();

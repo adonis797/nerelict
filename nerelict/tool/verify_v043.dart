@@ -122,9 +122,16 @@ a.ts
   check(proxy.contains('_buildSegmentPlaylist') &&
           proxy.contains('#EXT-X-ENDLIST'),
       '合成一份完整 VOD 播放列表');
-  check(proxy.contains("writeln(_proxyUrl('/seg', seg, referer, h: headerToken))"),
+  check(
+      proxy.contains("b.writeln(_proxyUrl(") &&
+          proxy.contains('sessionId: sessionId') &&
+          proxy.contains("h: canForward ? headerToken : ''"),
       '分片全部改写成本代理地址（Cookie/Referer/鉴权头与在线播放一致）');
-  check(proxy.contains("route.startsWith('/local')"), '新增 /local 路由');
+  check(
+      proxy.contains("request.uri.path.startsWith('/local')") &&
+          proxy.contains('proxyAccessTokenMatches(') &&
+          proxy.contains('_localPlaylist(request)'),
+      '新增 /local 路由，且沿用访问令牌与会话校验');
   check(proxy.contains('_localPlaylists'), '播放列表放内存，不落盘');
   check(proxy.contains("!u.contains('.m4s') && !u.contains('.mp4')"),
       'fMP4 分片不硬凑（缺 init 合出来也放不了）');

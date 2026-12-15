@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'hls_parser.dart';
 import 'header_policy.dart';
+import 'playback_identity.dart';
 import 'user_agent.dart';
 
 /// 播放器能交给系统解码器直接播放的封装格式。
@@ -74,11 +75,17 @@ class MediaSource {
         ...customHeaders,
       };
 
-  /// 播放进度记忆的 key：去掉易变的签名参数，保留路径与主机名。
+  /// 播放进度记忆与探测缓存的身份键：保留 scheme、host、port、path
+  /// 与有语义的 query，只忽略易变的签名参数。
   String get memoryKey {
     if (local) return 'file:$raw';
-    final path = uri.path.isEmpty ? '/' : uri.path;
-    return '${uri.host}$path';
+    return playbackMemoryKeyForUri(uri);
+  }
+
+  /// 兼容 0.9.6 及更早版本只按 `host + path` 落盘的旧记录。
+  String get legacyMemoryKey {
+    if (local) return 'file:$raw';
+    return legacyPlaybackMemoryKeyForUri(uri);
   }
 
   String get displayTitle {
