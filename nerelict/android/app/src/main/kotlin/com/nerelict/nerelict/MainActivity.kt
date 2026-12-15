@@ -31,6 +31,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -49,6 +50,7 @@ class MainActivity : FlutterActivity() {
         private const val WEBPROBE_CHANNEL = "com.nerelict/webprobe"
         private const val NATIVE_HTTP_CHANNEL = "com.nerelict/nativehttp"
         private const val NOTIFY_CHANNEL = "com.nerelict/notify"
+        private const val NATIVE_HTTP_MAX_REDIRECTS = 8
         private const val REQ_PICK_DIR = 1001
         private const val REQ_PICK_APK = 1002
     }
@@ -235,37 +237,12 @@ class MainActivity : FlutterActivity() {
                         val range = call.argument<String>("range")
                         // 网络请求必须离开主线程
                         Thread {
-                            var conn: HttpURLConnection? = null
                             try {
-                                conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                                    connectTimeout = 20_000
-                                    readTimeout = 40_000
-                                    instanceFollowRedirects = true
-                                    requestMethod = "GET"
-                                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
-                                    if (!range.isNullOrEmpty()) setRequestProperty("Range", range)
-                                }
-                                val code = conn.responseCode
-                                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                                val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-                                val finalUrl = conn.url?.toString() ?: url
-                                runOnUiThread {
-                                    result.success(
-                                        mapOf(
-                                            "status" to code,
-                                            "bytes" to bytes,
-                                            "url" to finalUrl,
-                                        )
-                                    )
-                                }
+                                val payload = fetchNativeHttp(url, headers, range)
+                                runOnUiThread { result.success(payload) }
                             } catch (e: Exception) {
                                 Log.i("NerelictHttp", "fetch failed: " + e.javaClass.simpleName)
                                 runOnUiThread { result.success(null) }
-                            } finally {
-                                try {
-                                    conn?.disconnect()
-                                } catch (_: Exception) {
-                                }
                             }
                         }.start()
                     }
@@ -273,6 +250,69 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    /**
+     * 手动跟随重定向并保留真实最终 URI。
+     *
+     * `HttpURLConnection` 自动跟随重定向后，`conn.url` 仍可能是初始地址；
+     * 最后一跳若是相对 Location，后续相对分片就会解析到旧目录。这里逐跳
+     * 基于上一跳地址解析 Location，并限制跳数与协议，请求头与 Range 原样保留。
+     */
+    private fun fetchNativeHttp(
+        url: String,
+        headers: Map<String, String>,
+        range: String?,
+    ): Map<String, Any> {
+        var currentUrl = URL(url)
+        var redirects = 0
+        while (true) {
+            val protocol = currentUrl.protocol.lowercase()
+            if (protocol != "http" && protocol != "https") {
+                throw IOException("unsupported protocol: $protocol")
+            }
+            val conn = (currentUrl.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20_000
+                readTimeout = 40_000
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+                headers.forEach { (key, value) -> setRequestProperty(key, value) }
+                if (!range.isNullOrEmpty()) setRequestProperty("Range", range)
+            }
+            try {
+                val code = conn.responseCode
+                if (code == 301 || code == 302 || code == 303 ||
+                    code == 307 || code == 308
+                ) {
+                    val location = conn.getHeaderField("Location")
+                    if (!location.isNullOrBlank()) {
+                        if (redirects >= NATIVE_HTTP_MAX_REDIRECTS) {
+                            throw IOException("too many redirects")
+                        }
+                        redirects += 1
+                        val next = URL(currentUrl, location.trim())
+                        val nextProtocol = next.protocol.lowercase()
+                        if (nextProtocol != "http" && nextProtocol != "https") {
+                            throw IOException("unsupported redirect protocol: $nextProtocol")
+                        }
+                        currentUrl = next
+                        continue
+                    }
+                }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                return mapOf(
+                    "status" to code,
+                    "bytes" to bytes,
+                    "url" to currentUrl.toString(),
+                )
+            } finally {
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     /**

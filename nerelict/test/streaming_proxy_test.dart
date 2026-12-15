@@ -311,6 +311,390 @@ void main() {
       }
     });
   });
+
+  test('渐进式媒体代理保留 HEAD 与 Range 语义', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+      final source = MediaSource.parse(
+        url: '${harness.origin}/case/raw/media.mp4?token=should-not-leak',
+        referer: 'https://site.example/watch',
+      );
+      expect(source.kind, MediaKind.progressive);
+
+      final playback = await proxy.playbackUrl(source);
+      final local = Uri.parse(playback.url);
+      expect(local.path, '/raw/media.mp4');
+      expect(local.queryParameters['u'], source.url);
+
+      final full = await _get(playback.url);
+      expect(full.statusCode, HttpStatus.ok);
+      expect(full.bytes, _rawBytes);
+      expect(full.contentLength, _rawBytes.length);
+      expect(full.acceptRanges, 'bytes');
+      expect(full.contentType, contains('video/mp4'));
+
+      final ranged = await _get(
+        playback.url,
+        headers: const <String, String>{'Range': 'bytes=5-12'},
+      );
+      expect(ranged.statusCode, HttpStatus.partialContent);
+      expect(ranged.bytes, _rawBytes.sublist(5, 13));
+      expect(ranged.contentRange, 'bytes 5-12/${_rawBytes.length}');
+      expect(ranged.contentLength, 8);
+      expect(ranged.acceptRanges, 'bytes');
+
+      final head = await _get(playback.url, method: 'HEAD');
+      expect(head.statusCode, HttpStatus.ok);
+      expect(head.bytes, isEmpty);
+      expect(head.contentLength, _rawBytes.length);
+      expect(head.acceptRanges, 'bytes');
+      expect(head.contentType, contains('video/mp4'));
+
+      final rawIndices = <int>[];
+      for (var i = 0; i < harness.requests.length; i++) {
+        if (harness.requests[i].path == '/case/raw/media.mp4') {
+          rawIndices.add(i);
+        }
+      }
+      expect(rawIndices, hasLength(3));
+      expect(
+        rawIndices.map((index) => harness.methods[index]),
+        <String>['GET', 'GET', 'HEAD'],
+      );
+      expect(
+        rawIndices.map((index) => harness.ranges[index]),
+        <String?>[null, 'bytes=5-12', null],
+      );
+      expect(
+        rawIndices.map((index) => harness.requests[index].referer).toSet(),
+        <String>{'https://site.example/watch'},
+      );
+      expect(proxy.errorForSession(playback.sessionId), isNull);
+    });
+  });
+
+  test('代理按 host 刷新 Cookie 并最多透明重试一次', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+      String? cookie = 'stale-cookie';
+      var replacements = <String?>[];
+      var invalidatedHosts = <String>[];
+      proxy
+        ..cookieResolver = ((_) async => cookie)
+        ..cookieInvalidator = ((host) {
+          if (host != null) invalidatedHosts.add(host);
+          if (replacements.isNotEmpty) cookie = replacements.removeAt(0);
+        });
+
+      void armCookies(String? initial, List<String?> next) {
+        cookie = initial;
+        replacements = List<String?>.of(next);
+        invalidatedHosts = <String>[];
+      }
+
+      Future<ProxyPlayback> open(String path) {
+        return proxy.playbackUrl(
+          MediaSource.parse(url: '${harness.origin}$path'),
+        );
+      }
+
+      List<String?> cookiesFor(String path) {
+        return harness.requests
+            .where((request) => request.path == path)
+            .map((request) => request.cookie)
+            .toList();
+      }
+
+      armCookies('stale-cookie', <String?>['fresh-cookie']);
+      final forbidden = await open('/case/refresh-403/index.m3u8');
+      final forbiddenReply = await _get(forbidden.url);
+      expect(forbiddenReply.statusCode, HttpStatus.ok);
+      expect(cookiesFor('/case/refresh-403/index.m3u8'), <String?>[
+        'stale-cookie',
+        'fresh-cookie',
+      ]);
+      expect(invalidatedHosts, <String>['127.0.0.1']);
+      expect(proxy.errorForSession(forbidden.sessionId), isNull);
+
+      armCookies('stale-cookie', <String?>['fresh-cookie']);
+      final htmlPlaylist = await open('/case/refresh-html/index.m3u8');
+      final htmlReply = await _get(htmlPlaylist.url);
+      expect(htmlReply.statusCode, HttpStatus.ok);
+      expect(cookiesFor('/case/refresh-html/index.m3u8'), <String?>[
+        'stale-cookie',
+        'fresh-cookie',
+      ]);
+      expect(invalidatedHosts, <String>['127.0.0.1']);
+
+      armCookies('stale-cookie', <String?>['fresh-cookie']);
+      final splitHtml = await open('/case/refresh-split/index.m3u8');
+      final splitReply = await _get(splitHtml.url);
+      expect(splitReply.statusCode, HttpStatus.ok);
+      expect(cookiesFor('/case/refresh-split/index.m3u8'), <String?>[
+        'stale-cookie',
+        'fresh-cookie',
+      ]);
+      expect(invalidatedHosts, <String>['127.0.0.1']);
+
+      armCookies('stale-cookie', <String?>['fresh-cookie']);
+      final raw = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/refresh-raw/media.mp4',
+        ),
+      );
+      final rawReply = await _get(raw.url);
+      expect(rawReply.statusCode, HttpStatus.ok);
+      expect(rawReply.bytes, _rawBytes);
+      expect(cookiesFor('/case/refresh-raw/media.mp4'), <String?>[
+        'stale-cookie',
+        'fresh-cookie',
+      ]);
+      expect(invalidatedHosts, <String>['127.0.0.1']);
+
+      armCookies('stale-cookie', <String?>['stale-cookie']);
+      final unchanged = await open('/case/refresh-unchanged/index.m3u8');
+      final unchangedReply = await _get(unchanged.url);
+      expect(unchangedReply.statusCode, HttpStatus.forbidden);
+      expect(
+        cookiesFor('/case/refresh-unchanged/index.m3u8'),
+        <String?>['stale-cookie'],
+      );
+      expect(invalidatedHosts, <String>['127.0.0.1']);
+      expect(
+        proxy.errorForSession(unchanged.sessionId),
+        contains('403'),
+      );
+
+      armCookies(
+        'stale-cookie',
+        <String?>['fresh-cookie', 'newer-cookie'],
+      );
+      final repeated = await open('/case/refresh-repeat/index.m3u8');
+      final repeatedReply = await _get(repeated.url);
+      expect(repeatedReply.statusCode, HttpStatus.forbidden);
+      expect(cookiesFor('/case/refresh-repeat/index.m3u8'), <String?>[
+        'stale-cookie',
+        'fresh-cookie',
+      ]);
+      expect(invalidatedHosts, <String>['127.0.0.1', '127.0.0.1']);
+      expect(
+        proxy.errorForSession(repeated.sessionId),
+        contains('403'),
+      );
+    });
+  });
+
+  test('代理逐跳解析重定向并隔离跨源 Cookie 与鉴权头', () async {
+    final cdn = await _Harness.start();
+    try {
+      await _withHarness((harness) async {
+        final proxy = StreamingProxy.instance;
+        final resolvedUrls = <String>[];
+        proxy.cookieResolver = (url) async {
+          resolvedUrls.add(url);
+          final uri = Uri.parse(url);
+          return uri.port == cdn.server.port ? 'cdn-cookie' : 'origin-cookie';
+        };
+        harness.redirectTarget = '${cdn.origin}/case/cdn/final.m3u8';
+
+        final redirected = await proxy.playbackUrl(
+          MediaSource.parse(
+            url: '${harness.origin}/case/redirect-hop/start.m3u8',
+            referer: 'https://site.example/watch',
+            headers: const <String, String>{
+              'Authorization': 'Bearer local-test',
+              'X-Playback': 'custom-value',
+            },
+          ),
+        );
+        final playlistReply = await _get(redirected.url);
+        expect(playlistReply.statusCode, HttpStatus.ok);
+        expect(
+          harness.requests.map((request) => request.path),
+          <String>['/case/redirect-hop/start.m3u8', '/case/hop1/index.m3u8'],
+        );
+        for (final request in harness.requests) {
+          expect(request.cookie, 'origin-cookie');
+          expect(request.authorization, 'Bearer local-test');
+          expect(request.referer, 'https://site.example/watch');
+          expect(request.userAgent, isNotEmpty);
+        }
+        expect(
+          harness.xHeaders,
+          <String?>['custom-value', 'custom-value'],
+        );
+        expect(cdn.requests.map((request) => request.path), <String>[
+          '/case/cdn/final.m3u8',
+        ]);
+        final cdnPlaylistRequest = cdn.requests.single;
+        expect(cdnPlaylistRequest.cookie, 'cdn-cookie');
+        expect(cdnPlaylistRequest.authorization, isNull);
+        expect(cdn.xHeaders, <String?>[null]);
+        expect(cdnPlaylistRequest.referer, 'https://site.example/watch');
+
+        final segmentLine = utf8
+            .decode(playlistReply.bytes)
+            .split('\n')
+            .map((line) => line.trim())
+            .firstWhere((line) => line.startsWith('http://127.0.0.1:'));
+        final segmentQuery = Uri.parse(segmentLine).queryParameters;
+        expect(segmentQuery['u'], '${cdn.origin}/case/cdn/seg.ts');
+        expect(segmentQuery.containsKey('h'), isFalse);
+        final segmentReply = await _get(segmentLine);
+        expect(segmentReply.statusCode, HttpStatus.ok);
+        expect(segmentReply.bytes, _segmentBytes);
+        expect(cdn.requests, hasLength(2));
+        expect(cdn.requests.last.cookie, 'cdn-cookie');
+        expect(cdn.requests.last.authorization, isNull);
+        expect(cdn.xHeaders, <String?>[null, null]);
+
+        expect(resolvedUrls, <String>[
+          '${harness.origin}/case/redirect-hop/start.m3u8',
+          '${harness.origin}/case/hop1/index.m3u8',
+          '${cdn.origin}/case/cdn/final.m3u8',
+          '${cdn.origin}/case/cdn/seg.ts',
+        ]);
+
+        harness.redirectTarget = null;
+        harness.externalSegmentOrigin = cdn.origin;
+        final sameOrigin = await proxy.playbackUrl(
+          MediaSource.parse(
+            url: '${harness.origin}/case/hop1/index.m3u8',
+            referer: 'https://site.example/watch',
+            headers: const <String, String>{
+              'Authorization': 'Bearer local-test',
+              'X-Playback': 'custom-value',
+            },
+          ),
+        );
+        final sameOriginReply = await _get(sameOrigin.url);
+        expect(sameOriginReply.statusCode, HttpStatus.ok);
+        final originPlaylistRequest = harness.requests.last;
+        expect(originPlaylistRequest.cookie, 'origin-cookie');
+        expect(originPlaylistRequest.authorization, 'Bearer local-test');
+        expect(harness.xHeaders.last, 'custom-value');
+
+        final externalSegmentLine = utf8
+            .decode(sameOriginReply.bytes)
+            .split('\n')
+            .map((line) => line.trim())
+            .firstWhere((line) => line.startsWith('http://127.0.0.1:'));
+        final externalQuery = Uri.parse(externalSegmentLine).queryParameters;
+        expect(
+          externalQuery['u'],
+          '${cdn.origin}/case/cdn/seg-isolated.ts',
+        );
+        expect(externalQuery.containsKey('h'), isFalse);
+
+        final beforeExternal = cdn.requests.length;
+        final externalReply = await _get(externalSegmentLine);
+        expect(externalReply.statusCode, HttpStatus.ok);
+        expect(cdn.requests.length, beforeExternal + 1);
+        expect(cdn.requests.last.cookie, 'cdn-cookie');
+        expect(cdn.requests.last.authorization, isNull);
+        expect(cdn.xHeaders.last, isNull);
+      });
+    } finally {
+      await cdn.server.close(force: true);
+    }
+  });
+
+  test('代理拒绝非 http 重定向并限制重定向跳数', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+
+      final fileRedirect = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/redirect-file/index.m3u8',
+        ),
+      );
+      final fileReply = await _get(fileRedirect.url);
+      expect(fileReply.statusCode, HttpStatus.badGateway);
+      expect(
+        harness.requests.map((request) => request.path),
+        <String>['/case/redirect-file/index.m3u8'],
+      );
+      expect(
+        proxy.errorForSession(fileRedirect.sessionId),
+        contains('响应格式无效'),
+      );
+
+      final loop = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/redirect-loop/index.m3u8',
+        ),
+      );
+      final loopReply = await _get(loop.url);
+      expect(loopReply.statusCode, HttpStatus.badGateway);
+      expect(
+        harness.requests
+            .where(
+                (request) => request.path == '/case/redirect-loop/index.m3u8')
+            .length,
+        9,
+        reason: '初始请求后最多跟随 8 跳，第 9 次仍重定向就必须停止',
+      );
+      expect(
+        proxy.errorForSession(loop.sessionId),
+        contains('HTTP 异常'),
+      );
+    });
+  });
+
+  test('客户端中止流式响应不会记作回源失败', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+      final playback = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/slow-stream/slow.mp4',
+        ),
+      );
+      final client = HttpClient();
+      try {
+        final request = await client.getUrl(Uri.parse(playback.url));
+        final response = await request.close();
+        final firstChunk = Completer<void>();
+        late StreamSubscription<List<int>> subscription;
+        subscription = response.listen(
+          (_) {
+            if (!firstChunk.isCompleted) firstChunk.complete();
+          },
+          onError: (_) {
+            if (!firstChunk.isCompleted) firstChunk.complete();
+          },
+        );
+        await firstChunk.future.timeout(const Duration(seconds: 2));
+        await subscription.cancel();
+        client.close(force: true);
+      } finally {
+        client.close(force: true);
+      }
+      await harness.slowMediaEnded.future.timeout(const Duration(seconds: 3));
+      expect(proxy.errorForSession(playback.sessionId), isNull);
+    });
+  });
+
+  test('上游中途断开仍写入当前会话诊断', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+      final playback = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/broken-stream/broken.mp4',
+        ),
+      );
+      await _getIgnoringBodyError(playback.url);
+      await _waitUntil(
+        () => proxy.errorForSession(playback.sessionId) != null,
+        reason: '上游流中途断开应写入会话诊断',
+      );
+      final reason = proxy.errorForSession(playback.sessionId)!;
+      expect(
+        reason,
+        anyOf(contains('HTTP 异常'), contains('连接失败')),
+      );
+      expect(reason, contains('/case/broken-stream/broken.mp4'));
+    });
+  });
 }
 
 const List<int> _segmentBytes = <int>[
@@ -332,6 +716,82 @@ const List<int> _segmentBytes = <int>[
   0xe0,
 ];
 
+const List<int> _rawBytes = <int>[
+  0x00,
+  0x00,
+  0x00,
+  0x18,
+  0x66,
+  0x74,
+  0x79,
+  0x70,
+  0x6d,
+  0x70,
+  0x34,
+  0x32,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x6d,
+  0x70,
+  0x34,
+  0x31,
+  0x69,
+  0x73,
+  0x6f,
+  0x6d,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x02,
+  0x03,
+  0x04,
+  0x05,
+  0x06,
+  0x07,
+  0x08,
+  0x09,
+  0x0a,
+  0x0b,
+  0x0c,
+  0x0d,
+  0x0e,
+  0x0f,
+  0x10,
+  0x11,
+  0x12,
+  0x13,
+  0x14,
+  0x15,
+  0x16,
+  0x17,
+  0x18,
+  0x19,
+  0x1a,
+  0x1b,
+  0x1c,
+  0x1d,
+  0x1e,
+  0x1f,
+];
+
+const String _singleSegmentPlaylist = '''
+#EXTM3U
+#EXT-X-TARGETDURATION:6
+#EXTINF:6.0,
+seg.ts
+#EXT-X-ENDLIST
+''';
+
+final List<int> _slowStreamChunk = List<int>.filled(32 * 1024, 0);
+const int _slowStreamChunkCount = 20;
+
 Future<void> _withHarness(
   Future<void> Function(_Harness harness) body,
 ) async {
@@ -339,6 +799,7 @@ Future<void> _withHarness(
   final harness = await _Harness.start();
   final proxy = StreamingProxy.instance;
   final originalCookieResolver = proxy.cookieResolver;
+  final originalCookieInvalidator = proxy.cookieInvalidator;
   final originalCacheRootResolver = proxy.cacheRootResolver;
   proxy
     ..cacheRootResolver = (() async => temp)
@@ -352,6 +813,7 @@ Future<void> _withHarness(
     proxy
       ..cacheRootResolver = originalCacheRootResolver
       ..cookieResolver = originalCookieResolver
+      ..cookieInvalidator = originalCookieInvalidator
       ..cacheSegments = true;
     await harness.server.close(force: true);
     if (await temp.exists()) await temp.delete(recursive: true);
@@ -363,9 +825,15 @@ class _Harness {
 
   final HttpServer server;
   final List<_CapturedRequest> requests = <_CapturedRequest>[];
+  final List<String> methods = <String>[];
+  final List<String?> ranges = <String?>[];
+  final List<String?> xHeaders = <String?>[];
   final Completer<void> slowStarted = Completer<void>();
   final Completer<void> releaseSlow = Completer<void>();
+  final Completer<void> slowMediaEnded = Completer<void>();
   int flakyPlaylistAttempts = 0;
+  String? redirectTarget;
+  String? externalSegmentOrigin;
 
   String get origin => 'http://127.0.0.1:${server.port}';
 
@@ -378,6 +846,9 @@ class _Harness {
 
   Future<void> _handle(HttpRequest request) async {
     final path = request.uri.path;
+    methods.add(request.method);
+    ranges.add(request.headers.value(HttpHeaders.rangeHeader));
+    xHeaders.add(request.headers.value('x-playback'));
     requests.add(
       _CapturedRequest(
         path: path,
@@ -522,6 +993,145 @@ seg-ok.ts
       await _writeSegment(request, _segmentBytes);
       return;
     }
+    if (path == '/case/raw/media.mp4') {
+      await _writeRaw(request, _rawBytes);
+      return;
+    }
+    if (path == '/case/refresh-403/index.m3u8' ||
+        path == '/case/refresh-html/index.m3u8' ||
+        path == '/case/refresh-split/index.m3u8') {
+      if (request.headers.value(HttpHeaders.cookieHeader) == 'fresh-cookie') {
+        await _writePlaylist(response, _singleSegmentPlaylist);
+        return;
+      }
+      if (path == '/case/refresh-403/index.m3u8') {
+        response.statusCode = HttpStatus.forbidden;
+        response.headers.contentType = ContentType.html;
+        response.write('<html>forbidden</html>');
+        await response.close();
+        return;
+      }
+      if (path == '/case/refresh-html/index.m3u8') {
+        await _writeBytes(
+          response,
+          utf8.encode('<html><body>login</body></html>'),
+          contentType: ContentType.html,
+        );
+        return;
+      }
+      await _writeBytes(
+        response,
+        utf8.encode('<html><body>login</body></html>'),
+        contentType: ContentType.binary,
+      );
+      return;
+    }
+    if (path == '/case/refresh-unchanged/index.m3u8' ||
+        path == '/case/refresh-repeat/index.m3u8') {
+      response.statusCode = HttpStatus.forbidden;
+      response.headers.contentType = ContentType.html;
+      response.write('<html>forbidden</html>');
+      await response.close();
+      return;
+    }
+    if (path == '/case/refresh-raw/media.mp4') {
+      if (request.headers.value(HttpHeaders.cookieHeader) == 'fresh-cookie') {
+        await _writeRaw(request, _rawBytes);
+        return;
+      }
+      await _writeBytes(
+        response,
+        utf8.encode('<html><body>login</body></html>'),
+        contentType: ContentType.html,
+      );
+      return;
+    }
+    if (path == '/case/redirect-hop/start.m3u8') {
+      response.statusCode = HttpStatus.found;
+      response.headers.set(
+        HttpHeaders.locationHeader,
+        '../hop1/index.m3u8',
+      );
+      await response.close();
+      return;
+    }
+    if (path == '/case/redirect-file/index.m3u8') {
+      response.statusCode = HttpStatus.found;
+      response.headers.set(HttpHeaders.locationHeader, 'file:///etc/passwd');
+      await response.close();
+      return;
+    }
+    if (path == '/case/redirect-loop/index.m3u8') {
+      response.statusCode = HttpStatus.found;
+      response.headers.set(HttpHeaders.locationHeader, 'index.m3u8');
+      await response.close();
+      return;
+    }
+    if (path == '/case/hop1/index.m3u8') {
+      final redirect = redirectTarget;
+      if (redirect != null) {
+        response.statusCode = HttpStatus.found;
+        response.headers.set(HttpHeaders.locationHeader, redirect);
+        await response.close();
+        return;
+      }
+      final external = externalSegmentOrigin;
+      if (external != null) {
+        await _writePlaylist(
+          response,
+          '#EXTM3U\n'
+          '#EXT-X-TARGETDURATION:6\n'
+          '#EXTINF:6.0,\n'
+          '$external/case/cdn/seg-isolated.ts\n'
+          '#EXT-X-ENDLIST\n',
+        );
+        return;
+      }
+    }
+    if (path == '/case/cdn/final.m3u8') {
+      await _writePlaylist(response, _singleSegmentPlaylist);
+      return;
+    }
+    if (path == '/case/cdn/seg.ts' || path == '/case/cdn/seg-isolated.ts') {
+      await _writeSegment(request, _segmentBytes);
+      return;
+    }
+    if (path == '/case/slow-stream/slow.mp4') {
+      response.statusCode = HttpStatus.ok;
+      response.headers.contentType = ContentType('video', 'mp4');
+      response.headers.contentLength =
+          _slowStreamChunk.length * _slowStreamChunkCount;
+      response.bufferOutput = false;
+      try {
+        for (var i = 0; i < _slowStreamChunkCount; i++) {
+          response.add(_slowStreamChunk);
+          await response.flush();
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await response.close();
+      } catch (_) {
+        try {
+          await response.close();
+        } catch (_) {}
+      } finally {
+        if (!slowMediaEnded.isCompleted) slowMediaEnded.complete();
+      }
+      return;
+    }
+    if (path == '/case/broken-stream/broken.mp4') {
+      response.statusCode = HttpStatus.ok;
+      response.headers.contentType = ContentType('video', 'mp4');
+      response.headers.contentLength = 1024;
+      final socket = await response.detachSocket();
+      try {
+        socket.add(List<int>.filled(32, 0));
+        await socket.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      } finally {
+        socket.destroy();
+      }
+      return;
+    }
 
     response.statusCode = HttpStatus.notFound;
     await response.close();
@@ -564,6 +1174,8 @@ class _Reply {
     required this.contentType,
     required this.cacheHeader,
     required this.contentRange,
+    required this.contentLength,
+    required this.acceptRanges,
   });
 
   final int statusCode;
@@ -571,20 +1183,28 @@ class _Reply {
   final String? contentType;
   final String? cacheHeader;
   final String? contentRange;
+  final int contentLength;
+  final String? acceptRanges;
 }
 
 Future<_Reply> _get(
   String url, {
+  String method = 'GET',
   Map<String, String> headers = const <String, String>{},
 }) async {
   final client = HttpClient();
+  final normalizedMethod = method.toUpperCase();
   try {
-    final request = await client.getUrl(Uri.parse(url));
+    final request = await client.openUrl(normalizedMethod, Uri.parse(url));
     headers.forEach(request.headers.set);
     final response = await request.close();
     final builder = BytesBuilder(copy: false);
-    await for (final chunk in response) {
-      builder.add(chunk);
+    if (normalizedMethod == 'HEAD') {
+      await response.drain<void>();
+    } else {
+      await for (final chunk in response) {
+        builder.add(chunk);
+      }
     }
     return _Reply(
       statusCode: response.statusCode,
@@ -592,7 +1212,23 @@ Future<_Reply> _get(
       contentType: response.headers.contentType?.value,
       cacheHeader: response.headers.value('x-nerelict-cache'),
       contentRange: response.headers.value(HttpHeaders.contentRangeHeader),
+      contentLength: response.headers.contentLength,
+      acceptRanges: response.headers.value('accept-ranges'),
     );
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<void> _getIgnoringBodyError(String url) async {
+  final client = HttpClient();
+  try {
+    final request = await client.getUrl(Uri.parse(url));
+    final response = await request.close();
+    try {
+      await response.drain<void>();
+    } catch (_) {}
+  } catch (_) {
   } finally {
     client.close(force: true);
   }
@@ -646,6 +1282,48 @@ Future<void> _writeSegment(HttpRequest request, List<int> bytes) async {
     bytes,
     contentType: ContentType('video', 'mp2t'),
   );
+}
+
+Future<void> _writeRaw(HttpRequest request, List<int> bytes) async {
+  final response = request.response;
+  response.headers.set('accept-ranges', 'bytes');
+  response.headers.contentType = ContentType('video', 'mp4');
+  var statusCode = HttpStatus.ok;
+  var start = 0;
+  var end = bytes.length - 1;
+  final range = request.headers.value(HttpHeaders.rangeHeader);
+  if (range != null) {
+    final match = RegExp(r'^bytes=(\d+)-(\d*)$').firstMatch(range);
+    if (match != null) {
+      start = int.parse(match.group(1)!);
+      final rawEnd = match.group(2)!;
+      final requestedEnd = rawEnd.isEmpty ? end : int.parse(rawEnd);
+      if (start < 0 || start >= bytes.length || requestedEnd < start) {
+        response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes */${bytes.length}',
+        );
+        response.headers.contentLength = 0;
+        await response.close();
+        return;
+      }
+      if (requestedEnd < end) end = requestedEnd;
+      statusCode = HttpStatus.partialContent;
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $start-$end/${bytes.length}',
+      );
+    }
+  }
+  response.statusCode = statusCode;
+  response.headers.contentLength = end - start + 1;
+  if (request.method.toUpperCase() == 'HEAD') {
+    await response.close();
+    return;
+  }
+  response.add(bytes.sublist(start, end + 1));
+  await response.close();
 }
 
 Future<void> _waitUntil(

@@ -202,6 +202,7 @@ class _TaskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final active = task.status.isActive;
     final paused = task.status == TaskStatus.paused;
+    final failed = task.status == TaskStatus.failed;
     final done = task.status == TaskStatus.done;
     final p = paletteOf(context);
 
@@ -420,7 +421,7 @@ class _TaskCard extends StatelessWidget {
               ),
             ],
           ],
-          if (active || paused) ...[
+          if (active || paused || failed) ...[
             const SizedBox(height: 8),
             Row(
               children: [
@@ -444,9 +445,23 @@ class _TaskCard extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                     ),
                   ),
+                if (failed)
+                  FilledButton.tonalIcon(
+                    onPressed: () => state.retryTask(task),
+                    icon: const Icon(Icons.refresh, size: 17),
+                    label: const Text('重试下载'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                  ),
                 const Spacer(),
                 Text(
-                  paused ? '进度已保留' : '仅影响此任务',
+                  failed
+                      ? '保留进度重试'
+                      : paused
+                          ? '进度已保留'
+                          : '仅影响此任务',
                   style: TextStyle(fontSize: 10.5, color: p.textDisabled),
                 ),
               ],
@@ -456,15 +471,24 @@ class _TaskCard extends StatelessWidget {
       ),
     );
 
-    final canToggle = task.status.isActive || task.status == TaskStatus.paused;
+    final canToggle =
+        task.status.isActive || task.status == TaskStatus.paused || failed;
     return Dismissible(
       key: ValueKey<String>('download_task_${task.id}'),
       direction: DismissDirection.horizontal,
       background: _SwipeHint(
         alignment: Alignment.centerLeft,
         color: canToggle ? kAccent : p.textDisabled,
-        icon: paused ? Icons.play_arrow : Icons.pause,
-        label: paused ? '继续' : '暂停',
+        icon: paused
+            ? Icons.play_arrow
+            : failed
+                ? Icons.refresh
+                : Icons.pause,
+        label: paused
+            ? '继续'
+            : failed
+                ? '重试'
+                : '暂停',
       ),
       secondaryBackground: _SwipeHint(
         alignment: Alignment.centerRight,
@@ -474,9 +498,11 @@ class _TaskCard extends StatelessWidget {
       ),
       confirmDismiss: (direction) async {
         if (direction == DismissDirection.startToEnd) {
-          // 右滑只做暂停/继续，不真正移除，松手后卡片回弹。
+          // 右滑只做暂停/继续/重试，不真正移除，松手后卡片回弹。
           // 暂停请求尚未收敛时也算「已暂停」，否则连滑两下会重复暂停。
-          if (task.pauseRequested || task.status == TaskStatus.paused) {
+          if (failed) {
+            state.retryTask(task);
+          } else if (task.pauseRequested || task.status == TaskStatus.paused) {
             state.resumeTask(task);
           } else if (task.status.isActive) {
             state.pauseTask(task);

@@ -54,6 +54,7 @@ import '../services/sniff_store.dart';
 import '../services/sniffer_js.dart';
 import '../services/tab_freeze.dart';
 import '../services/user_agent.dart';
+import '../services/web_load_guard.dart';
 import '../state/app_state.dart';
 import '../state/history_state.dart';
 import '../state/settings_state.dart';
@@ -72,6 +73,11 @@ import 'widgets/tab_count_button.dart';
 import 'tab_page_view.dart';
 import 'web_favorites_page.dart';
 import 'settings_tab.dart';
+
+typedef _WindowPageLoad = Future<void> Function(
+  Uri uri, {
+  bool autoScheme,
+});
 
 /// 标签浏览器的宿主（0.8.0 起全应用只有这一份）。
 ///
@@ -166,6 +172,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   /// 所以由父级显式让它加载一次。
   final Map<String, Future<void> Function()> _loaders =
       <String, Future<void> Function()>{};
+
+  /// 标签 id → 由宿主把指定地址交给该标签加载的方法（地址栏 / 跨域候选）。
+  final Map<String, _WindowPageLoad> _pageLoaders = <String, _WindowPageLoad>{};
 
   /// 标签 id → 唤醒后要滚回的位置。view 重建时取走，只消费一次。
   final Map<String, double> _restoreScroll = <String, double>{};
@@ -887,8 +896,14 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
           onCaptureGone: _capturers.remove,
           onScrollReaderReady: (id, read) => _scrollReaders[id] = read,
           onScrollReaderGone: _scrollReaders.remove,
-          onLoaderReady: (id, load) => _loaders[id] = load,
-          onLoaderGone: _loaders.remove,
+          onLoaderReady: (id, reload, load) {
+            _loaders[id] = reload;
+            _pageLoaders[id] = load;
+          },
+          onLoaderGone: (id) {
+            _loaders.remove(id);
+            _pageLoaders.remove(id);
+          },
           onRetryReady: (id, retry, retryHttp) {
             _retriers[id] = retry;
             _httpRetriers[id] = retryHttp;
@@ -965,7 +980,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
                         url: active.url ?? '',
                         message: active.error!,
                         onRetry: _retriers[active.id],
-                        onRetryHttp: _httpRetriers[active.id],
+                        onRetryHttp: (active.url ?? '').startsWith('https://')
+                            ? _httpRetriers[active.id]
+                            : null,
                         onHome: _goHomeActive,
                       ),
                     ),
@@ -1217,27 +1234,21 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
   }
 
 
-  Future<void> _refreshNav(String id, WebViewController controller) async {
+  Future<void> _refreshNav(
+    String id,
+    WebViewController controller, {
+    String? expectedUrl,
+  }) async {
     try {
       final back = await controller.canGoBack();
       final forward = await controller.canGoForward();
       if (!mounted) return;
+      if (expectedUrl != null &&
+          !sameWebLoadUrl(_windows.byId(id)?.url, expectedUrl)) {
+        return;
+      }
       _windows.setNavigation(id, canGoBack: back, canGoForward: forward);
     } catch (_) {}
-  }
-
-  Future<void> _performLoad(
-    String id,
-    WebViewController controller,
-    Uri uri,
-  ) async {
-    try {
-      await controller.loadRequest(uri);
-      await _refreshNav(id, controller);
-    } catch (_) {
-      if (!mounted) return;
-      _windows.setError(id, '页面加载失败，请检查网址后重试');
-    }
   }
 
   /// 把一段输入交给指定窗口：搜索词按当前搜索引擎转地址，网址直接加载。
@@ -1248,8 +1259,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
       return;
     }
     final url = _resolveInput(parsed);
-    final controller = _controllers[id];
-    if (controller == null) {
+    final load = _pageLoaders[id];
+    if (load == null) {
       _toast('标签尚未就绪，请稍后再试');
       return;
     }
@@ -1265,7 +1276,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView> {
     _windows.markStarted(id, url);
     // 切到目标标签 + 进入网页形态：自己重建一次
     if (mounted) setState(() {});
-    unawaited(_performLoad(id, controller, uri));
+    unawaited(load(uri, autoScheme: parsed.autoScheme));
   }
 
   void _loadInActive(String raw) {
@@ -1745,8 +1756,12 @@ class BrowserWindowView extends StatefulWidget {
   /// 同上，view 销毁时注销。
   final void Function(String id) onScrollReaderGone;
 
-  /// 登记「按快照里的地址重新加载」的方法（唤醒时父级调它）。
-  final void Function(String id, Future<void> Function() load) onLoaderReady;
+  /// 登记「按快照重载」与「直接加载指定地址」两种入口。
+  final void Function(
+    String id,
+    Future<void> Function() reload,
+    Future<void> Function(Uri uri, {bool autoScheme}) load,
+  ) onLoaderReady;
 
   /// 登记错误卡片上的「重试」与「改用 HTTP」（0.8.0）：卡片在父级画，
   /// 但重试要清错误态 + 重新加载，这两件事只有 view 知道怎么做。
@@ -1816,6 +1831,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   /// 本次地址是否由我们补的 `https://`：只支持 HTTP 的站点失败后据此自动回退。
   bool _autoScheme = false;
 
+  /// 地址栏刚发起、尚未收到首个 `onPageStarted` 的自动 HTTPS 加载。
+  ///
+  /// 首个页面开始回调保留资格；此后由页面内部触发的新导航必须清掉它，
+  /// 否则一次地址栏输入会让这个标签里的 HTTPS 链接也自动降级。
+  bool _autoSchemePending = false;
+
   /// 已经对哪些 host 试过 http 回退，避免 https → http → https 来回跳。
   final Set<String> _httpRetried = <String>{};
 
@@ -1823,9 +1844,9 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   /// 既不回调错误也不回调 `onPageFinished`，进度条就一直转。
   Timer? _loadWatchdog;
 
-  /// 加载令牌：每次主框架导航自增。回调是异步的，`onPageFinished` 里还要
-  /// `await getTitle()`，这期间可能已经发起新的加载（http 回退就是）。
-  int _loadToken = 0;
+  /// 加载令牌与页面身份统一由护栏维护：令牌挡异步回调，地址挡晚到的旧页回调。
+  final WebLoadGuard _loadGuard = WebLoadGuard();
+  int get _loadToken => _loadGuard.token;
 
   /// 最近一次点击的时间：用于判断「点击后立刻跳到广告页」这类跳转。
   DateTime? _lastClickAt;
@@ -1903,14 +1924,11 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     widget.onSessionReady(widget.windowId, _session);
     widget.onCaptureReady(widget.windowId, captureThumbnail);
     widget.onScrollReaderReady(widget.windowId, readScrollY);
-    widget.onLoaderReady(widget.windowId, reloadFromSnapshot);
+    widget.onLoaderReady(widget.windowId, reloadFromSnapshot, loadFromHost);
     widget.onRetryReady(
       widget.windowId,
       _retryCurrent,
-      // 只有 https 失败才给「改用 HTTP」：http 本身再失败没有别的退路
-      (_windows.byId(widget.windowId)?.url ?? '').startsWith('https://')
-          ? _retryAsHttp
-          : null,
+      _retryAsHttp,
     );
     final url = widget.initialUrl;
     if (url != null && url.isNotEmpty) unawaited(_load(Uri.tryParse(url)));
@@ -1964,8 +1982,14 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             return NavigationDecision.prevent;
           },
           onPageStarted: (url) {
-            if (_isBlank(url)) return;
-            _loadToken++;
+            final keepAutoScheme = _autoSchemePending;
+            _autoSchemePending = false;
+            if (!keepAutoScheme || _isBlank(url)) _autoScheme = false;
+            _loadGuard.started(url);
+            if (_isBlank(url)) {
+              _loadWatchdog?.cancel();
+              return;
+            }
             _armLoadWatchdog();
             // 换页了：上一页的标记全部作废（0.8.0：从主界面下沉）
             _shieldNotified = false;
@@ -1991,24 +2015,56 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             // 回首页时会把窗口载到 about:blank：不能拿它覆盖「首页」状态
             if (_isBlank(url) || !_alive) return;
             final token = _loadToken;
+            if (!_acceptPageCallback(token, url)) return;
             _loadWatchdog?.cancel();
             String? title;
             try {
               title = await _controller.getTitle();
             } catch (_) {}
-            if (!_alive) return;
+            if (!_alive || token != _loadToken) return;
+            final current = _windows.byId(widget.windowId);
+            if (current == null ||
+                !_loadGuard.isActiveWindow(windowUrl: current.url)) {
+              return;
+            }
+            if (!_loadGuard.isStillCurrent(
+              token: token,
+              url: url,
+              windowUrl: current.url,
+            )) {
+              final activeUrl = _loadGuard.currentUrl;
+              if (activeUrl == null) return;
+              _windows.markFinished(widget.windowId, null);
+              await _refreshNav(expectedUrl: activeUrl);
+              final now = _windows.byId(widget.windowId);
+              if (!_alive ||
+                  token != _loadToken ||
+                  now == null ||
+                  !_loadGuard.isCurrentPage(
+                    url: activeUrl,
+                    windowUrl: now.url,
+                  )) {
+                return;
+              }
+              unawaited(_inject());
+              return;
+            }
             _windows.markFinished(widget.windowId, title);
-            await _refreshNav();
+            await _refreshNav(expectedUrl: url);
+            if (!_alive ||
+                token != _loadToken ||
+                !_isStillCurrent(token, url)) {
+              return;
+            }
             // 0.9.0：失败页不写历史——以前会把「网页无法打开」当标题记进去，
             // 用户翻历史看到一堆打不开的地址。判定与下面的兜底同源。
-            final pageTitlePre = title ?? '';
-            final isErrorPage = pageTitlePre.contains('网页无法打开') ||
-                pageTitlePre.contains('Webpage not available');
+            final isErrorPage = _isErrorPageTitle(title);
             if (!isErrorPage) await _recordHistory(url, title);
+            if (!_alive || !_isStillCurrent(token, url)) return;
             unawaited(_inject());
-            unawaited(_syncIconFromJs());
+            unawaited(_syncIconFromJs(token, url));
             // 唤醒重建的标签：页面加载完再滚回原位
-            unawaited(_restoreScrollIfAny());
+            unawaited(_restoreScrollIfAny(token: token, url: url));
             // 页面加载完再读一次「页面可见 Cookie」：
             // 挑战与登录态都是在这一步之后才落到 Cookie 上的
             unawaited(PageCookieProbe.refresh(
@@ -2018,20 +2074,18 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             // 0.8.0：WebView 自己的错误页也会回调 onPageFinished，标题固定是
             // 「网页无法打开」。HTTP 状态错误（4xx/5xx）不走 onWebResourceError，
             // 只能靠这一步兜底，否则用户看到的是没有重试入口的原生错误页。
-            final pageTitle = title ?? '';
-            final errorPage = pageTitle.contains('网页无法打开') ||
-                pageTitle.contains('Webpage not available');
-            if (errorPage) await _reportErrorPage(url, token);
+            if (isErrorPage) await _reportErrorPage(url, token);
           },
           onUrlChange: (change) {
             final url = change.url;
             if (url == null || _isBlank(url) || !_alive) return;
+            _loadGuard.urlChanged(url);
             _windows.setUrl(widget.windowId, url);
             // SPA 用 pushState 换地址时不触发 onPageFinished，补读一次标题
-            unawaited(_syncTitleFromJs());
+            unawaited(_syncTitleFromJs(token: _loadToken, url: url));
           },
           onWebResourceError: (error) {
-            if (!_alive || error.isForMainFrame != true) return;
+            if (!_alive || error.isForMainFrame == false) return;
             // 0.8.0：走主界面那套完整处理（http 自动回退 + 错误码翻译）
             _onLoadFailed(error);
           },
@@ -2070,6 +2124,42 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
 
   bool _isBlank(String? url) => url == null || url.isEmpty || url == _kBlank;
 
+  bool _isCurrentWindowPage(String url) {
+    final window = _windows.byId(widget.windowId);
+    return window != null &&
+        _loadGuard.isCurrentPage(url: url, windowUrl: window.url);
+  }
+
+  bool _isStillCurrent(int token, String url) {
+    final window = _windows.byId(widget.windowId);
+    return window != null &&
+        _loadGuard.isStillCurrent(
+          token: token,
+          url: url,
+          windowUrl: window.url,
+        );
+  }
+
+  bool _acceptPageCallback(int token, String url) {
+    final window = _windows.byId(widget.windowId);
+    final accepted = _loadGuard.acceptsPageCallback(
+      token: token,
+      url: url,
+      windowUrl: window?.url,
+    );
+    if (!accepted) {
+      logD('Tabs', 'stale finish ignored: $url');
+      return false;
+    }
+    final currentUrl = _loadGuard.currentUrl;
+    if (window != null &&
+        currentUrl != null &&
+        !sameWebLoadUrl(window.url, currentUrl)) {
+      _windows.setUrl(widget.windowId, currentUrl);
+    }
+    return true;
+  }
+
   Future<void> _load(Uri? uri, {bool autoScheme = false}) async {
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       if (_alive) {
@@ -2077,15 +2167,18 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       }
       return;
     }
-    _loadToken++;
+    final url = uri.toString();
+    _loadGuard.request(url);
     _autoScheme = autoScheme;
+    _autoSchemePending = autoScheme;
     _armLoadWatchdog();
-    if (_alive) _windows.markStarted(widget.windowId, uri.toString());
+    if (_alive) _windows.markStarted(widget.windowId, url);
     try {
       await _controller.loadRequest(uri);
-      await _refreshNav();
+      if (!_alive || !_isCurrentWindowPage(url)) return;
+      await _refreshNav(expectedUrl: url);
     } catch (_) {
-      if (_alive) {
+      if (_alive && _isCurrentWindowPage(url)) {
         _windows.setError(widget.windowId, '页面加载失败，请检查网址后重试');
       }
     }
@@ -2115,26 +2208,35 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   void _onLoadFailed(WebResourceError err) {
     // 回退 http 之后，https 那次的错误回调可能才姗姗来迟：地址已经变了，
     // 不要把旧地址的失败盖到正在加载的新页面上
-    final failing = err.url;
+    final token = _loadToken;
     final w = _windows.byId(widget.windowId);
-    if (w != null &&
-        w.loading &&
-        failing != null &&
-        w.url != null &&
-        failing != w.url) {
+    if (!_alive || w == null) return;
+    final failing = (err.url != null && err.url!.isNotEmpty) ? err.url! : w.url;
+    if (failing == null || failing.isEmpty) return;
+    if (!_loadGuard.acceptsFailure(
+      token: token,
+      url: failing,
+      windowUrl: w.url,
+    )) {
       logD('Tabs', 'stale failure ignored: $failing');
       return;
     }
+    final failedUrl = _loadGuard.currentUrl ?? failing;
+    if (!sameWebLoadUrl(w.url, failedUrl)) {
+      _windows.setUrl(widget.windowId, failedUrl);
+    }
     _loadWatchdog?.cancel();
-    final failedUrl = err.url ?? w?.url ?? '';
     final uri = Uri.tryParse(failedUrl);
+    final retryHttp = canAutoRetryHttp(
+      autoScheme: _autoScheme,
+      failedUrl: failedUrl,
+      retriedHosts: _httpRetried,
+    );
+    _autoScheme = false;
+    _autoSchemePending = false;
     // 只支持 HTTP 的站点：我们补出来的 https 走不通，自动退回 http 再试
-    if (_autoScheme &&
-        uri != null &&
-        uri.scheme == 'https' &&
-        _httpRetried.add(uri.host.toLowerCase())) {
+    if (retryHttp && uri != null) {
       logD('Tabs', 'https failed (${err.errorCode}), retry http: $failedUrl');
-      _autoScheme = false;
       unawaited(_load(uri.replace(scheme: 'http')));
       _toast('该站点不支持 HTTPS，已改用 HTTP 重新打开');
       return;
@@ -2149,7 +2251,17 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   Future<void> _reportErrorPage(String url, int token) async {
     final w = _windows.byId(widget.windowId);
     // 已经在加载 / 已经有错误了就别再盖一层（自动回退 http 时会出现这个时序）
-    if (!_alive || w == null || w.loading || w.error != null) return;
+    if (!_alive ||
+        w == null ||
+        w.loading ||
+        w.error != null ||
+        !_loadGuard.isStillCurrent(
+          token: token,
+          url: url,
+          windowUrl: w.url,
+        )) {
+      return;
+    }
     var code = '';
     try {
       final raw = await _controller.runJavaScriptReturningResult(
@@ -2159,8 +2271,17 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       code = hit?.group(0) ?? '';
     } catch (_) {}
     final now = _windows.byId(widget.windowId);
-    if (!_alive || now == null || now.loading || now.error != null) return;
-    if (token != _loadToken) return;
+    if (!_alive ||
+        now == null ||
+        now.loading ||
+        now.error != null ||
+        !_loadGuard.isStillCurrent(
+          token: token,
+          url: url,
+          windowUrl: now.url,
+        )) {
+      return;
+    }
     logD('Tabs', 'error page $url code=${code.isEmpty ? '-' : code}');
     _windows.setError(
       widget.windowId,
@@ -2168,6 +2289,11 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
           ? '站点没有返回可用内容，连接被中断或请求被拒绝'
           : '站点没有返回可用内容（$code）',
     );
+  }
+
+  bool _isErrorPageTitle(String? title) {
+    final text = title ?? '';
+    return text.contains('网页无法打开') || text.contains('Webpage not available');
   }
 
   /// 把 `net::ERR_*` 翻译成一句能指导下一步的中文，原始错误码附在后面。
@@ -2276,9 +2402,13 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   /// 只用来区分两种 403：该域压根没有 Cookie，还是 Cookie 存在但都是 HttpOnly
   /// （`CookieManager.getCookie` 看不到）。返回 null 表示读不到，绝不返回 0 冒充。
   Future<int?> _readDocumentCookieLength() async {
+    final token = _loadToken;
+    final pageUrl = _windows.byId(widget.windowId)?.url;
+    if (pageUrl == null) return null;
     try {
       final raw = await _controller
           .runJavaScriptReturningResult('document.cookie.length');
+      if (!_alive || !_isStillCurrent(token, pageUrl)) return null;
       return int.tryParse(raw.toString().trim());
     } catch (_) {
       return null;
@@ -2292,11 +2422,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     _toast('已跳过广告页（$reason）');
   }
 
-  Future<void> _refreshNav() async {
+  Future<void> _refreshNav({String? expectedUrl}) async {
     try {
       final back = await _controller.canGoBack();
       final forward = await _controller.canGoForward();
       if (!_alive) return;
+      if (expectedUrl != null && !_isCurrentWindowPage(expectedUrl)) return;
       _windows.setNavigation(
         widget.windowId,
         canGoBack: back,
@@ -2307,11 +2438,14 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
 
   /// 标题同步的第二条路：`getTitle()` 只在 onPageFinished 触发，
   /// 单页应用换路由时标题变了却不会回调，这里用 `document.title` 补一次。
-  Future<void> _syncTitleFromJs() async {
+  Future<void> _syncTitleFromJs({
+    required int token,
+    required String url,
+  }) async {
     try {
       final result =
           await _controller.runJavaScriptReturningResult('document.title');
-      if (!_alive) return;
+      if (!_alive || !_isStillCurrent(token, url)) return;
       var title = result.toString().trim();
       // Android 的 evaluateJavascript 会返回带引号的 JSON 字符串
       if (title.length >= 2 && title.startsWith('"') && title.endsWith('"')) {
@@ -2390,6 +2524,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     await _load(Uri.parse(url));
   }
 
+  /// 由宿主直接把目标地址交给本标签加载（地址栏 / 跨域候选）。
+  Future<void> loadFromHost(Uri uri, {bool autoScheme = false}) async {
+    if (_disposed) return;
+    await _load(uri, autoScheme: autoScheme);
+  }
+
   /// 读当前页面的滚动位置（`window.scrollY`）。
   ///
   /// 读不到就返回 null，让父级保留旧值——记成 0 会把用户原来的位置抹掉。
@@ -2409,8 +2549,11 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   /// 唤醒后滚回切走时的位置。
   ///
   /// 页面刚 reload 时可能还没长到目标高度，滚不动；所以等一帧后再试一次。
-  Future<void> _restoreScrollIfAny() async {
-    if (_restoredOnce) return;
+  Future<void> _restoreScrollIfAny({
+    required int token,
+    required String url,
+  }) async {
+    if (_restoredOnce || !_isStillCurrent(token, url)) return;
     final target = widget.takeRestoreScroll();
     logD('Tabs', 'restore scroll ${widget.windowId} target=$target');
     if (target == null || target <= 0) return;
@@ -2421,7 +2564,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       if (delay > 0) {
         await Future<void>.delayed(Duration(milliseconds: delay));
       }
-      if (_disposed || !_alive) return;
+      if (_disposed || !_alive || !_isStillCurrent(token, url)) return;
       try {
         await _controller.runJavaScript(js);
       } catch (_) {
@@ -2432,12 +2575,12 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   }
 
   /// 读页面声明的站点图标，记进窗口快照（标签卡片用）。
-  Future<void> _syncIconFromJs() async {
+  Future<void> _syncIconFromJs(int token, String url) async {
     try {
       final raw =
           await _controller.runJavaScriptReturningResult(kPageIconJs);
       final text = raw.toString().replaceAll('"', '').trim();
-      if (!_alive) return;
+      if (!_alive || !_isStillCurrent(token, url)) return;
       if (text.startsWith('http') || text.startsWith('//')) {
         _windows.setIconUrl(widget.windowId, text);
       }

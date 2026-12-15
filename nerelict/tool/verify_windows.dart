@@ -25,22 +25,55 @@ String read(String relative) => File(relative).readAsStringSync();
 void main() {
   stdout.writeln('=== 1. 地址归一化 ===');
   final trimmed = normalizeWindowInput('  https://a.example/p  ');
-  check(trimmed.isUrl && trimmed.url == 'https://a.example/p', '去掉首尾空白');
+  check(
+      trimmed.isUrl &&
+          trimmed.url == 'https://a.example/p' &&
+          !trimmed.autoScheme,
+      '去掉首尾空白，显式 https 不标自动补 scheme');
   final noScheme = normalizeWindowInput('a.example/p');
-  check(noScheme.isUrl && noScheme.url == 'https://a.example/p', '没写 scheme 补 https');
+  check(
+      noScheme.isUrl &&
+          noScheme.url == 'https://a.example/p' &&
+          noScheme.autoScheme,
+      '没写 scheme 补 https，并标记自动补了 scheme');
   final upperScheme = normalizeWindowInput('HTTPS://a.example/p');
-  check(upperScheme.isUrl, '大写 scheme 也放行');
-  check(normalizeWindowInput('').isEmpty, '空输入标为空');
-  check(normalizeWindowInput('   ').isEmpty, '纯空白标为空');
-  check(normalizeWindowInput('hello world').isSearch, '带空格按搜索词');
-  check(normalizeWindowInput('flutter').isSearch, '不含点按搜索词');
-  check(normalizeWindowInput('intent://a.example').isInvalid, '拒绝 intent 深链');
-  check(normalizeWindowInput('ftp://a.example').isInvalid, '拒绝非 http(s) 协议');
+  check(upperScheme.isUrl && !upperScheme.autoScheme,
+      '大写 scheme 也放行，且不标自动补 scheme');
+  final explicitHttp = normalizeWindowInput('http://a.example/p');
+  check(explicitHttp.isUrl && !explicitHttp.autoScheme,
+      '显式 http 不标自动补 scheme');
+  final localNoScheme = normalizeWindowInput('127.0.0.1:8080/a');
+  check(
+      localNoScheme.url == 'http://127.0.0.1:8080/a' &&
+          !localNoScheme.autoScheme,
+      '本机地址没写 scheme 时补 http，不标自动补 HTTPS');
+  final privateNoScheme = normalizeWindowInput('192.168.1.20/');
+  check(
+      privateNoScheme.url == 'http://192.168.1.20/' &&
+          !privateNoScheme.autoScheme,
+      '内网地址没写 scheme 时补 http，不标自动补 HTTPS');
+  final empty = normalizeWindowInput('');
+  check(empty.isEmpty && !empty.autoScheme, '空输入标为空且不标自动 scheme');
+  final whitespace = normalizeWindowInput('   ');
+  check(whitespace.isEmpty && !whitespace.autoScheme,
+      '纯空白标为空且不标自动 scheme');
+  final searchBySpace = normalizeWindowInput('hello world');
+  check(searchBySpace.isSearch && !searchBySpace.autoScheme,
+      '带空格按搜索词，不标自动 scheme');
+  final searchByWord = normalizeWindowInput('flutter');
+  check(searchByWord.isSearch && !searchByWord.autoScheme,
+      '不含点按搜索词，不标自动 scheme');
+  final intent = normalizeWindowInput('intent://a.example');
+  check(intent.isInvalid && !intent.autoScheme, '拒绝 intent 深链');
+  final ftp = normalizeWindowInput('ftp://a.example');
+  check(ftp.isInvalid && !ftp.autoScheme, '拒绝非 http(s) 协议');
   check(normalizeWindowInput('javascript:alert(1)').isInvalid == false &&
           normalizeWindowInput('javascript:alert(1)').isSearch,
       '危险脚本不交给 WebView，降级成搜索词');
-  check(normalizeWindowInput('https://').isInvalid, '缺 host 判为非法');
-  check(normalizeWindowInput('http://127.0.0.1:8080/a').isUrl, '本机调试地址可用');
+  final missingHost = normalizeWindowInput('https://');
+  check(missingHost.isInvalid && !missingHost.autoScheme, '缺 host 判为非法');
+  final explicitLocal = normalizeWindowInput('http://127.0.0.1:8080/a');
+  check(explicitLocal.isUrl && !explicitLocal.autoScheme, '本机调试地址可用');
 
   stdout.writeln('=== 2. 地址去重键 ===');
   check(
@@ -240,6 +273,10 @@ void main() {
   // 打开地址就是当前标签导航，_blank 则是开一个新标签
   check(page.contains('void _loadInWindow(String id, String raw)'),
       '打开地址就是当前标签导航');
+  check(
+      page.contains('load(uri, autoScheme: parsed.autoScheme)') &&
+          page.contains('Future<void> loadFromHost('),
+      '地址栏把自动补 HTTPS 标记交给当前窗口加载入口');
   check(page.contains('_newWindow(url: url)'),
       '点 _blank 开一个新标签');
   check(page.contains('TabCountButton') && page.contains('onTap: _openGrid'),

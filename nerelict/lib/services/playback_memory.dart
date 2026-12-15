@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'header_policy.dart';
+
 /// 一条播放进度记忆（断点续播 / 下载页「继续观看」入口的数据源）。
 class PlaybackRecord {
   const PlaybackRecord({
@@ -14,6 +16,7 @@ class PlaybackRecord {
     required this.updatedAt,
     required this.local,
     this.referer,
+    this.customHeaders = const <String, String>{},
   });
 
   final String key;
@@ -25,6 +28,7 @@ class PlaybackRecord {
   final int updatedAt;
   final bool local;
   final String? referer;
+  final Map<String, String> customHeaders;
 
   bool get resumable =>
       positionMs > 3000 &&
@@ -48,6 +52,8 @@ class PlaybackRecord {
         'updatedAt': updatedAt,
         'local': local,
         if (referer != null) 'referer': referer,
+        if (customHeaders.isNotEmpty)
+          'customHeaders': HeaderPolicy.sanitize(customHeaders),
       };
 
   static PlaybackRecord? fromJson(dynamic raw) {
@@ -63,10 +69,22 @@ class PlaybackRecord {
         updatedAt: (m['updatedAt'] as num?)?.toInt() ?? 0,
         local: m['local'] as bool? ?? false,
         referer: m['referer'] as String?,
+        customHeaders: _decodeHeaders(m['customHeaders']),
       );
     } catch (_) {
       return null;
     }
+  }
+
+  static Map<String, String> _decodeHeaders(dynamic raw) {
+    if (raw is! Map) return const <String, String>{};
+    final values = <String, String>{};
+    for (final entry in raw.entries) {
+      if (entry.key is String && entry.value is String) {
+        values[entry.key as String] = entry.value as String;
+      }
+    }
+    return HeaderPolicy.sanitize(values);
   }
 }
 
@@ -77,6 +95,7 @@ class PlaybackMemory {
   /// 旧版键：首次读取时一次性搬到新键并删除旧键，避免换名后续播记录丢失。
   static const String kLegacyStorageKey = 'ma8_playback_memory';
   static bool _migrationDone = false;
+  static Future<void> _writeTail = Future<void>.value();
 
   static Future<void> _migrate(SharedPreferences prefs) async {
     if (_migrationDone) return;
@@ -89,6 +108,11 @@ class PlaybackMemory {
   }
 
   Future<List<PlaybackRecord>> all() async {
+    await _writeTail;
+    return _readAll();
+  }
+
+  Future<List<PlaybackRecord>> _readAll() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await _migrate(prefs);
@@ -106,10 +130,15 @@ class PlaybackMemory {
     }
   }
 
-  Future<PlaybackRecord?> get(String key) async {
+  Future<PlaybackRecord?> get(String key, {String? legacyKey}) async {
     final items = await all();
     for (final r in items) {
       if (r.key == key) return r;
+    }
+    if (legacyKey != null && legacyKey != key) {
+      for (final r in items) {
+        if (r.key == legacyKey) return r;
+      }
     }
     return null;
   }
@@ -124,36 +153,88 @@ class PlaybackMemory {
   }
 
   Future<void> save(PlaybackRecord record) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final items = await all();
-      items.removeWhere((r) => r.key == record.key);
-      items.insert(0, record);
-      if (items.length > 50) items.removeRange(50, items.length);
-      await prefs.setString(
-        kStorageKey,
-        jsonEncode(items.map((r) => r.toJson()).toList()),
-      );
-    } catch (_) {}
+    await _enqueue(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final items = await _readAll();
+        items.removeWhere((r) => r.key == record.key);
+        items.insert(0, record);
+        if (items.length > 50) items.removeRange(50, items.length);
+        await prefs.setString(
+          kStorageKey,
+          jsonEncode(items.map((r) => r.toJson()).toList()),
+        );
+      } catch (_) {}
+    });
   }
 
-  Future<void> remove(String key) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final items = await all();
-      items.removeWhere((r) => r.key == key);
-      await prefs.setString(
-        kStorageKey,
-        jsonEncode(items.map((r) => r.toJson()).toList()),
-      );
-    } catch (_) {}
+  Future<void> remove(String key, {String? legacyKey}) async {
+    await _enqueue(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final items = await _readAll();
+        items.removeWhere(
+          (r) => r.key == key || (legacyKey != null && r.key == legacyKey),
+        );
+        await prefs.setString(
+          kStorageKey,
+          jsonEncode(items.map((r) => r.toJson()).toList()),
+        );
+      } catch (_) {}
+    });
+  }
+
+  /// 将旧版宽泛键迁移到精确键；已有精确记录时只清掉旧键，绝不覆盖新进度。
+  Future<void> migrateLegacy({
+    required String from,
+    required String to,
+  }) async {
+    if (from == to) return;
+    await _enqueue(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final items = await _readAll();
+        final exactIndex = items.indexWhere((r) => r.key == to);
+        final legacyIndex = items.indexWhere((r) => r.key == from);
+        if (legacyIndex < 0) return;
+        if (exactIndex < 0) {
+          final legacy = items[legacyIndex];
+          items[legacyIndex] = PlaybackRecord(
+            key: to,
+            url: legacy.url,
+            title: legacy.title,
+            positionMs: legacy.positionMs,
+            durationMs: legacy.durationMs,
+            speed: legacy.speed,
+            updatedAt: legacy.updatedAt,
+            local: legacy.local,
+            referer: legacy.referer,
+            customHeaders: legacy.customHeaders,
+          );
+        } else {
+          items.removeAt(legacyIndex);
+        }
+        await prefs.setString(
+          kStorageKey,
+          jsonEncode(items.map((r) => r.toJson()).toList()),
+        );
+      } catch (_) {}
+    });
   }
 
   Future<void> clear() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(kStorageKey);
-      await prefs.remove(kLegacyStorageKey);
-    } catch (_) {}
+    await _enqueue(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(kStorageKey);
+        await prefs.remove(kLegacyStorageKey);
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _enqueue(Future<void> Function() action) {
+    final result = _writeTail.then((_) => action());
+    _writeTail = result.catchError((_) {});
+    return result;
   }
 }

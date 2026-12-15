@@ -20,9 +20,35 @@ class ProxyPlayback {
   final String sessionId;
 }
 
+class _UpstreamResponse {
+  const _UpstreamResponse({
+    required this.response,
+    required this.finalUri,
+    required this.cookieSent,
+  });
+
+  final HttpClientResponse response;
+  final Uri finalUri;
+  final String? cookieSent;
+}
+
+class _PrefixProbe {
+  const _PrefixProbe({required this.chunks, required this.looksHtml});
+
+  final List<List<int>> chunks;
+  final bool looksHtml;
+}
+
+class _CookieRefresh {
+  const _CookieRefresh(this.host, this.value);
+
+  final String host;
+  final String? value;
+}
+
 /// download_cache 层：本地 HTTP 代理实现的边下边播缓存。
 ///
-/// HLS 播放一律经 127.0.0.1 代理回源；缓存开关只决定分片是否落到应用私有目录。
+/// HLS 与渐进式 MP4 播放经 127.0.0.1 代理回源；缓存开关只决定分片是否落到应用私有目录。
 /// 缓存上限默认 256MB，可在设置里调整；启动时按上限裁剪旧分片，
 /// 避免和「下载完成导出」双份占空间。占用与清理对设置页公开。
 class StreamingProxy {
@@ -33,6 +59,7 @@ class StreamingProxy {
   static const int kMaxCacheBytes = 256 * 1024 * 1024;
   static const String kCacheDirName = 'nerelict_play_cache';
   static const String kLegacyCacheDirName = 'ma8_play_cache';
+  static const int _kMaxRedirects = 8;
 
   HttpServer? _server;
   int _port = 0;
@@ -118,6 +145,10 @@ class StreamingProxy {
   /// 如果代理不带 Cookie，会出现「关缓存能播、开缓存报错」的割裂。
   Future<String?> Function(String url) cookieResolver =
       (url) => CookieStore.instance.cookiesFor(url);
+
+  /// 上游明确拒绝凭证或返回登录页时清掉对应站点的 Cookie 缓存。
+  void Function(String? host) cookieInvalidator =
+      (host) => CookieStore.instance.invalidate(host);
 
   /// 临时目录解析；默认走 `path_provider`，主机端行为测试可注入根目录。
   Future<Directory> Function()? cacheRootResolver;
@@ -216,11 +247,13 @@ class StreamingProxy {
     final id = '${stableCacheKey(usable.join('|')).substring(0, 12)}'
         '_${sessionId.substring(0, 8)}';
     final token = _registerHeaders(usable.first, headers);
+    final sourceUri = Uri.tryParse(usable.first);
     _localPlaylists[id] = _buildSegmentPlaylist(
       usable,
       referer,
       token,
       sessionId,
+      sourceUri,
     );
     while (_localPlaylists.length > 8) {
       _localPlaylists.remove(_localPlaylists.keys.first);
@@ -241,6 +274,7 @@ class StreamingProxy {
     String? referer,
     String headerToken,
     String sessionId,
+    Uri? sourceUri,
   ) {
     final b = StringBuffer()
       ..writeln('#EXTM3U')
@@ -249,13 +283,17 @@ class StreamingProxy {
       ..writeln('#EXT-X-TARGETDURATION:6')
       ..writeln('#EXT-X-MEDIA-SEQUENCE:0');
     for (final seg in segments) {
+      final segmentUri = Uri.tryParse(seg);
+      final canForward = sourceUri != null &&
+          segmentUri != null &&
+          _sameOrigin(segmentUri, sourceUri);
       b.writeln('#EXTINF:6.000,');
       b.writeln(_proxyUrl(
         '/seg',
         seg,
         referer,
         sessionId: sessionId,
-        h: headerToken,
+        h: canForward ? headerToken : '',
       ));
     }
     b.writeln('#EXT-X-ENDLIST');
@@ -354,14 +392,8 @@ class StreamingProxy {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
       }
-    } catch (error) {
-      if (sessionId != null && target != null) {
-        _noteFailure(
-          sessionId,
-          target,
-          describeProxyTransportFailure(error, target),
-        );
-      }
+    } catch (_) {
+      // 回源故障已在各自边界记录；走到这里通常是客户端 seek / 退出导致本地响应写入失败。
       try {
         request.response.statusCode = HttpStatus.badGateway;
         await request.response.close();
@@ -398,69 +430,141 @@ class StreamingProxy {
     String sessionId,
   ) async {
     final requested = Uri.parse(target);
-    final client = _upstreamClient();
-    final req = await client.getUrl(requested);
-    await _applyHeaders(req, referer, target, headerToken);
-    req.followRedirects = true;
-    req.maxRedirects = 8;
-    final response = await req.close().timeout(const Duration(seconds: 12));
-    final type = response.headers.contentType?.value;
-    if (response.statusCode != 200) {
-      _noteFailure(
-        sessionId,
-        target,
-        describeProxyHttpFailure(response.statusCode, type, target),
-      );
-      request.response.statusCode = response.statusCode;
-      if (type != null) {
-        request.response.headers.set(HttpHeaders.contentTypeHeader, type);
+    var retriedCookie = false;
+    final cookieOverrides = <String, String?>{};
+    while (true) {
+      _UpstreamResponse upstream;
+      try {
+        upstream = await _openUpstream(
+          requested,
+          'GET',
+          referer: referer,
+          headerToken: headerToken,
+          timeout: const Duration(seconds: 12),
+          cookieOverrides: cookieOverrides,
+        );
+      } catch (error) {
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyTransportFailure(error, target),
+        );
+        await _replyBadGateway(request, '上游播放列表请求失败');
+        return;
       }
-      await _dropResponse(response);
+
+      final response = upstream.response;
+      final status = response.statusCode;
+      final type = response.headers.contentType?.value;
+      if (status == HttpStatus.unauthorized || status == HttpStatus.forbidden) {
+        await _dropResponse(response);
+        final refresh = await _refreshCookieForRetry(
+          upstream,
+          alreadyRetried: retriedCookie,
+        );
+        if (refresh != null) {
+          cookieOverrides[refresh.host] = refresh.value;
+          retriedCookie = true;
+          continue;
+        }
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyHttpFailure(status, type, target),
+        );
+        await _replyUpstreamStatus(request, response);
+        return;
+      }
+      if (response.statusCode != 200) {
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyHttpFailure(status, type, target),
+        );
+        await _dropResponse(response);
+        await _replyUpstreamStatus(request, response);
+        return;
+      }
+      if (proxyResponseLooksLikeHtml(type, const <int>[])) {
+        await _dropResponse(response);
+        final refresh = await _refreshCookieForRetry(
+          upstream,
+          alreadyRetried: retriedCookie,
+        );
+        if (refresh != null) {
+          cookieOverrides[refresh.host] = refresh.value;
+          retriedCookie = true;
+          continue;
+        }
+        _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
+        await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+        return;
+      }
+
+      Uint8List body;
+      try {
+        body = await _readBoundedBytes(response);
+      } catch (error) {
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyTransportFailure(error, target),
+        );
+        await _replyBadGateway(request, '上游播放列表读取失败');
+        return;
+      }
+      if (body.isEmpty) {
+        _noteFailure(sessionId, target, describeProxyEmptyFailure(target));
+        await _replyBadGateway(request, '上游返回了空的播放列表');
+        return;
+      }
+      if (proxyResponseLooksLikeHtml(null, body)) {
+        final refresh = await _refreshCookieForRetry(
+          upstream,
+          alreadyRetried: retriedCookie,
+        );
+        if (refresh != null) {
+          cookieOverrides[refresh.host] = refresh.value;
+          retriedCookie = true;
+          continue;
+        }
+        _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
+        await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+        return;
+      }
+
+      final text = decodePlaylistText(body);
+      // 服务端 302 到另一路径/域名后，相对分片必须基于手动跟随后的最终 URI 解析
+      final base = upstream.finalUri;
+      final rewritten = rewritePlaylistUris(
+        text,
+        base,
+        referer,
+        // 鉴权头只对原始源站同源的目标透传；分片换到 CDN 时去掉 token，
+        // 避免把页面带来的 Authorization / X-* 顺带扩散过去。
+        (path, abs, ref) {
+          final uri = Uri.tryParse(abs);
+          final canForward = uri != null && _sameOrigin(uri, requested);
+          return _proxyUrl(
+            path,
+            abs,
+            ref,
+            sessionId: sessionId,
+            h: canForward ? headerToken : '',
+          );
+        },
+      );
+      final bytes = utf8.encode(rewritten);
+      _noteSuccess(sessionId, target);
+      request.response.statusCode = 200;
+      request.response.headers
+          .set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
+      request.response.headers
+          .set(HttpHeaders.contentLengthHeader, bytes.length);
+      request.response.add(bytes);
       await request.response.close();
       return;
     }
-    if (proxyResponseLooksLikeHtml(type, const <int>[])) {
-      _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
-      await _dropResponse(response);
-      await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
-      return;
-    }
-    final body = await _readBoundedBytes(response);
-    if (body.isEmpty) {
-      _noteFailure(sessionId, target, describeProxyEmptyFailure(target));
-      await _replyBadGateway(request, '上游返回了空的播放列表');
-      return;
-    }
-    if (proxyResponseLooksLikeHtml(null, body)) {
-      _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
-      await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
-      return;
-    }
-    final text = decodePlaylistText(body);
-    _noteSuccess(sessionId, target);
-    // 服务端 302 到另一路径/域名后，相对分片必须基于最终 URI 解析
-    final base = finalUriAfterRedirects(requested, response.redirects);
-    final rewritten = rewritePlaylistUris(
-      text,
-      base,
-      referer,
-      // 分片与 key 沿用同一个 token：鉴权头对一个 host 通常整体有效，
-      // 分片换到 CDN 域名时也照样带上（无效会被服务端忽略）
-      (path, abs, ref) => _proxyUrl(
-        path,
-        abs,
-        ref,
-        sessionId: sessionId,
-        h: headerToken,
-      ),
-    );
-    final bytes = utf8.encode(rewritten);
-    request.response.statusCode = 200;
-    request.response.headers
-        .set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
-    request.response.headers.set(HttpHeaders.contentLengthHeader, bytes.length);
-    request.response.add(bytes);
-    await request.response.close();
   }
 
   Future<void> _binary(
@@ -500,136 +604,216 @@ class StreamingProxy {
       } catch (_) {}
     }
 
-    final client = _upstreamClient();
-    final req = await client.getUrl(Uri.parse(target));
-    await _applyHeaders(req, referer, target, h);
-    if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
-    final response = await req.close().timeout(const Duration(seconds: 20));
-    final status = response.statusCode;
-    final type = response.headers.contentType?.value;
-    final contentRange = response.headers.value('content-range');
+    final requested = Uri.parse(target);
+    final method = request.method.toUpperCase() == 'HEAD' ? 'HEAD' : 'GET';
+    var retriedCookie = false;
+    final cookieOverrides = <String, String?>{};
+    while (true) {
+      _UpstreamResponse upstream;
+      try {
+        upstream = await _openUpstream(
+          requested,
+          method,
+          referer: referer,
+          headerToken: h,
+          range: range,
+          timeout: const Duration(seconds: 20),
+          cookieOverrides: cookieOverrides,
+        );
+      } catch (error) {
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyTransportFailure(error, target),
+        );
+        await _replyBadGateway(request, '上游媒体请求失败');
+        return;
+      }
 
-    if (status >= 400) {
-      _noteFailure(
-        sessionId,
-        target,
-        describeProxyHttpFailure(status, type, target),
-      );
-      request.response.statusCode = status;
-      if (type != null) {
-        request.response.headers.set(HttpHeaders.contentTypeHeader, type);
+      final response = upstream.response;
+      final status = response.statusCode;
+      final type = response.headers.contentType?.value;
+      if (status == HttpStatus.unauthorized || status == HttpStatus.forbidden) {
+        await _dropResponse(response);
+        final refresh = await _refreshCookieForRetry(
+          upstream,
+          alreadyRetried: retriedCookie,
+        );
+        if (refresh != null) {
+          cookieOverrides[refresh.host] = refresh.value;
+          retriedCookie = true;
+          continue;
+        }
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyHttpFailure(status, type, target),
+        );
+        await _replyUpstreamStatus(request, response);
+        return;
       }
-      await _dropResponse(response);
-      await request.response.close();
-      return;
-    }
-    if (status >= 200 &&
-        status < 300 &&
-        proxyResponseLooksLikeHtml(type, const <int>[])) {
-      _noteFailure(
-        sessionId,
-        target,
-        describeProxyHtmlFailure(target, statusCode: status),
-      );
-      await _dropResponse(response);
-      await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
-      return;
-    }
-    if (request.method == 'HEAD') {
-      request.response.statusCode = status;
-      if (type != null) {
-        request.response.headers.set(HttpHeaders.contentTypeHeader, type);
+      if (status >= 400) {
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyHttpFailure(status, type, target),
+        );
+        await _dropResponse(response);
+        await _replyUpstreamStatus(request, response);
+        return;
       }
-      if (contentRange != null) {
-        request.response.headers.set('content-range', contentRange);
+      if (status >= 200 &&
+          status < 300 &&
+          proxyResponseLooksLikeHtml(type, const <int>[])) {
+        await _dropResponse(response);
+        final refresh = await _refreshCookieForRetry(
+          upstream,
+          alreadyRetried: retriedCookie,
+        );
+        if (refresh != null) {
+          cookieOverrides[refresh.host] = refresh.value;
+          retriedCookie = true;
+          continue;
+        }
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyHtmlFailure(target, statusCode: status),
+        );
+        await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+        return;
       }
-      if (status >= 200 && status < 300) _noteSuccess(sessionId, target);
-      await request.response.close();
-      return;
-    }
+      if (method == 'HEAD') {
+        try {
+          await response.drain<void>().timeout(const Duration(seconds: 20));
+        } catch (error) {
+          _noteFailure(
+            sessionId,
+            target,
+            describeProxyTransportFailure(error, target),
+          );
+          await _dropResponse(response);
+          await _replyBadGateway(request, '上游媒体响应读取失败');
+          return;
+        }
+        if (status >= 200 && status < 300) _noteSuccess(sessionId, target);
+        request.response.statusCode = status;
+        _copyUpstreamHeaders(request.response.headers, response);
+        await request.response.close();
+        return;
+      }
 
-    if (cacheFile != null && status == HttpStatus.ok) {
-      final bytes = await _readBoundedBytes(
-        response,
-        maxBytes: 256 * 1024 * 1024,
-      );
-      if (bytes.isEmpty) {
+      StreamIterator<List<int>>? iterator;
+      _PrefixProbe probe;
+      try {
+        iterator = StreamIterator<List<int>>(
+          response.timeout(const Duration(seconds: 20)),
+        );
+        probe = await _probeResponsePrefix(iterator);
+      } catch (error) {
+        if (iterator != null) await _cancelIterator(iterator);
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyTransportFailure(error, target),
+        );
+        await _replyBadGateway(request, '上游媒体读取失败');
+        return;
+      }
+      if (probe.looksHtml) {
+        await _cancelIterator(iterator);
+        final refresh = await _refreshCookieForRetry(
+          upstream,
+          alreadyRetried: retriedCookie,
+        );
+        if (refresh != null) {
+          cookieOverrides[refresh.host] = refresh.value;
+          retriedCookie = true;
+          continue;
+        }
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyHtmlFailure(target, statusCode: status),
+        );
+        await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+        return;
+      }
+      if (probe.chunks.isEmpty && status >= 200 && status < 300) {
+        await _cancelIterator(iterator);
         _noteFailure(sessionId, target, describeProxyEmptyFailure(target));
         await _replyBadGateway(request, '上游返回了空的分片');
         return;
       }
-      if (proxyResponseLooksLikeHtml(null, bytes)) {
-        _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
-        await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+
+      if (cacheFile != null && status == HttpStatus.ok) {
+        Uint8List bytes;
+        try {
+          bytes = await _collectBody(
+            probe.chunks,
+            iterator,
+            maxBytes: 256 * 1024 * 1024,
+          );
+        } catch (error) {
+          await _cancelIterator(iterator);
+          _noteFailure(
+            sessionId,
+            target,
+            describeProxyTransportFailure(error, target),
+          );
+          await _replyBadGateway(request, '上游分片读取失败');
+          return;
+        }
+        if (bytes.isEmpty) {
+          _noteFailure(sessionId, target, describeProxyEmptyFailure(target));
+          await _replyBadGateway(request, '上游返回了空的分片');
+          return;
+        }
+        if (proxyResponseLooksLikeHtml(null, bytes)) {
+          _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
+          await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+          return;
+        }
+        _noteSuccess(sessionId, target);
+        request.response.statusCode = status;
+        _copyUpstreamHeaders(request.response.headers, response);
+        request.response.headers
+            .set(HttpHeaders.contentLengthHeader, bytes.length);
+        request.response.headers.set('X-Nerelict-Cache', 'MISS');
+        request.response.add(bytes);
+        await request.response.close();
+        await _writeCacheFile(cacheFile, bytes);
         return;
       }
-      request.response.statusCode = status;
-      if (type != null) {
-        request.response.headers.set(HttpHeaders.contentTypeHeader, type);
-      }
-      if (contentRange != null) {
-        request.response.headers.set('content-range', contentRange);
-      }
-      request.response.headers
-          .set(HttpHeaders.contentLengthHeader, bytes.length);
-      request.response.headers.set('X-Nerelict-Cache', 'MISS');
-      request.response.add(bytes);
-      await request.response.close();
-      _noteSuccess(sessionId, target);
-      await _writeCacheFile(cacheFile, bytes);
-      return;
-    }
 
-    final iterator = StreamIterator<List<int>>(
-        response.timeout(const Duration(seconds: 20)));
-    final prefix = <List<int>>[];
-    final probe = BytesBuilder(copy: false);
-    var looksHtml = false;
-    while (true) {
-      if (!await iterator.moveNext()) break;
-      final chunk = iterator.current;
-      if (chunk.isEmpty) continue;
-      prefix.add(Uint8List.fromList(chunk));
-      final remaining = kProxyHtmlProbeMaxBytes - probe.length;
-      if (remaining > 0) {
-        probe.add(
-          remaining >= chunk.length ? chunk : chunk.sublist(0, remaining),
-        );
-        final verdict = probeProxyHtmlBytes(probe.toBytes());
-        if (verdict == ProxyHtmlProbe.html) {
-          looksHtml = true;
-          break;
+      Object? upstreamError;
+      final body = _remainingBody(
+        iterator,
+        probe.chunks,
+        onUpstreamError: (error) => upstreamError = error,
+      );
+      try {
+        request.response.statusCode = status;
+        _copyUpstreamHeaders(request.response.headers, response);
+        await request.response.addStream(body);
+        if (upstreamError == null && status >= 200 && status < 300) {
+          _noteSuccess(sessionId, target);
         }
-        if (verdict == ProxyHtmlProbe.notHtml ||
-            probe.length >= kProxyHtmlProbeMaxBytes) {
-          break;
-        }
-      } else {
-        break;
+        await request.response.close();
+      } catch (_) {
+        await _cancelIterator(iterator);
       }
-    }
-    if (prefix.isEmpty && status >= 200 && status < 300) {
-      await iterator.cancel();
-      _noteFailure(sessionId, target, describeProxyEmptyFailure(target));
-      await _replyBadGateway(request, '上游返回了空的分片');
+      final failure = upstreamError;
+      if (failure != null) {
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyTransportFailure(failure, target),
+        );
+        return;
+      }
       return;
     }
-    if (looksHtml) {
-      await iterator.cancel();
-      _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
-      await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
-      return;
-    }
-    request.response.statusCode = status;
-    if (type != null) {
-      request.response.headers.set(HttpHeaders.contentTypeHeader, type);
-    }
-    if (contentRange != null) {
-      request.response.headers.set('content-range', contentRange);
-    }
-    await request.response.addStream(_remainingBody(iterator, prefix));
-    await request.response.close();
-    if (status >= 200 && status < 300) _noteSuccess(sessionId, target);
   }
 
   Future<void> _writeCacheFile(File cacheFile, Uint8List bytes) async {
@@ -664,19 +848,201 @@ class StreamingProxy {
     return builder.takeBytes();
   }
 
+  Future<Uint8List> _collectBody(
+    List<List<int>> prefix,
+    StreamIterator<List<int>> iterator, {
+    required int maxBytes,
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    void addChunk(List<int> chunk) {
+      if (builder.length + chunk.length > maxBytes) {
+        throw FormatException(
+          '响应超过 ${maxBytes ~/ (1024 * 1024)}MB',
+        );
+      }
+      builder.add(chunk);
+    }
+
+    for (final chunk in prefix) {
+      addChunk(chunk);
+    }
+    while (await iterator.moveNext()) {
+      addChunk(iterator.current);
+    }
+    return builder.takeBytes();
+  }
+
+  Future<_PrefixProbe> _probeResponsePrefix(
+    StreamIterator<List<int>> iterator,
+  ) async {
+    final chunks = <List<int>>[];
+    final probe = BytesBuilder(copy: false);
+    var looksHtml = false;
+    while (true) {
+      if (!await iterator.moveNext()) break;
+      final chunk = iterator.current;
+      if (chunk.isEmpty) continue;
+      chunks.add(Uint8List.fromList(chunk));
+      final remaining = kProxyHtmlProbeMaxBytes - probe.length;
+      if (remaining > 0) {
+        probe.add(
+          remaining >= chunk.length ? chunk : chunk.sublist(0, remaining),
+        );
+        final verdict = probeProxyHtmlBytes(probe.toBytes());
+        if (verdict == ProxyHtmlProbe.html) {
+          looksHtml = true;
+          break;
+        }
+        if (verdict == ProxyHtmlProbe.notHtml ||
+            probe.length >= kProxyHtmlProbeMaxBytes) {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+    return _PrefixProbe(chunks: chunks, looksHtml: looksHtml);
+  }
+
+  Future<void> _cancelIterator(
+    StreamIterator<List<int>> iterator,
+  ) async {
+    try {
+      await iterator.cancel();
+    } catch (_) {}
+  }
+
+  Future<_UpstreamResponse> _openUpstream(
+    Uri initial,
+    String method, {
+    required String? referer,
+    required String headerToken,
+    String? range,
+    required Duration timeout,
+    Map<String, String?> cookieOverrides = const <String, String?>{},
+  }) async {
+    var current = initial;
+    var hops = 0;
+    while (true) {
+      if (!_isHttpUri(current)) {
+        throw const FormatException('回源地址仅支持 http(s)');
+      }
+      final client = _upstreamClient();
+      final request = await client.openUrl(method, current);
+      request.followRedirects = false;
+      final cookie = await _applyHeaders(
+        request,
+        referer,
+        current,
+        initial,
+        headerToken,
+        cookieOverrides,
+      );
+      if (range != null) {
+        request.headers.set(HttpHeaders.rangeHeader, range);
+      }
+      final response = await request.close().timeout(timeout);
+      if (!_isRedirectStatus(response.statusCode)) {
+        return _UpstreamResponse(
+          response: response,
+          finalUri: current,
+          cookieSent: cookie,
+        );
+      }
+      if (hops >= _kMaxRedirects) {
+        await _dropResponse(response);
+        throw const HttpException('重定向次数超过上限');
+      }
+      final rawLocation =
+          response.headers.value(HttpHeaders.locationHeader)?.trim();
+      if (rawLocation == null || rawLocation.isEmpty) {
+        await _dropResponse(response);
+        throw const FormatException('重定向缺少 Location');
+      }
+      Uri next;
+      try {
+        next = current.resolve(rawLocation);
+      } catch (_) {
+        await _dropResponse(response);
+        rethrow;
+      }
+      await _dropResponse(response);
+      if (!_isHttpUri(next)) {
+        throw const FormatException('重定向地址仅支持 http(s)');
+      }
+      current = next;
+      hops++;
+    }
+  }
+
+  Future<_CookieRefresh?> _refreshCookieForRetry(
+    _UpstreamResponse upstream, {
+    required bool alreadyRetried,
+  }) async {
+    final host = upstream.finalUri.host.toLowerCase();
+    try {
+      cookieInvalidator(host);
+    } catch (_) {}
+    if (alreadyRetried) return null;
+    String? fresh;
+    try {
+      fresh = _normalizeCookie(
+        await cookieResolver(upstream.finalUri.toString()),
+      );
+    } catch (_) {
+      return null;
+    }
+    if (fresh == _normalizeCookie(upstream.cookieSent)) return null;
+    return _CookieRefresh(host, fresh);
+  }
+
+  void _copyUpstreamHeaders(
+    HttpHeaders target,
+    HttpClientResponse source,
+  ) {
+    final type = source.headers.contentType?.value;
+    if (type != null) {
+      target.set(HttpHeaders.contentTypeHeader, type);
+    }
+    final contentRange = source.headers.value(HttpHeaders.contentRangeHeader);
+    if (contentRange != null) {
+      target.set(HttpHeaders.contentRangeHeader, contentRange);
+    }
+    final acceptRanges = source.headers.value('accept-ranges');
+    if (acceptRanges != null) {
+      target.set('accept-ranges', acceptRanges);
+    }
+    if (source.compressionState !=
+        HttpClientResponseCompressionState.decompressed) {
+      final length = source.contentLength;
+      if (length >= 0) {
+        target.set(HttpHeaders.contentLengthHeader, length);
+      }
+    }
+  }
+
   Stream<List<int>> _remainingBody(
     StreamIterator<List<int>> iterator,
-    List<List<int>> prefix,
-  ) async* {
+    List<List<int>> prefix, {
+    void Function(Object error)? onUpstreamError,
+  }) async* {
     try {
       for (final chunk in prefix) {
         yield chunk;
       }
-      while (await iterator.moveNext()) {
+      while (true) {
+        final bool hasNext;
+        try {
+          hasNext = await iterator.moveNext();
+        } catch (error) {
+          onUpstreamError?.call(error);
+          rethrow;
+        }
+        if (!hasNext) break;
         yield iterator.current;
       }
     } finally {
-      await iterator.cancel();
+      await _cancelIterator(iterator);
     }
   }
 
@@ -696,11 +1062,35 @@ class StreamingProxy {
     await request.response.close();
   }
 
-  Future<void> _applyHeaders(
+  Future<void> _replyUpstreamStatus(
+    HttpRequest request,
+    HttpClientResponse upstream,
+  ) async {
+    request.response.statusCode = upstream.statusCode;
+    final type = upstream.headers.contentType?.value;
+    if (type != null) {
+      request.response.headers.set(HttpHeaders.contentTypeHeader, type);
+    }
+    final contentRange = upstream.headers.value(HttpHeaders.contentRangeHeader);
+    if (contentRange != null) {
+      request.response.headers
+          .set(HttpHeaders.contentRangeHeader, contentRange);
+    }
+    final acceptRanges = upstream.headers.value('accept-ranges');
+    if (acceptRanges != null) {
+      request.response.headers.set('accept-ranges', acceptRanges);
+    }
+    request.response.headers.set(HttpHeaders.contentLengthHeader, 0);
+    await request.response.close();
+  }
+
+  Future<String?> _applyHeaders(
     HttpClientRequest req,
     String? referer,
-    String url, [
+    Uri current,
+    Uri trustedOrigin, [
     String headerToken = '',
+    Map<String, String?> cookieOverrides = const <String, String?>{},
   ]) async {
     req.headers.set('User-Agent', MediaSource.userAgent);
     if (referer != null && referer.startsWith('http')) {
@@ -713,17 +1103,27 @@ class StreamingProxy {
     // HLS 站点打回 403——拿可用功能做实验，方向错了。浏览器特征头只留给下载器。
     // 页面侧带来的鉴权头仍然照转（Authorization / X-* 等白名单项）。
     final extra = headerToken.isEmpty ? null : _headersByToken[headerToken];
-    if (extra != null) {
+    if (extra != null && _sameOrigin(current, trustedOrigin)) {
       extra.forEach((name, value) => req.headers.set(name, value));
     }
+    final host = current.host.toLowerCase();
+    if (cookieOverrides.containsKey(host)) {
+      final cookie = cookieOverrides[host];
+      if (cookie != null) {
+        req.headers.set(HttpHeaders.cookieHeader, cookie);
+      }
+      return cookie;
+    }
     try {
-      final cookie = await cookieResolver(url);
-      if (cookie != null && cookie.trim().isNotEmpty) {
-        req.headers.set(HttpHeaders.cookieHeader, cookie.trim());
+      final cookie = _normalizeCookie(await cookieResolver(current.toString()));
+      if (cookie != null) {
+        req.headers.set(HttpHeaders.cookieHeader, cookie);
+        return cookie;
       }
     } catch (_) {
       // 平台通道不可用时按匿名请求继续，不让播放整条链路因此失败
     }
+    return null;
   }
 
   /// 当前缓存占用字节数（供设置页展示）；顺带清理换名前的旧目录。
@@ -794,4 +1194,44 @@ class StreamingProxy {
     _sessionErrorTargets.clear();
     _accessToken = createProxyAccessToken();
   }
+}
+
+const Set<int> _redirectStatuses = <int>{
+  HttpStatus.movedPermanently,
+  HttpStatus.found,
+  HttpStatus.seeOther,
+  HttpStatus.temporaryRedirect,
+  HttpStatus.permanentRedirect,
+};
+
+bool _isRedirectStatus(int statusCode) =>
+    _redirectStatuses.contains(statusCode);
+
+bool _isHttpUri(Uri uri) {
+  final scheme = uri.scheme.toLowerCase();
+  return uri.hasAuthority &&
+      uri.host.isNotEmpty &&
+      (scheme == 'http' || scheme == 'https');
+}
+
+int _effectivePort(Uri uri) {
+  if (uri.hasPort) return uri.port;
+  return uri.scheme.toLowerCase() == 'https'
+      ? HttpClient.defaultHttpsPort
+      : HttpClient.defaultHttpPort;
+}
+
+bool _sameOrigin(Uri first, Uri second) {
+  final firstScheme = first.scheme.toLowerCase();
+  final secondScheme = second.scheme.toLowerCase();
+  if (firstScheme != secondScheme) return false;
+  if (firstScheme != 'http' && firstScheme != 'https') return false;
+  return first.host.isNotEmpty &&
+      first.host.toLowerCase() == second.host.toLowerCase() &&
+      _effectivePort(first) == _effectivePort(second);
+}
+
+String? _normalizeCookie(String? value) {
+  final trimmed = value?.trim();
+  return trimmed == null || trimmed.isEmpty ? null : trimmed;
 }
