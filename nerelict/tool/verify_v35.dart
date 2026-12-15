@@ -220,7 +220,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.4+65'), 'pubspec 基础版本为 0.9.4 / code 65');
+  check(pubspec.contains('version: 0.9.5+66'), 'pubspec 基础版本为 0.9.5 / code 66');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.4'"), '设置页版本为 0.9.4');
+  check(settingsFile.contains("appVersion = '0.9.5'"), '设置页版本为 0.9.5');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -537,7 +537,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 64;
+  const int publishedVersionCode = 65;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -548,7 +548,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.4', '当前展示版本为 0.9.4');
+  check(semver == '0.9.5', '当前展示版本为 0.9.5');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(settingsText.contains("appVersion = '$semver'"),
@@ -782,7 +782,8 @@ void main() {
   final playerText = read('lib/ui/player_page.dart');
   check(playerText.contains('播放中断') && playerText.contains('core.error'),
       '运行期播放错误可见，不再是黑屏');
-  check(playerText.contains('Future<void> _retry()') &&
+  // 0.9.5：重试入口带 retryProxy，用户可重新尝试代理
+  check(playerText.contains('Future<void> _retry({bool retryProxy = false})') &&
           playerText.contains("'重试'"),
       '播放错误提供重试入口');
   check(playerText.contains('_tick?.cancel()'),
@@ -1176,8 +1177,10 @@ void main() {
 
   // 代理失败不能直接报错：换个客户端就播不了，等于「开缓存」=「这个站废了」。
   final pp38 = read('lib/ui/player_page.dart');
-  check(pp38.contains('_proxyDisabled') && pp38.contains('_proxyBlockedHosts'),
-      '代理失败时记住 host，并允许本次改直连');
+  // 0.9.5：封禁改为只作用于单次回退（`_proxyFailure` 记录原因），不再有静态 host 封禁
+  check(pp38.contains('_proxyDisabled') && pp38.contains('_proxyFailure') &&
+          !pp38.contains('_proxyBlockedHosts'),
+      '代理失败时仅本次改直连，并记下失败原因供卡片展示');
   check(pp38.contains('proxy failed, retry direct'),
       '代理失败自动换直连重试，而不是直接甩错误');
   // 直链以前完全没有重试：被挑战只能直接失败，必须补一条「补凭证后重试」。
@@ -3379,6 +3382,33 @@ void main() {
   check(read('README.md').contains('v0.9.4') ||
       read('README.md').contains('分片也验防盗链'),
       'README 版本历史写了 0.9.4');
+
+  stdout.writeln('=== 67. 0.9.5 代理失败不再永久封禁该域，原因随身带 ===');
+  check(!page094.contains('static final Set<String> _proxyBlockedHosts'),
+      '不再有会话级静态封禁集合（一次偶发失败不会让该域整场直连）');
+  check(!page094.contains('_proxyBlockedHosts'),
+      '代理条件里不再查封禁集合');
+
+  final fail095 = bodyOf(page094, 'void _fail(', 2600);
+  check(fail095.contains('_proxyFailure = StreamingProxy.instance.lastUpstreamError'),
+      '回退直连前先记下代理失败的原因');
+  check(fail095.contains('已回退直连仍失败'),
+      '回退后直连再失败，卡片仍带出代理那一步的原因');
+  check(fail095.contains('_usingProxy\n        ? StreamingProxy.instance.lastUpstreamError\n        : _proxyFailure'),
+      '未回退时取本次代理错误，回退后取记下的原因');
+
+  final retry095 = bodyOf(page094, 'Future<void> _retry({bool retryProxy = false})', 500);
+  check(retry095.contains('if (retryProxy) {') &&
+      retry095.contains('_proxyDisabled = false;') &&
+      retry095.contains('_proxyFailure = null;'),
+      '用户点重试会重新尝试代理');
+  check(page094.contains('onRetry: () => _retry(retryProxy: true)'),
+      '错误卡的重试走手动重试（重新允许代理）');
+
+  // 文档
+  check(read('README.md').contains('v0.9.5') ||
+      read('README.md').contains('不再永久封禁'),
+      'README 版本历史写了 0.9.5');
 
   stdout.writeln();
   if (failures.isEmpty) {
