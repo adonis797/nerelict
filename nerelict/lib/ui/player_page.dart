@@ -97,12 +97,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 本次播放是否已经因代理失败而放弃代理（避免失败后原地重试死循环）。
   bool _proxyDisabled = false;
 
-  /// 已经证明「走 Dart 代理会失败」的 host。
+  /// 本次播放里代理失败的原因（0.9.5）。
   ///
-  /// 有些站点按 TLS / HTTP 栈识别客户端：ExoPlayer 直连能过，dart:io 发同样的头却被拒。
-  /// 一旦某个 host 在代理上失败过，下次直接直连，不再让它白失败一次
-  /// ——否则「开了边下边播缓存」就等于「这个站播不了」。
-  static final Set<String> _proxyBlockedHosts = <String>{};
+  /// 以前只在「当前仍在走代理」时才把 `lastUpstreamError` 拼到卡片上；一旦自动回退直连
+  /// 又失败，`_usingProxy` 已是 false，代理那一步的 403 / 超时就被丢掉了，卡片只剩一句
+  /// 「视频源打不开」。而且旧版用**静态**集合封禁失败过的 host，导致同一域一次偶发失败后
+  /// 整场会话都直连、连用户点「重试」也不会再试代理——两个坑一起造成「怎么点都还是错」。
+  /// 现在：失败原因随身带；「封禁」只作用于这一次自动回退，用户重试会重新尝试代理。
+  String? _proxyFailure;
 
   String? _hint;
   String? _subtitleName;
@@ -366,7 +368,6 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       // 分片组合成的播放列表本身就是本机代理地址，再包一层只是白跑一遍，
       // 还会把已经带好的 Referer 二次编码。
       final alreadyLocal = _source.url.startsWith('http://127.0.0.1:');
-      final sourceHost = Uri.tryParse(_source.url)?.host.toLowerCase() ?? '';
       // 0.9.4：HLS 一律经本地代理回源，缓存开关只决定分片是否落盘。
       // 直连时 ExoPlayer 的 HLS 子请求（分片 / 密钥）不保证带 `httpHeaders`，
       // 分片验防盗链的站点（Iwara 等）就会只报一句 Source error；
@@ -374,7 +375,6 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       if (!_source.local &&
           !alreadyLocal &&
           !_proxyDisabled &&
-          !_proxyBlockedHosts.contains(sourceHost) &&
           _source.kind == MediaKind.hls) {
         try {
           StreamingProxy.instance.cacheSegments =
@@ -478,7 +478,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   }
 
   /// 重建播放内核再试一次：换掉可能已失效的握手 / 连接，保留进度与轨道选择。
-  Future<void> _retry() async {
+  ///
+  /// [retryProxy] 为真表示这是**用户点重试**：上次若已因代理失败回退直连，这次重新尝试
+  /// 代理（「边下边播缓存」类能力不至于因为一次偶发失败在本场会话里永久失效）。
+  Future<void> _retry({bool retryProxy = false}) async {
+    if (retryProxy) {
+      _proxyDisabled = false;
+      _proxyFailure = null;
+    }
     final old = _core;
     _core = null;
     _error = null;
@@ -500,9 +507,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     // 代理失败先别急着报错：这个域的 Dart 侧可能被拦（站点按 TLS 指纹识别客户端），
     // 而 ExoPlayer 直连是通的。自动换直连再试一次，别让「开缓存」变成「播不了」。
     if (_usingProxy && !_proxyDisabled) {
-      final host = Uri.tryParse(_source.url)?.host.toLowerCase() ?? '';
-      if (host.isNotEmpty) _proxyBlockedHosts.add(host);
-      logD('Player', 'proxy failed, retry direct: $message');
+      // 记下代理那一步到底怎么失败的：直连再失败时，卡片要把它带出来
+      _proxyFailure = StreamingProxy.instance.lastUpstreamError?.trim();
+      logD('Player', 'proxy failed, retry direct: $message '
+          '${_proxyFailure ?? ''}');
       _proxyDisabled = true;
       _usingProxy = false;
       _error = null;
@@ -513,10 +521,15 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     var friendly = playbackErrorSummary(message);
     // 播放内核只会甩一句 Source error，真正的原因在代理那一层：
     // 可能是 m3u8 被 403、分片防盗链、或站点回了 HTML 防盗页。
-    final upstream =
-        _usingProxy ? StreamingProxy.instance.lastUpstreamError : null;
+    // 回退直连之后也要保留代理那一步的原因，否则卡片又变成一句没头绪的「打不开」。
+    final upstream = _usingProxy
+        ? StreamingProxy.instance.lastUpstreamError
+        : _proxyFailure;
     if (upstream != null && upstream.isNotEmpty) {
-      friendly = '$friendly · 代理回源 $upstream';
+      final detail = upstream.length > 80 ? '${upstream.substring(0, 80)}…' : upstream;
+      friendly = _usingProxy
+          ? '$friendly · 代理回源 $detail'
+          : '$friendly · 代理回源 $detail（已回退直连仍失败）';
     }
     setState(() => _error =
         friendly.length > 220 ? '${friendly.substring(0, 220)}…' : friendly);
@@ -2182,7 +2195,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
   Widget _status() {
     if (_error != null) {
-      return _PlayerError(message: _error!, onRetry: _retry);
+      return _PlayerError(
+          message: _error!, onRetry: () => _retry(retryProxy: true));
     }
     return const Center(child: CircularProgressIndicator(color: kAccent));
   }
