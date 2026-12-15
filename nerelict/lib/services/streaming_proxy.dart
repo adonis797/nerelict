@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -10,12 +11,18 @@ import 'app_paths.dart';
 import 'cookie_store.dart';
 import 'header_policy.dart';
 import 'playlist_rewriter.dart';
+import 'proxy_diagnostics.dart';
+
+class ProxyPlayback {
+  const ProxyPlayback({required this.url, required this.sessionId});
+
+  final String url;
+  final String sessionId;
+}
 
 /// download_cache 层：本地 HTTP 代理实现的边下边播缓存。
 ///
-/// 播放器指向 127.0.0.1 的代理地址，代理回源 playlist / 分片时把分片
-/// 落到应用私有缓存目录；下次播放同一地址直接命中本地文件。
-/// 默认关闭（设置项），关闭时播放链路完全走原来的直连地址。
+/// HLS 播放一律经 127.0.0.1 代理回源；缓存开关只决定分片是否落到应用私有目录。
 /// 缓存上限默认 256MB，可在设置里调整；启动时按上限裁剪旧分片，
 /// 避免和「下载完成导出」双份占空间。占用与清理对设置页公开。
 class StreamingProxy {
@@ -29,6 +36,7 @@ class StreamingProxy {
 
   HttpServer? _server;
   int _port = 0;
+  String _accessToken = createProxyAccessToken();
   Directory? _cacheDir;
   int _writes = 0;
   int _cacheSeq = 0;
@@ -47,6 +55,11 @@ class StreamingProxy {
   /// 于是 Iwara 这类「分片也验防盗链」的站点在默认设置下就报 Source error。
   bool cacheSegments = true;
 
+  /// 每次播放一份独立诊断，旧播放的在途请求不会污染新播放。
+  final Map<String, String?> _sessionErrors = <String, String?>{};
+  final Map<String, String> _sessionErrorTargets = <String, String>{};
+  static const int _kMaxSessions = 32;
+
   /// 回源用的复用客户端。
   ///
   /// 以前每个分片请求都 `HttpClient()` 建一个再 `close(force: true)`：HLS 每 4~10 秒
@@ -60,19 +73,41 @@ class StreamingProxy {
     ..idleTimeout = const Duration(seconds: 20)
     ..autoUncompress = true;
 
-  /// 最近一次回源被拒的摘要（状态码 + Content-Type + 路径）。
-  ///
-  /// 播放器只会报一句 `Source error`，真正的原因在代理这一层：可能是 m3u8
-  /// 被 403、分片防盗链、或者站点回了一个 HTML 防盗页。记下来供错误卡片附带，
-  /// 用户复现一次就能看到「是哪一步、被什么拒绝」。
-  String? lastUpstreamError;
+  String? errorForSession(String sessionId) => _sessionErrors[sessionId];
 
-  void _noteUpstreamError(int code, String? type, String target) {
-    final path = Uri.tryParse(target)?.path ?? target;
-    final short = path.length > 48 ? '…${path.substring(path.length - 48)}' : path;
-    final ct = (type == null || type.isEmpty) ? '' : ' ${type.split(';').first}';
-    lastUpstreamError = '$code$ct（$short）';
-    logD('Proxy', 'upstream ${lastUpstreamError!}');
+  void closeSession(String sessionId) {
+    _sessionErrors.remove(sessionId);
+    _sessionErrorTargets.remove(sessionId);
+  }
+
+  String _newSession() {
+    String id;
+    do {
+      id = createProxyAccessToken();
+    } while (_sessionErrors.containsKey(id));
+    _sessionErrors[id] = null;
+    while (_sessionErrors.length > _kMaxSessions) {
+      final oldest = _sessionErrors.keys.first;
+      _sessionErrors.remove(oldest);
+      _sessionErrorTargets.remove(oldest);
+    }
+    return id;
+  }
+
+  void _noteFailure(String sessionId, String target, String reason) {
+    if (!_sessionErrors.containsKey(sessionId)) return;
+    final detail = cleanProxyReason(reason);
+    if (detail == null) return;
+    _sessionErrors[sessionId] = detail;
+    _sessionErrorTargets[sessionId] = target;
+    logD('Proxy', 'upstream $detail');
+  }
+
+  void _noteSuccess(String sessionId, String target) {
+    if (_sessionErrorTargets[sessionId] == target) {
+      _sessionErrors[sessionId] = null;
+      _sessionErrorTargets.remove(sessionId);
+    }
   }
 
   bool get running => _server != null;
@@ -84,6 +119,9 @@ class StreamingProxy {
   Future<String?> Function(String url) cookieResolver =
       (url) => CookieStore.instance.cookiesFor(url);
 
+  /// 临时目录解析；默认走 `path_provider`，主机端行为测试可注入根目录。
+  Future<Directory> Function()? cacheRootResolver;
+
   int get maxCacheBytes => _maxCacheBytes;
 
   set maxCacheBytes(int value) =>
@@ -94,14 +132,20 @@ class StreamingProxy {
     if (_legacyPurged) return;
     _legacyPurged = true;
     try {
-      final base = await getTemporaryDirectory();
+      final base = await _cacheRoot();
       final legacy = Directory(joinPath(base.path, kLegacyCacheDirName));
       if (await legacy.exists()) await legacy.delete(recursive: true);
     } catch (_) {}
   }
 
+  Future<Directory> _cacheRoot() async {
+    final resolver = cacheRootResolver;
+    if (resolver != null) return resolver();
+    return getTemporaryDirectory();
+  }
+
   Future<Directory> _cacheDirectory() async {
-    final base = await getTemporaryDirectory();
+    final base = await _cacheRoot();
     return Directory(joinPath(base.path, kCacheDirName));
   }
 
@@ -128,15 +172,25 @@ class StreamingProxy {
   }
 
   /// 返回交给播放器的本地地址；失败时抛错，由调用方回退到直连。
-  Future<String> playbackUrl(MediaSource source) async {
+  Future<ProxyPlayback> playbackUrl(MediaSource source) async {
     final server = await _ensureServer();
     _port = server.port;
+    final sessionId = _newSession();
     final path = source.kind == MediaKind.hls ? '/hls' : '/raw';
     final token = _registerHeaders(source.url, source.customHeaders);
     if (token.isNotEmpty) {
       logD('Proxy', 'pass ${source.customHeaders.length} auth headers');
     }
-    return _proxyUrl(path, source.url, source.referer, h: token);
+    return ProxyPlayback(
+      url: _proxyUrl(
+        path,
+        source.url,
+        source.referer,
+        sessionId: sessionId,
+        h: token,
+      ),
+      sessionId: sessionId,
+    );
   }
 
   /// 把「只嗅探到分片」的一组地址合成一份播放列表，交给播放器边下边播。
@@ -145,7 +199,7 @@ class StreamingProxy {
   /// 因此 Cookie / Referer / 鉴权头与在线播放一致，不会因为「代理只认识 m3u8」而丢鉴权。
   ///
   /// 返回 null 表示这组分片不适合播放（太少，或含 fMP4 分片但没有 init）。
-  Future<String?> playbackUrlForSegments(
+  Future<ProxyPlayback?> playbackUrlForSegments(
     List<String> segments, {
     String? referer,
     Map<String, String> headers = const <String, String>{},
@@ -158,20 +212,25 @@ class StreamingProxy {
     if (usable.length < 2) return null;
     final server = await _ensureServer();
     _port = server.port;
-    final id = stableCacheKey(usable.join('|')).substring(0, 16);
+    final sessionId = _newSession();
+    final id = '${stableCacheKey(usable.join('|')).substring(0, 12)}'
+        '_${sessionId.substring(0, 8)}';
     final token = _registerHeaders(usable.first, headers);
-    _localPlaylists[id] = _buildSegmentPlaylist(usable, referer, token);
+    _localPlaylists[id] = _buildSegmentPlaylist(
+      usable,
+      referer,
+      token,
+      sessionId,
+    );
     while (_localPlaylists.length > 8) {
       _localPlaylists.remove(_localPlaylists.keys.first);
     }
-    final query = <String>[
-      if (referer != null && referer.isNotEmpty)
-        'r=${Uri.encodeComponent(referer)}',
-      if (token.isNotEmpty) 'h=$token',
-    ].join('&');
     // 文件名后缀必须能被 ExoPlayer 认成 HLS
-    return 'http://127.0.0.1:$_port/local/$id.m3u8'
-        '${query.isEmpty ? '' : '?$query'}';
+    return ProxyPlayback(
+      url: 'http://127.0.0.1:$_port/local/$id.m3u8'
+          '?t=$_accessToken&s=$sessionId',
+      sessionId: sessionId,
+    );
   }
 
   /// 合成 VOD 播放列表：分片地址全部改写成本代理地址。
@@ -181,6 +240,7 @@ class StreamingProxy {
     List<String> segments,
     String? referer,
     String headerToken,
+    String sessionId,
   ) {
     final b = StringBuffer()
       ..writeln('#EXTM3U')
@@ -190,7 +250,13 @@ class StreamingProxy {
       ..writeln('#EXT-X-MEDIA-SEQUENCE:0');
     for (final seg in segments) {
       b.writeln('#EXTINF:6.000,');
-      b.writeln(_proxyUrl('/seg', seg, referer, h: headerToken));
+      b.writeln(_proxyUrl(
+        '/seg',
+        seg,
+        referer,
+        sessionId: sessionId,
+        h: headerToken,
+      ));
     }
     b.writeln('#EXT-X-ENDLIST');
     return b.toString();
@@ -227,6 +293,7 @@ class StreamingProxy {
     String path,
     String target,
     String? referer, {
+    required String sessionId,
     String h = '',
   }) {
     final u = Uri.encodeComponent(target);
@@ -234,18 +301,30 @@ class StreamingProxy {
     final extra = h.isEmpty ? '' : '&h=$h';
     // 路径末尾带可推断的文件名，否则 ExoPlayer 会把 /hls 当成渐进式流
     return 'http://127.0.0.1:$_port$path${proxyPathSuffix(path, target)}'
-        '?u=$u&r=$r$extra';
+        '?t=$_accessToken&s=$sessionId&u=$u&r=$r$extra';
   }
 
   Future<void> _handle(HttpRequest request) async {
+    String? sessionId;
+    String? target;
     try {
       final q = request.uri.queryParameters;
-      final target = q['u'];
-      // 内存合成的播放列表没有远端地址，直接按 id 取
+      if (!proxyAccessTokenMatches(q['t'], _accessToken)) {
+        request.response.statusCode = HttpStatus.forbidden;
+        await request.response.close();
+        return;
+      }
+      sessionId = q['s'];
+      if (sessionId == null || !_sessionErrors.containsKey(sessionId)) {
+        request.response.statusCode = HttpStatus.forbidden;
+        await request.response.close();
+        return;
+      }
       if (request.uri.path.startsWith('/local')) {
         await _localPlaylist(request);
         return;
       }
+      target = q['u'];
       if (target == null || target.isEmpty) {
         request.response.statusCode = HttpStatus.badRequest;
         await request.response.close();
@@ -262,22 +341,27 @@ class StreamingProxy {
         return;
       }
       final route = request.uri.path;
-      if (route.startsWith('/local')) {
-        await _localPlaylist(request);
-      } else if (route.startsWith('/hls')) {
-        await _playlist(request, target, referer, headerToken);
+      if (route.startsWith('/hls')) {
+        await _playlist(request, target, referer, headerToken, sessionId);
       } else if (route.startsWith('/seg')) {
         // 0.9.4：仍然经代理回源（带鉴权头），只是缓存关的时候不落盘
         await _binary(request, target, referer,
-            cache: cacheSegments, h: headerToken);
+            cache: cacheSegments, h: headerToken, sessionId: sessionId);
       } else if (route.startsWith('/key') || route.startsWith('/raw')) {
         await _binary(request, target, referer,
-            cache: false, h: headerToken);
+            cache: false, h: headerToken, sessionId: sessionId);
       } else {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
       }
-    } catch (_) {
+    } catch (error) {
+      if (sessionId != null && target != null) {
+        _noteFailure(
+          sessionId,
+          target,
+          describeProxyTransportFailure(error, target),
+        );
+      }
       try {
         request.response.statusCode = HttpStatus.badGateway;
         await request.response.close();
@@ -287,9 +371,8 @@ class StreamingProxy {
 
   /// 返回内存里合成的播放列表（分片组直接播放）。
   Future<void> _localPlaylist(HttpRequest request) async {
-    final name = request.uri.pathSegments.isEmpty
-        ? ''
-        : request.uri.pathSegments.last;
+    final name =
+        request.uri.pathSegments.isEmpty ? '' : request.uri.pathSegments.last;
     final id = name.split('.').first;
     final body = _localPlaylists[id];
     if (body == null) {
@@ -312,47 +395,72 @@ class StreamingProxy {
     String target,
     String? referer,
     String headerToken,
+    String sessionId,
   ) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8)
-      ..autoUncompress = true;
-    try {
-      final requested = Uri.parse(target);
-      final req = await client.getUrl(requested);
-      await _applyHeaders(req, referer, target, headerToken);
-      req.followRedirects = true;
-      req.maxRedirects = 8;
-      final response = await req.close().timeout(const Duration(seconds: 12));
-      final body = await response.fold<BytesBuilder>(
-          BytesBuilder(copy: false), (b, chunk) => b..add(chunk));
-      final text = decodePlaylistText(body.takeBytes());
-      if (response.statusCode != 200) {
-        _noteUpstreamError(
-            response.statusCode, response.headers.contentType?.value, target);
-        request.response.statusCode = response.statusCode;
-        await request.response.close();
-        return;
-      }
-      // 服务端 302 到另一路径/域名后，相对分片必须基于最终 URI 解析
-      final base = finalUriAfterRedirects(requested, response.redirects);
-      final rewritten = rewritePlaylistUris(
-        text,
-        base,
-        referer,
-        // 分片与 key 沿用同一个 token：鉴权头对一个 host 通常整体有效，
-        // 分片换到 CDN 域名时也照样带上（无效会被服务端忽略）
-        (path, abs, ref) => _proxyUrl(path, abs, ref, h: headerToken),
+    final requested = Uri.parse(target);
+    final client = _upstreamClient();
+    final req = await client.getUrl(requested);
+    await _applyHeaders(req, referer, target, headerToken);
+    req.followRedirects = true;
+    req.maxRedirects = 8;
+    final response = await req.close().timeout(const Duration(seconds: 12));
+    final type = response.headers.contentType?.value;
+    if (response.statusCode != 200) {
+      _noteFailure(
+        sessionId,
+        target,
+        describeProxyHttpFailure(response.statusCode, type, target),
       );
-      final bytes = utf8.encode(rewritten);
-      request.response.statusCode = 200;
-      request.response.headers
-          .set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
-      request.response.headers.set(HttpHeaders.contentLengthHeader, bytes.length);
-      request.response.add(bytes);
+      request.response.statusCode = response.statusCode;
+      if (type != null) {
+        request.response.headers.set(HttpHeaders.contentTypeHeader, type);
+      }
+      await _dropResponse(response);
       await request.response.close();
-    } finally {
-      client.close(force: true);
+      return;
     }
+    if (proxyResponseLooksLikeHtml(type, const <int>[])) {
+      _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
+      await _dropResponse(response);
+      await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+      return;
+    }
+    final body = await _readBoundedBytes(response);
+    if (body.isEmpty) {
+      _noteFailure(sessionId, target, describeProxyEmptyFailure(target));
+      await _replyBadGateway(request, '上游返回了空的播放列表');
+      return;
+    }
+    if (proxyResponseLooksLikeHtml(null, body)) {
+      _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
+      await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+      return;
+    }
+    final text = decodePlaylistText(body);
+    _noteSuccess(sessionId, target);
+    // 服务端 302 到另一路径/域名后，相对分片必须基于最终 URI 解析
+    final base = finalUriAfterRedirects(requested, response.redirects);
+    final rewritten = rewritePlaylistUris(
+      text,
+      base,
+      referer,
+      // 分片与 key 沿用同一个 token：鉴权头对一个 host 通常整体有效，
+      // 分片换到 CDN 域名时也照样带上（无效会被服务端忽略）
+      (path, abs, ref) => _proxyUrl(
+        path,
+        abs,
+        ref,
+        sessionId: sessionId,
+        h: headerToken,
+      ),
+    );
+    final bytes = utf8.encode(rewritten);
+    request.response.statusCode = 200;
+    request.response.headers
+        .set(HttpHeaders.contentTypeHeader, 'application/vnd.apple.mpegurl');
+    request.response.headers.set(HttpHeaders.contentLengthHeader, bytes.length);
+    request.response.add(bytes);
+    await request.response.close();
   }
 
   Future<void> _binary(
@@ -361,6 +469,7 @@ class StreamingProxy {
     String? referer, {
     required bool cache,
     String h = '',
+    required String sessionId,
   }) async {
     final range = request.headers.value(HttpHeaders.rangeHeader);
     // Range / HEAD 请求必须保留字节范围语义，只有普通 GET 才能命中整文件缓存；
@@ -392,85 +501,199 @@ class StreamingProxy {
     }
 
     final client = _upstreamClient();
-    try {
-      final req = await client.getUrl(Uri.parse(target));
-      await _applyHeaders(req, referer, target, h);
-      if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
-      final response = await req.close().timeout(const Duration(seconds: 20));
+    final req = await client.getUrl(Uri.parse(target));
+    await _applyHeaders(req, referer, target, h);
+    if (range != null) req.headers.set(HttpHeaders.rangeHeader, range);
+    final response = await req.close().timeout(const Duration(seconds: 20));
+    final status = response.statusCode;
+    final type = response.headers.contentType?.value;
+    final contentRange = response.headers.value('content-range');
 
-      request.response.statusCode = response.statusCode;
-      final type = response.headers.contentType?.value;
-      if (response.statusCode >= 400) {
-        _noteUpstreamError(response.statusCode, type, target);
-      }
+    if (status >= 400) {
+      _noteFailure(
+        sessionId,
+        target,
+        describeProxyHttpFailure(status, type, target),
+      );
+      request.response.statusCode = status;
       if (type != null) {
         request.response.headers.set(HttpHeaders.contentTypeHeader, type);
       }
-      final contentRange = response.headers.value('content-range');
+      await _dropResponse(response);
+      await request.response.close();
+      return;
+    }
+    if (status >= 200 &&
+        status < 300 &&
+        proxyResponseLooksLikeHtml(type, const <int>[])) {
+      _noteFailure(
+        sessionId,
+        target,
+        describeProxyHtmlFailure(target, statusCode: status),
+      );
+      await _dropResponse(response);
+      await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+      return;
+    }
+    if (request.method == 'HEAD') {
+      request.response.statusCode = status;
+      if (type != null) {
+        request.response.headers.set(HttpHeaders.contentTypeHeader, type);
+      }
       if (contentRange != null) {
         request.response.headers.set('content-range', contentRange);
       }
+      if (status >= 200 && status < 300) _noteSuccess(sessionId, target);
+      await request.response.close();
+      return;
+    }
 
-      if (request.method == 'HEAD') {
-        await request.response.close();
+    if (cacheFile != null && status == HttpStatus.ok) {
+      final bytes = await _readBoundedBytes(
+        response,
+        maxBytes: 256 * 1024 * 1024,
+      );
+      if (bytes.isEmpty) {
+        _noteFailure(sessionId, target, describeProxyEmptyFailure(target));
+        await _replyBadGateway(request, '上游返回了空的分片');
         return;
       }
+      if (proxyResponseLooksLikeHtml(null, bytes)) {
+        _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
+        await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+        return;
+      }
+      request.response.statusCode = status;
+      if (type != null) {
+        request.response.headers.set(HttpHeaders.contentTypeHeader, type);
+      }
+      if (contentRange != null) {
+        request.response.headers.set('content-range', contentRange);
+      }
+      request.response.headers
+          .set(HttpHeaders.contentLengthHeader, bytes.length);
+      request.response.headers.set('X-Nerelict-Cache', 'MISS');
+      request.response.add(bytes);
+      await request.response.close();
+      _noteSuccess(sessionId, target);
+      await _writeCacheFile(cacheFile, bytes);
+      return;
+    }
 
-      if (cacheFile != null && response.statusCode == HttpStatus.ok) {
-        final builder = BytesBuilder(copy: false);
-        await response.fold<BytesBuilder>(builder, (b, chunk) => b..add(chunk));
-        final Uint8List bytes = builder.takeBytes();
-        request.response.headers
-            .set(HttpHeaders.contentLengthHeader, bytes.length);
-        request.response.headers.set('X-Nerelict-Cache', 'MISS');
-        request.response.add(bytes);
-        await request.response.close();
-        // 防盗链常见手法是回 200 + 空 body 或一段 HTML，状态码看着正常。
-        // 这种响应一旦落进缓存，之后每次播放都命中坏文件，所以先校验再写。
-        if (_cacheWorthy(bytes, type)) {
-          try {
-            // 并发 MISS 同一分片时各自写独立暂存文件，再原子改名，避免交错写坏缓存
-            final staging =
-                File('${cacheFile.path}.${_cacheSeq++}.tmp');
-            await staging.writeAsBytes(bytes, flush: false);
-            try {
-              await staging.rename(cacheFile.path);
-            } catch (_) {
-              await staging.copy(cacheFile.path);
-              await staging.delete();
-            }
-            _writes++;
-            if (_writes % 40 == 0) await trimCache();
-          } catch (_) {}
+    final iterator = StreamIterator<List<int>>(
+        response.timeout(const Duration(seconds: 20)));
+    final prefix = <List<int>>[];
+    final probe = BytesBuilder(copy: false);
+    var looksHtml = false;
+    while (true) {
+      if (!await iterator.moveNext()) break;
+      final chunk = iterator.current;
+      if (chunk.isEmpty) continue;
+      prefix.add(Uint8List.fromList(chunk));
+      final remaining = kProxyHtmlProbeMaxBytes - probe.length;
+      if (remaining > 0) {
+        probe.add(
+          remaining >= chunk.length ? chunk : chunk.sublist(0, remaining),
+        );
+        final verdict = probeProxyHtmlBytes(probe.toBytes());
+        if (verdict == ProxyHtmlProbe.html) {
+          looksHtml = true;
+          break;
+        }
+        if (verdict == ProxyHtmlProbe.notHtml ||
+            probe.length >= kProxyHtmlProbeMaxBytes) {
+          break;
         }
       } else {
-        await request.response.addStream(response);
-        await request.response.close();
+        break;
+      }
+    }
+    if (prefix.isEmpty && status >= 200 && status < 300) {
+      await iterator.cancel();
+      _noteFailure(sessionId, target, describeProxyEmptyFailure(target));
+      await _replyBadGateway(request, '上游返回了空的分片');
+      return;
+    }
+    if (looksHtml) {
+      await iterator.cancel();
+      _noteFailure(sessionId, target, describeProxyHtmlFailure(target));
+      await _replyBadGateway(request, '上游返回了 HTML 页面，可能是登录或防盗链拦截');
+      return;
+    }
+    request.response.statusCode = status;
+    if (type != null) {
+      request.response.headers.set(HttpHeaders.contentTypeHeader, type);
+    }
+    if (contentRange != null) {
+      request.response.headers.set('content-range', contentRange);
+    }
+    await request.response.addStream(_remainingBody(iterator, prefix));
+    await request.response.close();
+    if (status >= 200 && status < 300) _noteSuccess(sessionId, target);
+  }
+
+  Future<void> _writeCacheFile(File cacheFile, Uint8List bytes) async {
+    try {
+      // 并发 MISS 同一分片时各自写独立暂存文件，再原子改名，避免交错写坏缓存
+      final staging = File('${cacheFile.path}.${_cacheSeq++}.tmp');
+      await staging.writeAsBytes(bytes, flush: false);
+      try {
+        await staging.rename(cacheFile.path);
+      } catch (_) {
+        await staging.copy(cacheFile.path);
+        await staging.delete();
+      }
+      _writes++;
+      if (_writes % 40 == 0) await trimCache();
+    } catch (_) {}
+  }
+
+  Future<Uint8List> _readBoundedBytes(
+    HttpClientResponse response, {
+    int maxBytes = 4 * 1024 * 1024,
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(const Duration(seconds: 20))) {
+      if (builder.length + chunk.length > maxBytes) {
+        throw FormatException(
+          '响应超过 ${maxBytes ~/ (1024 * 1024)}MB',
+        );
+      }
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
+  }
+
+  Stream<List<int>> _remainingBody(
+    StreamIterator<List<int>> iterator,
+    List<List<int>> prefix,
+  ) async* {
+    try {
+      for (final chunk in prefix) {
+        yield chunk;
+      }
+      while (await iterator.moveNext()) {
+        yield iterator.current;
       }
     } finally {
-      // 共享连接池**不能**在这里 close：每片一次握手正是要消掉的成本。
-      // 空闲连接由 `idleTimeout`（20 秒）回收，进程内整体关闭走 `stop()`。
+      await iterator.cancel();
     }
   }
 
-  /// 这份响应值不值得落进播放缓存。
-  ///
-  /// 只挡两种明确有害的：空响应、以及 HTML（防盗页 / 错误页 / 登录跳转）。
-  /// 二进制分片不做内容嗅探——TS、fMP4、加密分片的首字节都不一样，
-  /// 判断错了会误伤正常缓存。
-  bool _cacheWorthy(Uint8List bytes, String? contentType) {
-    if (bytes.isEmpty) return false;
-    final ct = contentType?.toLowerCase() ?? '';
-    if (ct.contains('text/html') || ct.contains('application/xhtml')) {
-      return false;
-    }
-    // 有些 CDN 不带 Content-Type，直接回一段 <html>。只看开头一个字节即可：
-    // TS 是 0x47、fMP4 是长度前缀、m3u8 是 #EXTM3U，都不会以 '<' 开头。
-    if (bytes.length >= 5) {
-      final head = String.fromCharCodes(bytes.take(16)).trimLeft();
-      if (head.startsWith('<')) return false;
-    }
-    return true;
+  Future<void> _dropResponse(HttpClientResponse response) async {
+    try {
+      await response.listen((_) {}, onError: (_) {}).cancel();
+    } catch (_) {}
+  }
+
+  Future<void> _replyBadGateway(HttpRequest request, String message) async {
+    final bytes = utf8.encode(message);
+    request.response.statusCode = HttpStatus.badGateway;
+    request.response.headers
+        .set(HttpHeaders.contentTypeHeader, 'text/plain; charset=utf-8');
+    request.response.headers.set(HttpHeaders.contentLengthHeader, bytes.length);
+    request.response.add(bytes);
+    await request.response.close();
   }
 
   Future<void> _applyHeaders(
@@ -543,11 +766,8 @@ class StreamingProxy {
     try {
       final dir = await _cacheDirectory();
       if (!await dir.exists()) return;
-      final files = await dir
-          .list()
-          .where((e) => e is File)
-          .cast<File>()
-          .toList();
+      final files =
+          await dir.list().where((e) => e is File).cast<File>().toList();
       final stats = <MapEntry<File, FileStat>>[];
       for (final f in files) {
         stats.add(MapEntry(f, await f.stat()));
@@ -570,5 +790,8 @@ class StreamingProxy {
     _server = null;
     _upstream?.close(force: true);
     _upstream = null;
+    _sessionErrors.clear();
+    _sessionErrorTargets.clear();
+    _accessToken = createProxyAccessToken();
   }
 }

@@ -115,8 +115,7 @@ void main() {
   check(media.mergeHeaders(<String, String>{'Authorization': 'Bearer b'}),
       'token 刷新时返回 true');
   check(media.requestHeaders['Authorization'] == 'Bearer b', '取新值');
-  check(!media.mergeHeaders(<String, String>{'Cookie': 'sid=1'}),
-      '全是非法头时不算变化');
+  check(!media.mergeHeaders(<String, String>{'Cookie': 'sid=1'}), '全是非法头时不算变化');
   check(!media.requestHeaders.containsKey('Cookie'), '非法头没有进模型');
   check(!media.mergeHeaders(null), 'null 合并安全');
 
@@ -168,7 +167,8 @@ void main() {
   final sniffer = read('lib/services/sniffer_js.dart');
   check(sniffer.contains('setRequestHeader'), '嗅探脚本 hook 了 setRequestHeader');
   check(sniffer.contains('XMLHttpRequest.prototype.send'), '在 send 时上报攒到的头');
-  check(sniffer.contains('headersToList(init && init.headers'), 'fetch 读 init.headers');
+  check(sniffer.contains('headersToList(init && init.headers'),
+      'fetch 读 init.headers');
   check(sniffer.contains('authorization|x-'), '脚本侧也有一份白名单');
   check(sniffer.contains('scanBody(t, \'body\', hs)'), '响应体抓到的地址带头');
 
@@ -211,7 +211,9 @@ void main() {
     }
   }
   check(logLines.isNotEmpty, '存在与请求头相关的日志');
-  check(logLines.every((l) => l.contains('.length') || l.contains('auth headers')),
+  check(
+      logLines
+          .every((l) => l.contains('.length') || l.contains('auth headers')),
       '日志只记头的数量，不记头的值');
 
   stdout.writeln();
@@ -242,29 +244,33 @@ void main() {
   check(!downloader.contains("import 'media_source.dart'"),
       '下载器不再依赖 Flutter 侧的媒体层');
   final browserUa = read('lib/ui/browser_windows_page.dart');
-  check(browserUa.contains('_adoptWebViewUserAgent') &&
+  check(
+      browserUa.contains('_adoptWebViewUserAgent') &&
           browserUa.contains('getUserAgent') &&
           browserUa.contains('UserAgent.adopt'),
       'WebView 建好后把真实 UA 交给下载器与代理');
 
   final sp2 = read('lib/services/streaming_proxy.dart');
-  check(sp2.contains('lastUpstreamError'), '代理记录最近一次被拒的回源');
-  check(sp2.contains('_cacheWorthy'), '写缓存前校验响应是否可用');
-  check(sp2.contains('"text/html"') || sp2.contains("'text/html'"),
-      'HTML 防盗页不落缓存');
+  check(sp2.contains('errorForSession'), '代理按播放会话记录回源错误');
+  check(
+      sp2.contains('proxyResponseLooksLikeHtml') &&
+          sp2.contains('describeProxyHtmlFailure'),
+      '写缓存前校验 HTML 等不可播放响应');
+  final diag096 = read('lib/services/proxy_diagnostics.dart');
+  check(diag096.contains("'text/html'"), 'HTML 防盗页不进入播放内容');
   check(sp2.contains('cacheFile.delete()'), '0 字节坏缓存会被清掉重取');
-  check(read('lib/ui/player_page.dart').contains('lastUpstreamError'),
+  check(read('lib/ui/player_page.dart').contains('errorForSession'),
       '播放失败时附上代理回源状态');
 
   stdout.writeln();
   stdout.writeln('=== 8. Cloudflare 人机验证 ===');
   check(downloader.contains('_isBotChallenge'), '能识别人机验证拦截');
   check(downloader.contains("'cf-mitigated'"), '识别 Cloudflare 的响应标记');
-  check(downloader.contains('Attention Required') &&
+  check(
+      downloader.contains('Attention Required') &&
           downloader.contains('Just a moment'),
       '识别挑战页正文');
-  check(downloader.contains('被站点的 Cloudflare 人机验证拦下'),
-      '拦截时给专门的提示，不再误导成「没登录」');
+  check(downloader.contains('被站点的 Cloudflare 人机验证拦下'), '拦截时给专门的提示，不再误导成「没登录」');
   check(downloader.contains('invalidateCookie'), '403 时让 Cookie 缓存失效');
   check(downloader.contains('_onRequestRejected'), '重试前先失效缓存再回源');
   check(state.contains('invalidateCookie:'), '入口把失效动作接到 CookieStore');
