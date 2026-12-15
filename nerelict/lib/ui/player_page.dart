@@ -15,6 +15,7 @@ import '../services/media_source.dart';
 import '../services/playback_memory.dart';
 import '../services/app_log.dart';
 import '../services/download_notify.dart';
+import '../services/playback_fallback.dart';
 import '../services/playback_error.dart';
 import '../services/file_share.dart';
 import '../services/floating_handoff.dart';
@@ -26,10 +27,10 @@ import '../services/streaming_proxy.dart';
 import '../state/app_state.dart';
 import '../state/settings_state.dart';
 import 'app_theme.dart';
+import 'player_error_view.dart';
 
 /// 播放器所有可点控件的热区下限（dp）。Material 建议 48、iOS 44，这里取 44。
 const double kPlayerMinTap = 44;
-
 
 enum _MoreAction {
   pip,
@@ -92,19 +93,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   bool _favorite = false;
   bool _locked = false;
   bool _controlsVisible = true;
-  bool _usingProxy = false;
-
-  /// 本次播放是否已经因代理失败而放弃代理（避免失败后原地重试死循环）。
-  bool _proxyDisabled = false;
-
-  /// 本次播放里代理失败的原因（0.9.5）。
-  ///
-  /// 以前只在「当前仍在走代理」时才把 `lastUpstreamError` 拼到卡片上；一旦自动回退直连
-  /// 又失败，`_usingProxy` 已是 false，代理那一步的 403 / 超时就被丢掉了，卡片只剩一句
-  /// 「视频源打不开」。而且旧版用**静态**集合封禁失败过的 host，导致同一域一次偶发失败后
-  /// 整场会话都直连、连用户点「重试」也不会再试代理——两个坑一起造成「怎么点都还是错」。
-  /// 现在：失败原因随身带；「封禁」只作用于这一次自动回退，用户重试会重新尝试代理。
-  String? _proxyFailure;
+  final PlaybackFallback _fallback = PlaybackFallback();
+  String? _proxySessionId;
+  int _initRun = 0;
 
   String? _hint;
   String? _subtitleName;
@@ -336,12 +327,22 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     }
   }
 
+  bool _initStillActive(int run) => mounted && !_disposed && _initRun == run;
+
+  void _releaseProxySession() {
+    final sessionId = _proxySessionId;
+    if (sessionId == null) return;
+    _proxySessionId = null;
+    StreamingProxy.instance.closeSession(sessionId);
+  }
+
   Future<void> _init() async {
+    final run = ++_initRun;
     _tick?.cancel();
     _tick = null;
     _error = null;
-    // 上一次会话的代理错误不能带到这次，否则会误导排查
-    StreamingProxy.instance.lastUpstreamError = null;
+    _releaseProxySession();
+    _fallback.startDirectAttempt();
     if (!_source.supported) {
       _fail(_source.unsupportedReason!);
       return;
@@ -359,6 +360,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       Duration? resumeAt;
       if (_settings.playerAutoResume) {
         final record = await _memory.get(_source.memoryKey);
+        if (!_initStillActive(run)) return;
         if (record != null && record.resumable) {
           resumeAt = Duration(milliseconds: record.positionMs);
         }
@@ -374,15 +376,23 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       // 代理在每一跳都带 UA / Referer / Cookie，和下载器用同一套身份。
       if (!_source.local &&
           !alreadyLocal &&
-          !_proxyDisabled &&
+          _fallback.canUseProxy &&
           _source.kind == MediaKind.hls) {
         try {
           StreamingProxy.instance.cacheSegments =
               _settings.playerStreamingCache;
-          playbackUrl = await StreamingProxy.instance.playbackUrl(_source);
-          _usingProxy = true;
-        } catch (_) {
-          // 代理启动失败直接回退直连，不影响播放
+          final playback = await StreamingProxy.instance.playbackUrl(_source);
+          if (!_initStillActive(run)) {
+            StreamingProxy.instance.closeSession(playback.sessionId);
+            return;
+          }
+          playbackUrl = playback.url;
+          _proxySessionId = playback.sessionId;
+          _fallback.startProxyAttempt();
+        } catch (error) {
+          if (!_initStillActive(run)) return;
+          _fallback.markProxyStartFailure(error);
+          logD('Player', 'proxy start failed, retry direct: $error');
           playbackUrl = null;
         }
       }
@@ -393,22 +403,26 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         initialSpeed: _speed,
         resumeAt: resumeAt,
       );
-      if (_disposed) {
+      if (!_initStillActive(run)) {
         await core.dispose();
         return;
       }
       _core = core;
+      if (!_fallback.usingProxy) _fallback.directStartedSuccessfully();
       _activeUrl = playbackUrl ?? _source.url;
       core.values.addListener(_onValue);
       setState(() {});
 
       // 画面已就绪后再收探测结果（失败也只是少一份码率列表）
       _probe = await probeFuture;
+      if (!_initStillActive(run)) return;
 
-      await _preparePlatform();
-      await _loadTracks();
+      if (!await _preparePlatform(run)) return;
+      await _loadTracks(run);
+      if (!_initStillActive(run)) return;
       _favorite = await _favorites.contains(_source.url);
-      if (mounted) setState(() {});
+      if (!_initStillActive(run)) return;
+      setState(() {});
 
       if (resumeAt != null) _toast('已从 ${_fmt(resumeAt)} 继续播放');
       if (_probe.hasDrm) {
@@ -416,24 +430,32 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       }
       _showGestureTipIfNeeded();
       _tick = Timer.periodic(const Duration(seconds: 2), (_) {
-        if (_disposed) return;
+        if (!_initStillActive(run)) return;
         _saveMemory();
         _publishSession();
       });
       _showControls();
     } catch (e) {
+      if (!_initStillActive(run)) return;
       _fail(e.toString().replaceFirst('Exception: ', ''));
     }
   }
 
-  Future<void> _preparePlatform() async {
+  Future<bool> _preparePlatform(int run) async {
     final platform = PlayerPlatform.instance;
     _brightness = await platform.getBrightness();
+    if (!_initStillActive(run)) return false;
     _volume = await platform.getVolume();
+    if (!_initStillActive(run)) return false;
     await platform.keepScreenOn(true);
     await platform.setOrientation(
       _lastMode == PlayerMode.fullscreen ? 'landscape' : 'auto',
     );
+    if (!_initStillActive(run)) {
+      await platform.keepScreenOn(false);
+      await platform.setOrientation('auto');
+      return false;
+    }
     // 后台播放保活：挂一个 mediaPlayback 前台服务，切后台时解码与音频继续。
     // 与「媒体控制」设置无关——关掉通知栏控制也照样要能后台播。
     platform.onPipChanged = (inPip) {
@@ -454,23 +476,41 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       unawaited(_exitFloating());
     };
     await platform.keepAlive(true);
+    if (!_initStillActive(run)) {
+      await platform.keepAlive(false);
+      return false;
+    }
     if (_settings.playerMediaControls) {
       platform.onMediaAction = _onMediaAction;
       await platform.enableMediaControls(true);
+      if (!_initStillActive(run)) {
+        platform.onMediaAction = null;
+        await platform.enableMediaControls(false);
+        await platform.keepAlive(false);
+        return false;
+      }
       await platform.ensureNotificationPermission();
+      if (!_initStillActive(run)) {
+        platform.onMediaAction = null;
+        await platform.enableMediaControls(false);
+        await platform.clearSession();
+        await platform.keepAlive(false);
+        return false;
+      }
       _publishSession();
     }
+    return _initStillActive(run);
   }
 
-  Future<void> _loadTracks() async {
+  Future<void> _loadTracks(int run) async {
     final core = _core;
-    if (core == null) return;
+    if (core == null || !_initStillActive(run)) return;
     // 两条查询互不依赖，并行取回，减少起播后的等待
     final results = await Future.wait<Object>(<Future<Object>>[
       core.videoTracks(),
       core.audioTracks(),
     ]);
-    if (!mounted) return;
+    if (!_initStillActive(run) || !identical(core, _core)) return;
     setState(() {
       _videoTracks = results[0] as List<VideoTrack>;
       _audioTracks = results[1] as List<VideoAudioTrack>;
@@ -482,10 +522,11 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// [retryProxy] 为真表示这是**用户点重试**：上次若已因代理失败回退直连，这次重新尝试
   /// 代理（「边下边播缓存」类能力不至于因为一次偶发失败在本场会话里永久失效）。
   Future<void> _retry({bool retryProxy = false}) async {
-    if (retryProxy) {
-      _proxyDisabled = false;
-      _proxyFailure = null;
-    }
+    final retryRun = ++_initRun;
+    if (retryProxy) _fallback.manualRetry();
+    _tick?.cancel();
+    _tick = null;
+    _releaseProxySession();
     final old = _core;
     _core = null;
     _error = null;
@@ -493,7 +534,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       old?.values.removeListener(_onValue);
       await old?.dispose();
     } catch (_) {}
-    if (!mounted || _disposed) return;
+    if (!_initStillActive(retryRun)) return;
     setState(() {});
     await _init();
   }
@@ -503,18 +544,22 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// `PlatformException(VideoError, ... Source error, null, null)` 这种字符串
   /// 直接甩到界面上，用户既看不懂也不知道下一步做什么。
   void _fail(String message) {
-    if (!mounted) return;
+    if (!mounted || _disposed) return;
+    final sessionId = _proxySessionId;
+    final liveProxyError = sessionId == null
+        ? null
+        : StreamingProxy.instance.errorForSession(sessionId);
     // 代理失败先别急着报错：这个域的 Dart 侧可能被拦（站点按 TLS 指纹识别客户端），
     // 而 ExoPlayer 直连是通的。自动换直连再试一次，别让「开缓存」变成「播不了」。
-    if (_usingProxy && !_proxyDisabled) {
-      // 记下代理那一步到底怎么失败的：直连再失败时，卡片要把它带出来
-      _proxyFailure = StreamingProxy.instance.lastUpstreamError?.trim();
-      logD('Player', 'proxy failed, retry direct: $message '
-          '${_proxyFailure ?? ''}');
-      _proxyDisabled = true;
-      _usingProxy = false;
+    if (_fallback.onFailure(liveProxyError: liveProxyError) ==
+        PlaybackFallbackAction.fallbackDirect) {
+      logD(
+          'Player',
+          'proxy failed, retry direct: $message '
+              '${_fallback.proxyFailure ?? ''}');
+      _releaseProxySession();
       _error = null;
-      _retry();
+      unawaited(_retry());
       return;
     }
     logD('Player', 'fail: $message');
@@ -522,17 +567,19 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     // 播放内核只会甩一句 Source error，真正的原因在代理那一层：
     // 可能是 m3u8 被 403、分片防盗链、或站点回了 HTML 防盗页。
     // 回退直连之后也要保留代理那一步的原因，否则卡片又变成一句没头绪的「打不开」。
-    final upstream = _usingProxy
-        ? StreamingProxy.instance.lastUpstreamError
-        : _proxyFailure;
-    if (upstream != null && upstream.isNotEmpty) {
-      final detail = upstream.length > 80 ? '${upstream.substring(0, 80)}…' : upstream;
-      friendly = _usingProxy
-          ? '$friendly · 代理回源 $detail'
-          : '$friendly · 代理回源 $detail（已回退直连仍失败）';
-    }
-    setState(() => _error =
-        friendly.length > 220 ? '${friendly.substring(0, 220)}…' : friendly);
+    friendly = _fallback.formatError(friendly, liveProxyError: liveProxyError);
+    final clipped = friendly.length > PlayerErrorCard.maxMessageChars
+        ? '${friendly.substring(0, PlayerErrorCard.maxMessageChars - 1)}…'
+        : friendly;
+    final core = _core;
+    if (core != null) unawaited(_pauseAfterFailure(core));
+    setState(() => _error = clipped);
+  }
+
+  Future<void> _pauseAfterFailure(PlayerCore core) async {
+    try {
+      await core.pause();
+    } catch (_) {}
   }
 
   void _onValue() {
@@ -541,8 +588,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     // 初始化之后的错误（403、分片断开、解码失败）过去没有任何提示，
     // 用户只看到一块黑；这里如实显示并给出重试入口。
     final runtimeError = core.error;
-    if (runtimeError != null && _error == null) {
-      _fail('播放中断：$runtimeError');
+    if (runtimeError != null) {
+      if (_error == null) _fail('播放中断：$runtimeError');
       return;
     }
     final v = core.values.value;
@@ -710,7 +757,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return;
     }
     _toast('${mode.label}后关闭播放');
-    _sleepTick = Timer.periodic(const Duration(seconds: 1), (_) => _tickSleep());
+    _sleepTick =
+        Timer.periodic(const Duration(seconds: 1), (_) => _tickSleep());
   }
 
   void _tickSleep() {
@@ -731,8 +779,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 悬浮窗在播时本机内核是「暂停待命」的，直接 `core.pause()` 只会停掉
   /// 一个已经在待命的播放器，原生小窗那边还在出声——所以先把画面收回来。
   Future<void> _fireSleepTimer() async {
-    logD('Player', 'sleep timer fired (mode=${_sleepMode.name}, '
-        'floating=$_floating)');
+    logD(
+        'Player',
+        'sleep timer fired (mode=${_sleepMode.name}, '
+            'floating=$_floating)');
     _sleepTick?.cancel();
     _sleepTick = null;
     if (mounted) {
@@ -773,9 +823,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         ListTile(
           dense: true,
           title: Text(
-            mode == SleepTimerMode.endOfCurrent
-                ? '播完当前'
-                : '${mode.label}后关闭',
+            mode == SleepTimerMode.endOfCurrent ? '播完当前' : '${mode.label}后关闭',
             style: TextStyle(fontSize: 13, color: p.text),
           ),
           trailing: _sleepMode == mode
@@ -791,8 +839,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         ListTile(
           dense: true,
           leading: Icon(Icons.timer_off_outlined, size: 18, color: p.textSub),
-          title: Text('关闭定时',
-              style: TextStyle(fontSize: 13, color: p.text)),
+          title: Text('关闭定时', style: TextStyle(fontSize: 13, color: p.text)),
           onTap: () {
             _closeInline();
             _setSleepTimer(SleepTimerMode.off);
@@ -805,6 +852,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   @override
   void dispose() {
     _disposed = true;
+    _initRun++;
+    _releaseProxySession();
     WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
     _hideTimer?.cancel();
@@ -1087,7 +1136,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
             onTap: () {
               _closeInline();
               _core?.selectAudioTrack(t.id);
-              Future.delayed(const Duration(milliseconds: 600), _loadTracks);
+              Future.delayed(
+                const Duration(milliseconds: 600),
+                () => _loadTracks(_initRun),
+              );
             },
           ),
       ],
@@ -1210,10 +1262,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         row('截取当前画面', Icons.photo_camera_outlined,
             () => _onMore(_MoreAction.snapshot)),
         row('分享', Icons.share_outlined, () => _onMore(_MoreAction.share)),
-        row(
-            _sleepMenuLabel,
-            Icons.bedtime_outlined,
-            _showSleepSheet,
+        row(_sleepMenuLabel, Icons.bedtime_outlined, _showSleepSheet,
             color: _sleepMode == SleepTimerMode.off ? null : kAccent),
         Divider(height: 1, color: p.border),
         row('锁定控件', Icons.lock_outline, () => _onMore(_MoreAction.lock)),
@@ -1563,8 +1612,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
           if (core != null)
             Center(
               child: AspectRatio(
-                aspectRatio:
-                    core.aspectRatio <= 0 ? 16 / 9 : core.aspectRatio,
+                aspectRatio: core.aspectRatio <= 0 ? 16 / 9 : core.aspectRatio,
                 child: core.videoWidget(),
               ),
             )
@@ -1573,7 +1621,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
               child: SizedBox(
                 width: 22,
                 height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2, color: kAccent),
+                child:
+                    CircularProgressIndicator(strokeWidth: 2, color: kAccent),
               ),
             ),
           if (error != null)
@@ -1589,13 +1638,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          // 单击暂停 / 继续：PiP 里没有控制条，这是唯一能用的手势
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: _togglePlay,
+          if (error == null)
+            // 单击暂停 / 继续：PiP 里没有控制条，这是唯一能用的手势
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _togglePlay,
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -1603,6 +1653,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
   Widget _buildMini() {
     final core = _core;
+    final error = _error;
     return Material(
       color: Colors.transparent,
       child: Container(
@@ -1651,50 +1702,58 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
               ),
             ),
             AspectRatio(
-              aspectRatio: core == null ? 16 / 9 : core.aspectRatio,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                // 小窗双击画面直接还原成浮层，比去点 14px 的图标快得多
-                onDoubleTap: () =>
-                    context.read<AppState>().setPlayerMode(PlayerMode.panel),
-                child: Stack(
-                  children: [
-                    if (core != null)
-                      Positioned.fill(child: core.videoWidget())
-                    else
-                      const Center(
-                        child: CircularProgressIndicator(color: kAccent),
-                      ),
-                    Center(
-                      child: IconButton(
-                        iconSize: 30,
-                        icon: Icon(
-                          core?.isPlaying ?? false
-                              ? Icons.pause_circle_outline
-                              : Icons.play_circle_outline,
-                          color: Colors.white70,
-                        ),
-                        onPressed: _togglePlay,
+              aspectRatio:
+                  error == null && core != null ? core.aspectRatio : 16 / 9,
+              child: error != null
+                  ? PlayerErrorCard(
+                      compact: true,
+                      message: error,
+                      onRetry: () => _retry(retryProxy: true),
+                    )
+                  : GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      // 小窗双击画面直接还原成浮层，比去点 14px 的图标快得多
+                      onDoubleTap: () => context
+                          .read<AppState>()
+                          .setPlayerMode(PlayerMode.panel),
+                      child: Stack(
+                        children: [
+                          if (core != null)
+                            Positioned.fill(child: core.videoWidget())
+                          else
+                            const Center(
+                              child: CircularProgressIndicator(color: kAccent),
+                            ),
+                          Center(
+                            child: IconButton(
+                              iconSize: 30,
+                              icon: Icon(
+                                core?.isPlaying ?? false
+                                    ? Icons.pause_circle_outline
+                                    : Icons.play_circle_outline,
+                                color: Colors.white70,
+                              ),
+                              onPressed: _togglePlay,
+                            ),
+                          ),
+                          if (core != null)
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: _MiniProgress(core: core),
+                            ),
+                          if (core != null)
+                            Positioned(
+                              top: 5,
+                              right: 6,
+                              child: IgnorePointer(
+                                child: _MiniBuffering(core: core),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    if (core != null)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: _MiniProgress(core: core),
-                      ),
-                    if (core != null)
-                      Positioned(
-                        top: 5,
-                        right: 6,
-                        child: IgnorePointer(
-                          child: _MiniBuffering(core: core),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
             ),
           ],
         ),
@@ -1704,11 +1763,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
   Widget _buildFullscreen() {
     final core = _core;
+    final error = _error;
     return Material(
       color: Colors.black,
       child: Stack(
         children: [
-          if (core != null)
+          if (error != null)
+            Center(child: _status())
+          else if (core != null)
             Center(
               child: AspectRatio(
                 aspectRatio: core.aspectRatio,
@@ -1717,7 +1779,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
             )
           else
             Center(child: _status()),
-          if (core != null)
+          if (core != null && error == null)
             Positioned.fill(
                 child: _gestureLayerFor(MediaQuery.of(context).size)),
           if (_locked)
@@ -1792,7 +1854,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-            if (_controlsVisible && core != null)
+            if (_controlsVisible && core != null && error == null)
               Positioned(
                 left: 0,
                 right: 0,
@@ -1812,6 +1874,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   Widget _buildPanel() {
     final p = paletteOf(context);
     final core = _core;
+    final error = _error;
     final size = MediaQuery.of(context).size;
 
     // 面板默认贴合布局：左右铺满、底部贴住导航栏，因此只用上方圆角
@@ -1826,54 +1889,54 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     // 10 项菜单被截成 4 项、第 4 项压到 54px——看着像渲染故障。
     // 父级只把高度夹到「屏幕 − 顶部位置」，所以请求 screen.height 就能拿到接近整屏。
     final body = ConstrainedBox(
-            // 顶部标题栏（含关闭按钮）永远在可视区内，竖屏视频只收窄不撑高。
-            constraints: BoxConstraints(maxHeight: size.height * 0.72),
-            child: DecoratedBox(
+      // 顶部标题栏（含关闭按钮）永远在可视区内，竖屏视频只收窄不撑高。
+      constraints: BoxConstraints(maxHeight: size.height * 0.72),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: panelRadius,
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: Colors.black.withValues(
+                  alpha: p.isCyber
+                      ? 0.55
+                      : (p.brightness == Brightness.dark ? 0.34 : 0.20)),
+              blurRadius: 22,
+              offset: const Offset(0, -4),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: panelRadius,
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+            child: Container(
               decoration: BoxDecoration(
+                color: glassTint,
                 borderRadius: panelRadius,
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                        alpha: p.isCyber
-                            ? 0.55
-                            : (p.brightness == Brightness.dark ? 0.34 : 0.20)),
-                    blurRadius: 22,
-                    offset: const Offset(0, -4),
-                  ),
+                border: Border.all(color: glassBorder, width: 0.9),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _titleBar(p),
+                  if (core != null && error == null)
+                    _panelVideo(core)
+                  else
+                    Container(
+                      color: Colors.black,
+                      height: 180,
+                      child: Center(child: _status()),
+                    ),
+                  _panelActions(p),
                 ],
               ),
-              child: ClipRRect(
-                borderRadius: panelRadius,
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: glassTint,
-                      borderRadius: panelRadius,
-                      border: Border.all(color: glassBorder, width: 0.9),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _titleBar(p),
-                        if (core != null)
-                          _panelVideo(core)
-                        else
-                          Container(
-                            color: Colors.black,
-                            height: 180,
-                            child: Center(child: _status()),
-                          ),
-                        _panelActions(p),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
             ),
-          );
+          ),
+        ),
+      ),
+    );
     if (_inlinePanel == null) {
       return Material(
         color: Colors.transparent,
@@ -2187,7 +2250,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   String _statusLine() {
     final parts = <String>[
       if (_probe.hasDrm) '检测到加密标记',
-      if (_usingProxy && _settings.playerStreamingCache) '边下边播缓存已启用',
+      if (_fallback.usingProxy && _settings.playerStreamingCache) '边下边播缓存已启用',
       if (_subtitleName != null) '字幕 · $_subtitleName',
     ];
     return parts.join(' · ');
@@ -2195,8 +2258,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
   Widget _status() {
     if (_error != null) {
-      return _PlayerError(
-          message: _error!, onRetry: () => _retry(retryProxy: true));
+      return PlayerErrorCard(
+        message: _error!,
+        onRetry: () => _retry(retryProxy: true),
+      );
     }
     return const Center(child: CircularProgressIndicator(color: kAccent));
   }
@@ -2347,8 +2412,8 @@ class _InlineCardState extends State<_InlineCard> {
   void _onScroll() {
     if (!mounted || !_scroll.hasClients) return;
     final pos = _scroll.position;
-    final more = pos.maxScrollExtent > 0 &&
-        pos.pixels < pos.maxScrollExtent - 1;
+    final more =
+        pos.maxScrollExtent > 0 && pos.pixels < pos.maxScrollExtent - 1;
     if (more != _moreBelow) setState(() => _moreBelow = more);
   }
 
@@ -2367,30 +2432,30 @@ class _InlineCardState extends State<_InlineCard> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 4, 2),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: p.text,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 6, 4, 2),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          widget.title,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: p.text,
+                          ),
+                        ),
                       ),
-                    ),
+                      IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                            minWidth: kPlayerMinTap, minHeight: kPlayerMinTap),
+                        icon: Icon(Icons.close, size: 18, color: p.textFaint),
+                        onPressed: widget.onClose,
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(
-                        minWidth: kPlayerMinTap, minHeight: kPlayerMinTap),
-                    icon: Icon(Icons.close, size: 18, color: p.textFaint),
-                    onPressed: widget.onClose,
-                  ),
-                ],
-              ),
-            ),
+                ),
                 Divider(height: 1, color: p.border),
                 ...widget.children,
               ],
@@ -2416,8 +2481,7 @@ class _InlineCardState extends State<_InlineCard> {
                   ),
                   alignment: Alignment.bottomCenter,
                   padding: const EdgeInsets.only(bottom: 2),
-                  child: Icon(Icons.expand_more,
-                      size: 14, color: p.textFaint),
+                  child: Icon(Icons.expand_more, size: 14, color: p.textFaint),
                 ),
               ),
             ),
@@ -2455,52 +2519,6 @@ class _SheetTitle extends StatelessWidget {
           ),
         ),
       );
-}
-
-class _PlayerError extends StatelessWidget {
-  const _PlayerError({required this.message, this.onRetry});
-
-  final String message;
-  final Future<void> Function()? onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.error_outline, color: Colors.orangeAccent, size: 30),
-          const SizedBox(height: 8),
-          const Text(
-            'Nerelict 无法直接播放该内容',
-            style: TextStyle(color: Colors.white, fontSize: 12.5),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            message.length > 120 ? '${message.substring(0, 120)}…' : message,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            style: const TextStyle(color: Colors.white54, fontSize: 10),
-          ),
-          if (onRetry != null) ...[
-            const SizedBox(height: 8),
-            OutlinedButton(
-              onPressed: () => onRetry!(),
-              style: OutlinedButton.styleFrom(
-                // 出错时最想点的就是这个按钮，别让它只有二十来像素高
-                minimumSize: const Size(96, kPlayerMinTap),
-                side: const BorderSide(color: Colors.white24),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-              ),
-              child: const Text('重试', style: TextStyle(fontSize: 11.5)),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
 }
 
 /// 迷你小窗底部的细进度条：显示缓冲与播放进度，点击可快速定位。

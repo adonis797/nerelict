@@ -112,7 +112,8 @@ void main() {
   final filePaths = read('android/app/src/main/res/xml/file_paths.xml');
   check(filePaths.contains('cache-path') && filePaths.contains('shared/'),
       'file_paths 只暴露 cache/shared 目录');
-  check(filePaths.contains('external-files-path') &&
+  check(
+      filePaths.contains('external-files-path') &&
           filePaths.contains('path="Nerelict/"'),
       'file_paths 补上默认下载目录，分享成品不必先复制');
 
@@ -136,7 +137,8 @@ void main() {
   check(!manifest.contains('BIND_ACCESSIBILITY_SERVICE'), '应用不再声明无障碍服务');
   check(!manifest.contains('InstallConfirmService'), '已移除安装确认服务');
   check(
-      !projectFile('android/app/src/main/res/xml/accessibility_service_config.xml')
+      !projectFile(
+              'android/app/src/main/res/xml/accessibility_service_config.xml')
           .existsSync(),
       '已移除无障碍配置文件');
   check(!activity.contains('accessibilityEnabled'), '安装通道不再暴露无障碍开关');
@@ -182,8 +184,7 @@ void main() {
   check(converter.contains('analyzeTrack'), '转换前试读样本判断时间戳特征');
   check(converter.contains('reordered'), '识别解码顺序里的 PTS 回退（B 帧）');
   check(converter.contains('Mode.GRID'), '带 B 帧的视频按解码序号重建等间隔网格');
-  check(!converter.contains('PASSTHROUGH'),
-      '不再直通原始 PTS（MediaMuxer 实测会把回退压平）');
+  check(!converter.contains('PASSTHROUGH'), '不再直通原始 PTS（MediaMuxer 实测会把回退压平）');
   check(converter.contains('class TrackClock'), '每条轨道独立的时间轴钟');
   check(converter.contains('count * frameDurUs'), '兜底时按解码序号乘帧间隔重建网格');
   check(converter.contains('deltas[deltas.size / 2]'), '帧间隔取排序后间隔的中位数');
@@ -206,21 +207,19 @@ void main() {
   // 退出网页（回首页 / 换页）时一并收掉，用户要求「退出该网页时应自动关掉」
   check(!appState.contains('keepPlayer || _playerMode == PlayerMode.mini'),
       '小窗不再按形态自动豁免，只有显式 keepPlayer 才保留');
-  check(appState.contains('if (keepPlayer) {'),
-      '保留播放会话只取决于 keepPlayer 参数');
+  check(appState.contains('if (keepPlayer) {'), '保留播放会话只取决于 keepPlayer 参数');
   check(appState.contains('resetPageResources(keepPlayer: true)'),
       '底部切页保留全部播放形态（不仅小窗）');
   final browser = read('lib/ui/browser_windows_page.dart');
   check(browser.contains('context.read<AppState>().showToast'), '收藏等反馈统一走轻提示');
   // 0.9.0：收藏改回带一个「查看收藏」出口——0.8.0 当时的「不带动作」是为了去重，
   // 但收藏是「做完就找不到」的动作，反而更需要入口。
-  check(browser.contains("actionLabel: '查看收藏'"),
-      '收藏等反馈走轻提示，且带「查看收藏」出口');
+  check(browser.contains("actionLabel: '查看收藏'"), '收藏等反馈走轻提示，且带「查看收藏」出口');
   check(!browser.contains('SnackBar'), '浏览器页不再散落 SnackBar');
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.5+66'), 'pubspec 基础版本为 0.9.5 / code 66');
+  check(pubspec.contains('version: 0.9.6+67'), 'pubspec 基础版本为 0.9.6 / code 67');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -229,7 +228,8 @@ void main() {
   final historyText = read('README.md');
   final newEntry = historyText.indexOf('> v0.8.0 ');
   final prevEntry = historyText.indexOf('> v0.7.10 ');
-  check(newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.8.0 插在 0.7.10 之前');
+  check(
+      newEntry > 0 && prevEntry > newEntry, 'README 版本历史把 0.8.0 插在 0.7.10 之前');
   final historyNumbers = RegExp(r'^> v(\d+\.\d+\.\d+)\b', multiLine: true)
       .allMatches(historyText)
       .map((m) => m.group(1)!)
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.5'"), '设置页版本为 0.9.5');
+  check(settingsFile.contains("appVersion = '0.9.6'"), '设置页版本为 0.9.6');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -272,7 +272,8 @@ void main() {
   check(read('tool/verify_download.dart').contains('package:nerelict/'),
       '主机端验证脚本使用当前包名');
   check(
-      projectFile('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt')
+      projectFile(
+              'android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt')
           .existsSync(),
       'Kotlin 包目录已迁移');
   check(manifest.contains('com.nerelict.nerelict.MainActivity'),
@@ -367,8 +368,9 @@ void main() {
   check(filesTab.contains('去浏览器嗅探'), '文件空状态有引导按钮');
   // 0.8.2：文件页自己挂 PopScope（以前挂 AppState 拦截器是死代码——
   // 系统返回只问栈顶路由，根路由的 PopScope 不参与）
-  check(filesTab.contains('PopScope<Object?>(') &&
-      filesTab.contains('_unwindSubState'),
+  check(
+      filesTab.contains('PopScope<Object?>(') &&
+          filesTab.contains('_unwindSubState'),
       '文件页返回先收筛选（PopScope + 逐层退子状态）');
   // 0.8.0：完整面板抽到 sniff_sheet.dart，两处共用
   final sheet = read('lib/ui/sniff_sheet.dart');
@@ -391,8 +393,8 @@ void main() {
       projectFile('lib/ui/files_tab.dart').existsSync() &&
           !projectFile('lib/ui/downloads_tab.dart').existsSync(),
       '下载页拆分为文件页 + 下载分支');
-  check(filesTab.contains('_view == _FilesView.storage'),
-      '文件页默认全盘视图，下载目录是菜单入口');
+  check(
+      filesTab.contains('_view == _FilesView.storage'), '文件页默认全盘视图，下载目录是菜单入口');
   check(!filesTab.contains('knownPaths'), '不再排除已完成任务引用的文件（修复文件不显示）');
   check(filesTab.contains('DownloadTasksPage'), '顶部菜单可进入下载分支');
   check(!filesTab.contains('cleaning_services_outlined'), '文件页顶部不再放清理扫把');
@@ -405,13 +407,15 @@ void main() {
   final homeView = read('lib/ui/browser_home_view.dart');
   final browserForFiles = read('lib/ui/browser_windows_page.dart');
   // 0.7.4：文件从「常用站点宫格末尾」挪进「常用功能」宫格
-  check(read('lib/services/home_actions.dart')
-          .contains('HomeActionId.files, label: \'文件\'') &&
-      homeView.contains('HomeActionsSection'),
+  check(
+      read('lib/services/home_actions.dart')
+              .contains('HomeActionId.files, label: \'文件\'') &&
+          homeView.contains('HomeActionsSection'),
       '首页常用功能里有「文件」格（文件夹图标在浏览器页的图标表里）');
   // 0.8.0：文件入口在首页「常用功能」里（顶栏 ⋮ 保留了下载 / 历史 / 标签管理）
-  check(browserForFiles.contains('const FilesTab()') &&
-      browserForFiles.contains('HomeActionId.files'),
+  check(
+      browserForFiles.contains('const FilesTab()') &&
+          browserForFiles.contains('HomeActionId.files'),
       '文件页从首页常用功能进');
   check(!mainFile.contains("label: '下载'"), '底部不再保留“下载”入口');
   check(appState.contains('unawaited(refreshLocalFiles())'), '清除任务后重扫文件列表');
@@ -425,51 +429,51 @@ void main() {
   stdout.writeln('=== 19. 稳定性修复 ===');
   final store = read('lib/services/download_store.dart');
   final downloaderDart = read('lib/services/hls_downloader.dart');
-  final converterKt = read(
-      'android/app/src/main/kotlin/com/nerelict/nerelict/Mp4Converter.kt');
+  final converterKt =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/Mp4Converter.kt');
   check(store.contains('_lastSave'), '任务持久化写入串行化');
   check(store.contains('List<DownloadTask>.of(tasks)'), '持久化取任务快照');
   check(store.contains('_tmpSeq'), '临时文件不共用固定名');
   check(appState.contains('_scanSeq'), '文件列表只接受最新一次扫描结果');
   check(appState.contains('_disposed = true'), '销毁后不再刷新列表');
-  check(downloaderDart.contains('!key.isAes128') &&
-      downloaderDart.contains('暂不支持') &&
-      downloaderDart.contains('加密的视频'), '未知加密方式显式报错');
-  check(converterKt.contains('length > scratch.capacity()'),
-      '大样本按需扩容，避免静默丢帧');
-  check(downloaderDart.contains('下载不完整（已收'),
-      '直链下载校验实际字节数');
+  check(
+      downloaderDart.contains('!key.isAes128') &&
+          downloaderDart.contains('暂不支持') &&
+          downloaderDart.contains('加密的视频'),
+      '未知加密方式显式报错');
+  check(converterKt.contains('length > scratch.capacity()'), '大样本按需扩容，避免静默丢帧');
+  check(downloaderDart.contains('下载不完整（已收'), '直链下载校验实际字节数');
 
   stdout.writeln('=== 20. P0 下载正确性 ===');
   final taskModel = read('lib/models/download_task.dart');
   final tasksPage = read('lib/ui/download_tasks_page.dart');
   check(downloaderDart.contains('Uri.parse(url).resolveUri(res.realUri)'),
       '重定向后的相对 Location 解析为绝对 URI');
-  check(downloaderDart.contains('var base = first.uri'),
-      '播放列表基于重定向后地址解析');
+  check(downloaderDart.contains('var base = first.uri'), '播放列表基于重定向后地址解析');
   check(downloaderDart.contains('String _partName(HlsSegment seg)'),
       '分片按 URL 身份命名');
   check(downloaderDart.contains('SHA256Digest()'), '分片身份使用稳定摘要');
-  check(downloaderDart.contains('_writeAtomic(part, data)'),
-      '分片原子落盘');
+  check(downloaderDart.contains('_writeAtomic(part, data)'), '分片原子落盘');
   check(downloaderDart.contains("directHeaders['If-Range'] = validator"),
       '直链续传校验源文件版本');
-  check(downloaderDart.contains('task.isLive = media.isLive'),
-      '直播流标记到任务');
-  check(taskModel.contains("'isLive': isLive") &&
-      taskModel.contains("task.isLive = raw['isLive'] == true"),
+  check(downloaderDart.contains('task.isLive = media.isLive'), '直播流标记到任务');
+  check(
+      taskModel.contains("'isLive': isLive") &&
+          taskModel.contains("task.isLive = raw['isLive'] == true"),
       '直播标记可持久化');
   check(taskModel.contains('bool resumeRequested'), '续传防重入标志');
-  check(appState.contains('task.status = TaskStatus.paused;') &&
-      appState.contains('立刻收敛状态'), '暂停即时反馈状态');
-  check(appState.contains('if (task.resumeRequested) return;'),
-      '继续操作防重入');
+  check(
+      appState.contains('task.status = TaskStatus.paused;') &&
+          appState.contains('立刻收敛状态'),
+      '暂停即时反馈状态');
+  check(appState.contains('if (task.resumeRequested) return;'), '继续操作防重入');
   check(appState.contains('直播流只保存了当前片段'), '直播完成给出明确提示');
   check(tasksPage.contains('直播片段 · 可能不完整'), '任务卡标注直播片段');
-  check(tasksPage.contains('if (task.pauseRequested ||') &&
-      tasksPage.contains('state.resumeTask(task)'), '右滑方向感知暂停请求');
-  check(projectFile('tool/verify_p0.dart').existsSync(),
-      '提供可运行的 P0 行为测试');
+  check(
+      tasksPage.contains('if (task.pauseRequested ||') &&
+          tasksPage.contains('state.resumeTask(task)'),
+      '右滑方向感知暂停请求');
+  check(projectFile('tool/verify_p0.dart').existsSync(), '提供可运行的 P0 行为测试');
 
   stdout.writeln('=== 21. 播放代理与切页播放 ===');
   final proxy = read('lib/services/streaming_proxy.dart');
@@ -484,60 +488,58 @@ void main() {
   check(proxy.contains("scheme != 'http'"), '代理拒绝非 http(s) 回源');
   check(proxy.contains('proxyPathSuffix(path, target)'),
       '代理地址带可推断扩展名，HLS 不被误判为渐进式流');
-  check(proxy.contains("route.startsWith('/hls')"),
-      '代理路由兼容带文件名的路径');
+  check(proxy.contains("route.startsWith('/hls')"), '代理路由兼容带文件名的路径');
   check(rewriter.contains('Utf8Decoder(allowMalformed: true)'),
       '容忍 BOM 与非 UTF-8 playlist');
   check(rewriter.contains('#EXT-X-MEDIA:'), '独立音轨标签被改写');
   check(rewriter.contains('SHA256Digest()'), '缓存摘要与下载分片同源');
   check(appState.contains('resetPageResources(keepPlayer: true)'),
       '切 tab 保留播放会话');
-  check(projectFile('tool/verify_playback.dart').existsSync(),
-      '提供可运行的播放链路行为测试');
+  check(
+      projectFile('tool/verify_playback.dart').existsSync(), '提供可运行的播放链路行为测试');
 
   stdout.writeln('=== 22. P1 稳定性与 0.4.0 版本规则 ===');
   final scanner = read('lib/services/local_media_scanner.dart');
-  check(appState.contains('scanLocalFilesDetailed()'),
-      '目录扫描改用带完整性标记的结果');
-  check(scanner.contains('class LocalFileScanResult') &&
-      scanner.contains('final bool complete'), '扫描结果区分完整与部分');
+  check(appState.contains('scanLocalFilesDetailed()'), '目录扫描改用带完整性标记的结果');
+  check(
+      scanner.contains('class LocalFileScanResult') &&
+          scanner.contains('final bool complete'),
+      '扫描结果区分完整与部分');
   check(scanner.contains('errors++'), '单个条目读取失败会被记录');
-  check(appState.contains('if (!scan.complete)'),
-      '扫描不完整时不覆盖已有列表');
-  check(appState.contains('bool get lastScanIncomplete'),
-      '扫描状态可被界面读取');
-  check(filesTab.contains('s.lastScanIncomplete'),
-      '文件页提示扫描不完整');
-  check(downloaderDart.contains('await sink.addStream('),
-      '直链写入带背压');
+  check(appState.contains('if (!scan.complete)'), '扫描不完整时不覆盖已有列表');
+  check(appState.contains('bool get lastScanIncomplete'), '扫描状态可被界面读取');
+  check(filesTab.contains('s.lastScanIncomplete'), '文件页提示扫描不完整');
+  check(downloaderDart.contains('await sink.addStream('), '直链写入带背压');
   check(!downloaderDart.contains('sink.add(chunk)'), '不再无背压堆积分片');
-  check(downloaderDart.contains('.takeWhile((_) => !canceled())'),
-      '流式写入保留取消语义');
-  check(downloaderDart.contains('cleanupStaleParts(') &&
-      downloaderDart.contains("name.startsWith('ss_')"),
+  check(
+      downloaderDart.contains('.takeWhile((_) => !canceled())'), '流式写入保留取消语义');
+  check(
+      downloaderDart.contains('cleanupStaleParts(') &&
+          downloaderDart.contains("name.startsWith('ss_')"),
       '下载器提供孤儿分片目录清理');
   check(downloaderDart.contains('activeTaskIds.contains(name.substring(3))'),
       '清理时保留活跃任务分片');
-  check(appState.contains('Future<({int dirs, int bytes})> cleanupStaleParts()'),
+  check(
+      appState.contains('Future<({int dirs, int bytes})> cleanupStaleParts()'),
       '状态层暴露清理入口');
-  check(appState.contains('unawaited(cleanupStaleParts());') &&
-      tasksPage.contains("'清理残留临时分片'"),
+  check(
+      appState.contains('unawaited(cleanupStaleParts());') &&
+          tasksPage.contains("'清理残留临时分片'"),
       '启动自动清理 + 下载页手动清理入口');
-  check(tasksPage.contains('Icons.cleaning_services_outlined'),
-      '清除已完成的扫把图标保留');
-  check(appState.contains(
+  check(tasksPage.contains('Icons.cleaning_services_outlined'), '清除已完成的扫把图标保留');
+  check(
+      appState.contains(
           'for (final task in _tasks.where((t) => t.status.isFinished))'),
       '清除已完成任务时逐个标记为脱离');
   check(appState.contains('if (task.detached || !canStartConversion'),
       '转换入口拒绝已脱离任务');
   check('if (task.detached) return;'.allMatches(appState).length >= 8,
       '转换 / 导出 / 完成链路各 await 点都有脱离守卫');
-  check(projectFile('tool/verify_p1.dart').existsSync(),
-      '提供可运行的 P1 行为测试');
+  check(projectFile('tool/verify_p1.dart').existsSync(), '提供可运行的 P1 行为测试');
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 65;
+  const int publishedVersionCode = 66;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -548,17 +550,18 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.5', '当前展示版本为 0.9.5');
+  check(semver == '0.9.6', '当前展示版本为 0.9.6');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
-  check(settingsText.contains("appVersion = '$semver'"),
-      '设置页版本与 pubspec 三段版本一致');
+  check(
+      settingsText.contains("appVersion = '$semver'"), '设置页版本与 pubspec 三段版本一致');
   check(readmeText.contains('v$semver'), 'README 版本历史含 v$semver');
-  check(gradleText.contains('versionCode = flutter.versionCode') &&
+  check(
+      gradleText.contains('versionCode = flutter.versionCode') &&
           gradleText.contains('versionName = flutter.versionName'),
       'Gradle 版本号统一由 pubspec 派生');
-  check(!RegExp(r'versionName\s*=\s*"').hasMatch(gradleText),
-      'Gradle 未硬编码展示版本');
+  check(
+      !RegExp(r'versionName\s*=\s*"').hasMatch(gradleText), 'Gradle 未硬编码展示版本');
 
   // MA8N 代号只允许以「迁移旧键」的形式残留，其余一律视为回归
   const legacyBrandKeys = <String>{
@@ -568,8 +571,12 @@ void main() {
     'ma8_player_media',
   };
   final brandSources = <File>[
-    ...Directory(joinPath(projectRoot, 'lib')).listSync(recursive: true).whereType<File>(),
-    ...Directory(joinPath(projectRoot, 'tool')).listSync(recursive: true).whereType<File>(),
+    ...Directory(joinPath(projectRoot, 'lib'))
+        .listSync(recursive: true)
+        .whereType<File>(),
+    ...Directory(joinPath(projectRoot, 'tool'))
+        .listSync(recursive: true)
+        .whereType<File>(),
     ...Directory(joinPath(projectRoot, 'android/app/src/main'))
         .listSync(recursive: true)
         .whereType<File>(),
@@ -599,27 +606,38 @@ void main() {
       '源码与文档已统一为 Nerelict（残留 ${brandResidue.take(3).join(' / ')}）');
   final favoritesText = read('lib/services/favorites.dart');
   final memoryText = read('lib/services/playback_memory.dart');
-  check(favoritesText.contains('kLegacyStorageKey') &&
+  check(
+      favoritesText.contains('kLegacyStorageKey') &&
           favoritesText.contains('_migrate(prefs)'),
       '收藏键换名带一次性迁移，不丢历史收藏');
-  check(memoryText.contains('kLegacyStorageKey') &&
+  check(
+      memoryText.contains('kLegacyStorageKey') &&
           memoryText.contains('_migrate(prefs)'),
       '续播记忆键换名带一次性迁移');
-  check(read('android/app/src/main/kotlin/com/nerelict/nerelict/PlayerPlatform.kt')
+  check(
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/PlayerPlatform.kt')
           .contains('deleteNotificationChannel(LEGACY_CHANNEL_ID)'),
       '旧通知渠道会被主动删除，不残留孤儿渠道');
 
   const res = 'android/app/src/main/res/';
-  check(projectFile('${res}mipmap-anydpi-v26/ic_launcher.xml').existsSync() &&
-          projectFile('${res}mipmap-anydpi-v26/ic_launcher_round.xml').existsSync(),
+  check(
+      projectFile('${res}mipmap-anydpi-v26/ic_launcher.xml').existsSync() &&
+          projectFile('${res}mipmap-anydpi-v26/ic_launcher_round.xml')
+              .existsSync(),
       '提供 Android 12+ 自适应图标');
   check(projectFile('${res}drawable/ic_launcher_foreground.xml').existsSync(),
       '自适应图标前景为矢量资源');
-  check(read('android/app/src/main/AndroidManifest.xml')
-      .contains('android:roundIcon'), '清单声明圆形图标');
+  check(
+      read('android/app/src/main/AndroidManifest.xml')
+          .contains('android:roundIcon'),
+      '清单声明圆形图标');
   var iconsOk = true;
   for (final dpi in const <String>[
-    'mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi'
+    'mdpi',
+    'hdpi',
+    'xhdpi',
+    'xxhdpi',
+    'xxxhdpi'
   ]) {
     final f = projectFile('${res}mipmap-$dpi/ic_launcher.png');
     if (!f.existsSync() || f.lengthSync() < 1500) iconsOk = false;
@@ -627,21 +645,23 @@ void main() {
   check(iconsOk, '五档密度图标均已替换默认 Flutter 图标');
 
   final proxyText = read('lib/services/streaming_proxy.dart');
-  check(proxyText.contains('Future<int> cacheSizeBytes()') &&
+  check(
+      proxyText.contains('Future<int> cacheSizeBytes()') &&
           proxyText.contains('Future<int> clearCache()'),
       '播放代理提供占用统计与清理');
-  check(proxyText.contains('set maxCacheBytes') &&
+  check(
+      proxyText.contains('set maxCacheBytes') &&
           proxyText.contains('total > _maxCacheBytes'),
       '缓存上限可配置且裁剪按生效值执行');
   check(proxyText.contains("kLegacyCacheDirName = 'ma8_play_cache'"),
       '旧缓存目录换名后有清理入口');
   final settingsStateText = read('lib/state/settings_state.dart');
-  check(settingsStateText.contains('kCacheLimitOptionsMb') &&
+  check(
+      settingsStateText.contains('kCacheLimitOptionsMb') &&
           settingsStateText.contains('setPlayerCacheLimitMb'),
       '设置层持久化缓存上限档位');
   check(settingsText.contains('_PlaybackCacheTile'), '设置页展示缓存占用与清理');
-  check(projectFile('tool/smoke_device.dart').existsSync(),
-      '提供可独立运行的真机冒烟脚本');
+  check(projectFile('tool/smoke_device.dart').existsSync(), '提供可独立运行的真机冒烟脚本');
 
   stdout.writeln('=== 24. 0.4.2 选流、Cookie 鉴权与分片时序 ===');
   final parserText = read('lib/services/hls_parser.dart');
@@ -661,10 +681,8 @@ void main() {
       downloaderText.contains('task.variantNote = audio == null') &&
           downloaderText.contains('会与画面合并成一个 MP4'),
       '音轨独立时留下可见说明，而不是静默降级或直接失败');
-  check(downloaderText.contains('range: seg.hasRange'),
-      '字节区间分片按 Range 请求');
-  check(downloaderText.contains('字节区间不符'),
-      '服务端忽略 Range 时报错，而不是把全量写进分片');
+  check(downloaderText.contains('range: seg.hasRange'), '字节区间分片按 Range 请求');
+  check(downloaderText.contains('字节区间不符'), '服务端忽略 Range 时报错，而不是把全量写进分片');
   check(downloaderText.contains('task.discontinuities = media.discontinuities'),
       '断点数记录到任务上');
   check(downloaderText.contains('resolveCookie'), '下载器支持注入 Cookie 解析');
@@ -675,41 +693,43 @@ void main() {
       'Cookie 走独立平台通道');
   check(cookieStoreText.contains('Duration(seconds: 90)'),
       'Cookie 缓存有短有效期，跟得上签名刷新');
-  check(!cookieStoreText.contains('logD') &&
-          !cookieStoreText.contains('print('),
+  check(
+      !cookieStoreText.contains('logD') && !cookieStoreText.contains('print('),
       'Cookie 不写入日志');
 
-  final activityText = read(
-      'android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
-  check(activityText.contains('COOKIE_CHANNEL') &&
+  final activityText =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
+  check(
+      activityText.contains('COOKIE_CHANNEL') &&
           activityText.contains('CookieManager.getInstance()'),
       '原生侧从 WebView 的 CookieManager 读取登录态');
 
   final taskModelText = read('lib/models/download_task.dart');
-  check(taskModelText.contains("'variantKey': variantKey") &&
+  check(
+      taskModelText.contains("'variantKey': variantKey") &&
           taskModelText.contains("'variantNote': variantNote") &&
           taskModelText.contains("'discontinuities': discontinuities"),
       '选流结果与断点信息随任务持久化');
   // 0.4.4 起任务模型会持久化 Authorization / X-*；Cookie 仍由 CookieStore
   // 按站点实时取，磁盘上不留副本，这里断言的是「没有 Cookie 字段」而不是
   // 「源码里不能出现 cookie 这个词」（注释里需要解释为什么排除它）。
-  check(!taskModelText.contains("'Cookie'") &&
+  check(
+      !taskModelText.contains("'Cookie'") &&
           !taskModelText.contains("'cookie'"),
       'Cookie 不作为字段写入任务模型（不落盘）');
 
-  check(projectFile('lib/ui/variant_picker.dart').existsSync(),
-      '提供下载前选流面板');
+  check(projectFile('lib/ui/variant_picker.dart').existsSync(), '提供下载前选流面板');
   check(read('lib/ui/variant_picker.dart').contains('音轨独立'),
       '选流面板把音轨独立的档位标注为不可选');
-  check(projectFile('tool/verify_v042.dart').existsSync(),
-      '提供 0.4.2 行为测试');
+  check(projectFile('tool/verify_v042.dart').existsSync(), '提供 0.4.2 行为测试');
 
   stdout.writeln('=== 25. 点击捕获（浮层播放）===');
   final clickJsText = read('lib/services/click_sniff_js.dart');
   final clickModelText = read('lib/models/sniffed_media.dart');
   final aggregatorText = read('lib/services/resource_aggregator.dart');
   final browserText = read('lib/ui/browser_windows_page.dart');
-  check(clickJsText.contains("addEventListener('pointerdown'") &&
+  check(
+      clickJsText.contains("addEventListener('pointerdown'") &&
           clickJsText.contains('capture: true, passive: true'),
       '点击在捕获阶段被动记录，不干扰页面交互');
   // 全脚本只允许三处阻止默认行为，且都属于「必须由我们接管」的场景：
@@ -719,77 +739,89 @@ void main() {
   // 3. `target="_blank"` 的链接：WebView 侧没有 onCreateWindow，
   //    由 App 开新窗口（0.6.0 之前是降级成同页跳转）。
   // 除这三处之外，任何新增的 preventDefault 都视为回归。
-  check(clickJsText.split('preventDefault(').length - 1 == 3 &&
+  check(
+      clickJsText.split('preventDefault(').length - 1 == 3 &&
           clickJsText.contains('blockClickUntil') &&
           clickJsText.contains("closest('a[href]')"),
       '遮挡层 / 附件 / target=_blank 三处接管才阻止默认行为');
-  check(clickJsText.contains('MutationObserver') &&
+  check(
+      clickJsText.contains('MutationObserver') &&
           clickJsText.contains('ATTR_MS = 8000'),
       '点击后新插入的播放器在 8 秒归因窗口内被抓到');
-  check(clickJsText.contains('OVERLAY_MIN = 50') &&
+  check(
+      clickJsText.contains('OVERLAY_MIN = 50') &&
           clickModelText.contains('kOverlayThreshold = 50'),
       '浮层阈值在脚本与模型两侧一致');
-  check(clickModelText.contains('class ClickAttribution') &&
+  check(
+      clickModelText.contains('class ClickAttribution') &&
           clickModelText.contains('bool get overlayPlay'),
       '资源项带上点击归因与浮层判定');
-  check(aggregatorText.contains('ClickAttribution? attribution') &&
+  check(
+      aggregatorText.contains('ClickAttribution? attribution') &&
           aggregatorText.contains('noteAttribution'),
       '聚合层支持把点击归因并到已有资源项');
-  check(read('lib/services/browser_session.dart').contains("'ClickChannel'") &&
+  check(
+      read('lib/services/browser_session.dart').contains("'ClickChannel'") &&
           read('lib/services/browser_session.dart').contains('kClickSniffJs'),
       '点击捕获通道与脚本已接入 BrowserSession（主界面与多窗口共用）');
-  check(read('lib/ui/sniff_sheet.dart').contains('浮层捕获') &&
-      browserText.contains('ClickEventType'),
+  check(
+      read('lib/ui/sniff_sheet.dart').contains('浮层捕获') &&
+          browserText.contains('ClickEventType'),
       '资源面板可按浮层筛选');
-  check(read('lib/state/settings_state.dart')
+  check(
+      read('lib/state/settings_state.dart')
           .contains("_kClickCapture = 'click_capture'"),
       '点击捕获开关可持久化');
-  check(projectFile('tool/verify_click_sniff.dart').existsSync(),
-      '提供点击捕获行为测试');
+  check(projectFile('tool/verify_click_sniff.dart').existsSync(), '提供点击捕获行为测试');
 
   stdout.writeln('=== 26. 广告识别、跳转兜底与播放器健壮性 ===');
   final adFilterText = read('lib/services/ad_filter.dart');
-  check(adFilterText.contains("'doubleclick.net'") &&
+  check(
+      adFilterText.contains("'doubleclick.net'") &&
           adFilterText.contains('highConfidence'),
       '已知广告网络给出高置信判定');
-  check(adFilterText.contains("'preroll'") && adFilterText.contains('_adSegments'),
+  check(
+      adFilterText.contains("'preroll'") &&
+          adFilterText.contains('_adSegments'),
       '广告路径按整段匹配，而不是子串');
   check(!adFilterText.contains('contains(segment)'),
       '没有退化成子串包含判断（会误伤 download / shadow）');
 
   final aggregatorAd = read('lib/services/resource_aggregator.dart');
-  check(aggregatorAd.contains('AdFilter.inspect(url)') &&
+  check(
+      aggregatorAd.contains('AdFilter.inspect(url)') &&
           aggregatorAd.contains('markSuspectAd'),
       '聚合时给广告项打标记');
   check(aggregatorAd.contains('orderForDisplay'), '提供真实项在前、广告沉底的展示排序');
   check(read('lib/services/sniff_store.dart').contains('orderForDisplay('),
       '嗅探列表使用统一排序（在每窗口的 SniffStore 里）');
 
-  check(read('lib/ui/sniff_sheet.dart').contains('AdFilter') ||
-      browserText.contains('AdFilter.isAdUrl'),
+  check(
+      read('lib/ui/sniff_sheet.dart').contains('AdFilter') ||
+          browserText.contains('AdFilter.isAdUrl'),
       '自动接管跳过广告媒体并提示一次');
-  check(browserText.contains('_handleAdNavigation') &&
+  check(
+      browserText.contains('_handleAdNavigation') &&
           browserText.contains('goBack()'),
       '点击后跳到高置信广告页会自动回退');
-  check(browserText.contains('_autoSkippedAd'),
-      '同一次广告跳转只回退一次，避免死循环');
-  check(read('lib/ui/sniff_sheet.dart').contains("'疑似广告'") &&
-      read('lib/ui/sniff_sheet.dart').contains('_showAds'),
+  check(browserText.contains('_autoSkippedAd'), '同一次广告跳转只回退一次，避免死循环');
+  check(
+      read('lib/ui/sniff_sheet.dart').contains("'疑似广告'") &&
+          read('lib/ui/sniff_sheet.dart').contains('_showAds'),
       '面板提供疑似广告筛选，默认折叠');
-  check(browserText.contains('isHighConfidenceAd'),
-      '只有高置信广告页才自动回退');
+  check(browserText.contains('isHighConfidenceAd'), '只有高置信广告页才自动回退');
 
   final playerText = read('lib/ui/player_page.dart');
   check(playerText.contains('播放中断') && playerText.contains('core.error'),
       '运行期播放错误可见，不再是黑屏');
   // 0.9.5：重试入口带 retryProxy，用户可重新尝试代理
-  check(playerText.contains('Future<void> _retry({bool retryProxy = false})') &&
-          playerText.contains("'重试'"),
+  check(
+      playerText.contains('Future<void> _retry({bool retryProxy = false})') &&
+          playerText.contains('PlayerErrorCard(') &&
+          read('lib/ui/player_error_view.dart').contains("'重试'"),
       '播放错误提供重试入口');
-  check(playerText.contains('_tick?.cancel()'),
-      '重试前收掉旧定时器，避免重复计费');
-  check(projectFile('tool/verify_ad_filter.dart').existsSync(),
-      '提供广告识别行为测试');
+  check(playerText.contains('_tick?.cancel()'), '重试前收掉旧定时器，避免重复计费');
+  check(projectFile('tool/verify_ad_filter.dart').existsSync(), '提供广告识别行为测试');
   check(projectFile('docs/SPECS/v0.4.2-ad-adaptation.md').existsSync(),
       '提供广告适配的判断规则与边界说明');
 
@@ -809,32 +841,37 @@ void main() {
     check(guardText.contains('w.$fn = function'), '播放期接管 window.$fn');
     check(guardText.contains('w.$fn = o.$fn'), '关闭播放器还原 window.$fn');
   }
-  check(browserText.contains('_syncPopupGuard') &&
+  check(
+      browserText.contains('_syncPopupGuard') &&
           browserText.contains('kPlaybackGuardRestoreJs'),
       '播放结束立即还原网页弹窗出口');
-  check(read('lib/state/settings_state.dart')
+  check(
+      read('lib/state/settings_state.dart')
           .contains("'player_block_page_popups'"),
       '弹窗拦截有独立开关');
-  check(projectFile('tool/verify_player_touch.dart').existsSync(),
-      '提供播放器触控行为测试');
+  check(
+      projectFile('tool/verify_player_touch.dart').existsSync(), '提供播放器触控行为测试');
 
   stdout.writeln('=== 28. 遮挡层防护、错误文案与胶囊尺寸 ===');
-  check(clickJsText.contains('looksLikeAdLayer') &&
+  check(
+      clickJsText.contains('looksLikeAdLayer') &&
           clickJsText.contains("alphaOf(st.backgroundColor) > 0.35"),
       '遮挡层判定保守：不透明遮罩不处理');
-  check(clickJsText.contains("setProperty('pointer-events', 'none', 'important')"),
+  check(
+      clickJsText
+          .contains("setProperty('pointer-events', 'none', 'important')"),
       '只关指针事件，不删节点');
   check(clickJsText.contains("Date.now() - shell.tapAt < 1500"),
       '点击后 1.5 秒内拒绝 window.open');
-  check(clickJsText.contains('window.__ssClearLayers'),
-      '提供手动清理遮挡层入口');
-  check(read('lib/services/click_sniff.dart').contains('shield'),
-      'shield 事件可解析');
+  check(clickJsText.contains('window.__ssClearLayers'), '提供手动清理遮挡层入口');
+  check(
+      read('lib/services/click_sniff.dart').contains('shield'), 'shield 事件可解析');
   check(read('lib/services/click_sniff_js.dart').contains('kClickSniffScanJs'),
       '手动清理遮挡层能力在脚本侧（scan 脚本）');
   check(read('lib/services/playback_error.dart').contains('视频源打不开'),
       '原始播放错误翻译成人话');
-  check(playerTouchText.contains('const double kChipWidth = 50') &&
+  check(
+      playerTouchText.contains('const double kChipWidth = 50') &&
           playerTouchText.contains('FontFeature.tabularFigures()'),
       '倍速等四个胶囊等宽、数字不跳动');
   check(projectFile('tool/verify_ad_shield.dart').existsSync(),
@@ -848,21 +885,23 @@ void main() {
       '合并时 init 变化就重写');
   check(dl29.contains('暂不支持下载 DASH'), '.mpd 下载被明确拒绝');
   final sp29 = read('lib/services/streaming_proxy.dart');
-  check(sp29.contains('playbackUrlForSegments') &&
-          sp29.contains("route.startsWith('/local')"),
+  check(
+      sp29.contains('playbackUrlForSegments') &&
+          sp29.contains("request.uri.path.startsWith('/local')"),
       '分片组可合成播放列表边下边播');
   final sn29 = read('lib/services/sniffer_js.dart');
   check(sn29.contains('scanBody') && sn29.contains('res.clone()'),
       '从响应体里抓媒体地址（POST/JSON 站点）');
-  check(projectFile('tool/verify_v043.dart').existsSync(),
-      '提供 0.4.3 行为测试');
+  check(projectFile('tool/verify_v043.dart').existsSync(), '提供 0.4.3 行为测试');
   check(projectFile('docs/SPECS/v0.4.3-unsniffable-catalog.md').existsSync(),
       '提供无法嗅探场景与适配方案文档');
 
   stdout.writeln('=== 30. 0.4.4 请求头透传 ===');
   final hp30 = read('lib/services/header_policy.dart');
   check(hp30.contains('class HeaderPolicy'), '存在请求头策略模块');
-  check(hp30.contains('authorization|x-') && hp30.contains('cookie|set-cookie|host'),
+  check(
+      hp30.contains('authorization|x-') &&
+          hp30.contains('cookie|set-cookie|host'),
       '放行鉴权头、排除链路自管头');
   check(hp30.contains('kMaxValueLength') && hp30.contains(r"contains('\n')"),
       '超长与换行头值被拒绝（防头注入）');
@@ -871,11 +910,12 @@ void main() {
   check(sp30.contains('_registerHeaders') && sp30.contains('_headersByToken'),
       '代理用内存表登记鉴权头，URL 不带头值');
   check(sp30.contains(r"'&h=$h'"), '代理地址只携带令牌');
-  check(sp30.contains('Headers: headerToken') ||
-          sp30.contains('h: headerToken'),
+  check(
+      sp30.contains('Headers: headerToken') || sp30.contains('h: headerToken'),
       '分片沿用同一令牌');
   final sn30 = read('lib/services/sniffer_js.dart');
-  check(sn30.contains('setRequestHeader') &&
+  check(
+      sn30.contains('setRequestHeader') &&
           sn30.contains('XMLHttpRequest.prototype.send'),
       '嗅探脚本采集 XHR 请求头');
   check(sn30.contains('headersToList(init && init.headers'),
@@ -885,15 +925,12 @@ void main() {
   check(dt30.contains('requestHeaders') && dt30.contains("'headers'"),
       '下载任务可持久化鉴权头并随磁盘恢复');
   final pr30 = read('lib/models/player_request.dart');
-  check(pr30.contains('Map<String, String> headers'),
-      '播放请求携带鉴权头');
-  check(projectFile('tool/verify_v044.dart').existsSync(),
-      '提供 0.4.4 行为测试');
+  check(pr30.contains('Map<String, String> headers'), '播放请求携带鉴权头');
+  check(projectFile('tool/verify_v044.dart').existsSync(), '提供 0.4.4 行为测试');
 
   stdout.writeln('=== 31. 嗅探提示不刷屏 ===');
   final browser31 = read('lib/ui/browser_windows_page.dart');
-  check(!browser31.contains('播放器在跨域页面内'),
-      '跨域播放器不再每点一次就弹提示');
+  check(!browser31.contains('播放器在跨域页面内'), '跨域播放器不再每点一次就弹提示');
   // 0.8.3：面板改读传入的 store（`store.hints`），不再读全局活动 store
   check(read('lib/ui/sniff_sheet.dart').contains('store.hints'),
       '跨域播放器仍记进候选，⚡ 面板仍可打开');
@@ -904,13 +941,14 @@ void main() {
   // 装机的包和对外发布的包就不是同一份产物，还会因为签名冲突被逼着卸载清数据。
   stdout.writeln('=== 32. 真机验证只装正式签名包 ===');
   final agents32 = read('../AGENTS.md');
-  check(readmeText.contains('adb install -r') &&
+  check(
+      readmeText.contains('adb install -r') &&
           readmeText.contains('不要') &&
           readmeText.contains('debug 签名'),
       'README 说明真机装正式签名包、不再回退 debug 签名');
-  check(agents32.contains('真机验证一律安装正式签名包'),
-      'AGENTS.md 固化「真机验证装正式签名包」');
-  check(agents32.contains('INSTALL_FAILED_UPDATE_INCOMPATIBLE') ||
+  check(agents32.contains('真机验证一律安装正式签名包'), 'AGENTS.md 固化「真机验证装正式签名包」');
+  check(
+      agents32.contains('INSTALL_FAILED_UPDATE_INCOMPATIBLE') ||
           agents32.contains('不能互相覆盖'),
       'AGENTS.md 记录两套签名不能互相覆盖');
 
@@ -920,13 +958,14 @@ void main() {
   final click33 = read('lib/services/click_sniff_js.dart');
   check(click33.contains("querySelector('form,input,select,textarea,dialog,'"),
       '含表单控件的层不判广告遮挡层');
-  check(click33.contains('[aria-modal="true"]'),
-      '对话框语义（aria-modal）同样豁免');
+  check(click33.contains('[aria-modal="true"]'), '对话框语义（aria-modal）同样豁免');
   check(click33.contains('wasKilled') && click33.contains('killedLayers'),
       '命中的层记入列表，不再向父层扩散');
   check(click33.contains('anyPlaying') && click33.contains('tapInPlayer'),
       'window.open 只在播放中或点在视频容器时拦');
-  check(!click33.contains('if (Date.now() - shell.tapAt < 1500) {\n          shell.popups++;'),
+  check(
+      !click33.contains(
+          'if (Date.now() - shell.tapAt < 1500) {\n          shell.popups++;'),
       '不再「点击后 1.5 秒内一律拒绝 window.open」');
   check(!click33.contains('location.href = target'),
       '不再用同页跳转降级（0.6.0 改成通知 App 开新窗口）');
@@ -935,30 +974,33 @@ void main() {
   check(click33.contains("post({ t: 'attach'"),
       '附件直链 post attach，进下载任务而不是在窗口里打开');
   final browser33 = read('lib/ui/browser_windows_page.dart');
-  check(browser33.contains('_openDeepLink') && browser33.contains('_loginSchemes'),
+  check(
+      browser33.contains('_openDeepLink') &&
+          browser33.contains('_loginSchemes'),
       '自定义 scheme 深链交给系统处理');
   check(browser33.contains('unawaited(_openDeepLink'), '导航拦截里异步转交深链');
-  check(read('lib/services/open_external.dart').contains('com.nerelict/external'),
+  check(
+      read('lib/services/open_external.dart').contains('com.nerelict/external'),
       '深链通道名与原生一致');
-  final activity33 = read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
-  check(activity33.contains('EXTERNAL_CHANNEL = "com.nerelict/external"') &&
+  final activity33 =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
+  check(
+      activity33.contains('EXTERNAL_CHANNEL = "com.nerelict/external"') &&
           activity33.contains('Intent.ACTION_VIEW'),
       '原生侧用 ACTION_VIEW 打开深链');
-  check(projectFile('tool/click_js_test.js').existsSync(),
-      '提供点击脚本的 Node 行为验证');
+  check(projectFile('tool/click_js_test.js').existsSync(), '提供点击脚本的 Node 行为验证');
 
   // 文件页：分类宫格 + 最近播放 + 单列行，视频不做独立页面。
   // 数据层的规则单独由 verify_media_meta.dart 跑，这里锁「结构没被改回去」。
   stdout.writeln('=== 35. 文件页与媒体元数据 ===');
   final kinds35 = read('lib/services/file_kinds.dart');
-  check(kinds35.contains('ebook') && kinds35.contains('apk'),
-      '类型细分出电子书与安装包');
-  check(kinds35.contains("'.m3u8': LocalFileKind.video"),
-      '.m3u8 归入视频（可播放）');
+  check(kinds35.contains('ebook') && kinds35.contains('apk'), '类型细分出电子书与安装包');
+  check(kinds35.contains("'.m3u8': LocalFileKind.video"), '.m3u8 归入视频（可播放）');
   check(kinds35.contains('kPlaylistExts') && kinds35.contains('isPlaylistName'),
       '清单文件单独识别');
   final meta35 = read('lib/services/media_meta.dart');
-  check(meta35.contains('parsePlaylistText') && meta35.contains('formatDuration'),
+  check(
+      meta35.contains('parsePlaylistText') && meta35.contains('formatDuration'),
       '清单解析与时长格式化在纯 Dart 层');
   check(meta35.contains("startsWith('#EXTM3U')"),
       '首个非空行必须是 #EXTM3U（防盗链的 HTML 不会被当成清单）');
@@ -970,7 +1012,8 @@ void main() {
   check(probe35.contains('_maxSegmentChecks'), '清单分片核对有上限，不阻塞 UI');
   final activity35 =
       read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
-  check(activity35.contains('MEDIA_CHANNEL = "com.nerelict/media"') &&
+  check(
+      activity35.contains('MEDIA_CHANNEL = "com.nerelict/media"') &&
           activity35.contains('MediaMetadataRetriever'),
       '原生用 MediaMetadataRetriever 读时长与分辨率');
   final files35 = read('lib/ui/files_tab.dart');
@@ -983,8 +1026,7 @@ void main() {
       '长按进多选、底部批量操作条');
   check(files35.contains('_showRowMenu') && files35.contains('_FileRow'),
       '行尾 ⋮ 菜单承载重命名/删除/信息');
-  check(files35.contains('MediaProbe.instance.probe('),
-      '行内元数据懒加载');
+  check(files35.contains('MediaProbe.instance.probe('), '行内元数据懒加载');
   check(!files35.contains('PlayerPage'), '视频不另开页面，直接走 Nerelict 播放器');
   check(projectFile('tool/verify_media_meta.dart').existsSync(),
       '提供文件页数据层的纯 Dart 断言');
@@ -993,8 +1035,8 @@ void main() {
   stdout.writeln('=== 36. 删除可撤销 ===');
   final trash36 = read('lib/services/file_trash.dart');
   check(trash36.contains("dirName = '.trash'"), '回收站目录是 .trash（扫描会跳过）');
-  check(trash36.contains('keepFor') && trash36.contains('days: 7'),
-      '回收站保留 7 天');
+  check(
+      trash36.contains('keepFor') && trash36.contains('days: 7'), '回收站保留 7 天');
   check(trash36.contains('moveToTrash') && trash36.contains('restore('),
       '支持移入与还原');
   check(trash36.contains('_恢复_'), '同名文件还原时不覆盖，改名留痕');
@@ -1002,8 +1044,8 @@ void main() {
   check(state36.contains('FileTrash.moveToTrash('), '删除走回收站');
   check(state36.contains('return trashed'), '删除返回回收站路径供撤销');
   check(state36.contains('restoreFromTrash'), '提供撤销还原入口');
-  check(state36.contains('FileManager.delete(path)'),
-      '回收站搬不动时退回硬删，不让「删除」点了没反应');
+  check(
+      state36.contains('FileManager.delete(path)'), '回收站搬不动时退回硬删，不让「删除」点了没反应');
   check(state36.contains('purgeExpired'), '过期回收站会被清理');
   final files36 = read('lib/ui/files_tab.dart');
   check(files36.contains("label: '撤销'"), '删除后给一次撤销机会');
@@ -1012,34 +1054,39 @@ void main() {
   // 浏览整个内部存储：Android 11+ 只能靠「所有文件访问权限」，且必须用户手动开。
   stdout.writeln('=== 37. 全盘浏览（所有文件访问权限） ===');
   final manifest37 = read('android/app/src/main/AndroidManifest.xml');
-  check(manifest37.contains('MANAGE_EXTERNAL_STORAGE'),
-      '声明所有文件访问权限');
+  check(manifest37.contains('MANAGE_EXTERNAL_STORAGE'), '声明所有文件访问权限');
   final activity37 =
       read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
   check(activity37.contains('isExternalStorageManager'),
       '原生按 isExternalStorageManager 判断授权');
-  check(activity37.contains('ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION') &&
+  check(
+      activity37.contains('ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION') &&
           activity37.contains('ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION'),
       '跳转到授权页，并对缺失该页的 ROM 兜底');
-  check(activity37.contains('getExternalStorageDirectory'),
-      '能给出内部存储根路径');
+  check(activity37.contains('getExternalStorageDirectory'), '能给出内部存储根路径');
   final access37 = read('lib/services/storage_access.dart');
-  check(access37.contains('hasAllFilesAccess') && access37.contains('openSettings'),
+  check(
+      access37.contains('hasAllFilesAccess') &&
+          access37.contains('openSettings'),
       'Dart 侧封装检查与跳转');
   final scanner37 = read('lib/services/local_media_scanner.dart');
-  check(scanner37.contains('scanDirectory(') && scanner37.contains('includeDirs'),
+  check(
+      scanner37.contains('scanDirectory(') && scanner37.contains('includeDirs'),
       '扫描支持任意目录与目录条目');
   check(scanner37.contains('isDir'), '目录是单独的条目类型');
   final files37 = read('lib/ui/files_tab.dart');
-  check(files37.contains('_switchToStorage') && files37.contains('_switchToDownloads'),
+  check(
+      files37.contains('_switchToStorage') &&
+          files37.contains('_switchToDownloads'),
       '全盘视图与下载目录视图之间可切换');
   check(files37.contains('FileIndex') && files37.contains('_ensureIndex'),
       '全盘视图走常驻索引，切页不再重扫');
   check(files37.contains('_AccessCard') && files37.contains('_requestAccess'),
       '未授权时给出引导卡');
-  check(files37.contains('didChangeAppLifecycleState'),
-      '回到前台重新检查授权（系统设置里开完即生效）');
-  check(files37.contains('_manageFiles') &&
+  check(
+      files37.contains('didChangeAppLifecycleState'), '回到前台重新检查授权（系统设置里开完即生效）');
+  check(
+      files37.contains('_manageFiles') &&
           files37.contains('onMoved: _applyMoved'),
       '全盘视图的重命名与删除走统一管理面板，并把结果就地回写列表');
   check(files37.contains('_StorageNoiseBanner') == false,
@@ -1056,10 +1103,10 @@ void main() {
   // 0.7.0 起文件 / 设置是路由，子状态退完后由页面自己 pop 回浏览器。
   final main37 = read('lib/main.dart');
   final backIdx = main37.indexOf('await state.handleBack()');
-  check(backIdx > 0 && !main37.contains('setTab'),
-      '返回键先问页面状态；没有底部导航可切');
+  check(backIdx > 0 && !main37.contains('setTab'), '返回键先问页面状态；没有底部导航可切');
   // 0.8.2：文件页自挂 PopScope，退完子状态自动放行（不再手工 pop）
-  check(files37.contains('PopScope<Object?>(') &&
+  check(
+      files37.contains('PopScope<Object?>(') &&
           files37.contains('canPop: _canLeaveFiles'),
       '文件页子状态退完后自动放行回浏览器（canPop 表达）');
 
@@ -1067,7 +1114,9 @@ void main() {
   final scanner39 = read('lib/services/storage_scanner.dart');
   check(scanner39.contains('extraRoots'), '全盘扫描支持额外根（应用下载目录在 Android/ 下）');
   check(scanner39.contains('ctx.seen'), '主根与额外根重叠时按路径去重');
-  check(scanner39.contains('onChunk') && scanner39.contains('kScanChunkIntervalMs'),
+  check(
+      scanner39.contains('onChunk') &&
+          scanner39.contains('kScanChunkIntervalMs'),
       '扫描过程中按节流推送增量结果');
   check(scanner39.contains('depth: 1, includeNoise: includeNoise);'),
       '额外根从 depth 1 起算，不被 .nomedia 规则误杀');
@@ -1082,8 +1131,7 @@ void main() {
   check(files37.contains('if (scanning && files.isNotEmpty)'),
       '有缓存时只显示细进度条，不整屏转圈');
   check(!files37.contains('_storageScanning'), '页面不再自己持有扫描状态');
-  check(files37.contains("_app.addListener(_onAppNotify)"),
-      '切回文件页时才按需触发刷新');
+  check(files37.contains("_app.addListener(_onAppNotify)"), '切回文件页时才按需触发刷新');
   final viewer39 = read('lib/ui/image_viewer_page.dart');
   check(viewer39.contains('PageView') && viewer39.contains('InteractiveViewer'),
       '图片可左右翻页与双指缩放');
@@ -1097,14 +1145,14 @@ void main() {
   check(state39.contains('filesChanged: true'), '下载完成 / 改名 / 删除后把索引置脏');
   check(state39.contains('refreshLocalFiles({bool filesChanged = false})'),
       '单纯切视图不置脏，避免「每次切页都重扫」');
-  check(projectFile('tool/verify_files.dart').existsSync(),
-      '提供可运行的索引行为测试');
+  check(projectFile('tool/verify_files.dart').existsSync(), '提供可运行的索引行为测试');
 
   // 通行证是 HttpOnly，只能让 WebView 自己发一次请求，读它的真实出站头。
   stdout.writeln('=== 38. WebView 代取通行证 ===');
   check(activity37.contains('WEBPROBE_CHANNEL = "com.nerelict/webprobe"'),
       '原生注册代取通道');
-  check(activity37.contains('shouldInterceptRequest') &&
+  check(
+      activity37.contains('shouldInterceptRequest') &&
           activity37.contains('requestHeaders'),
       '从真实出站请求头里取 Cookie');
   check(activity37.contains('wv.destroy()'), '抓到或超时都销毁 WebView');
@@ -1114,11 +1162,12 @@ void main() {
   check(activity37.contains('__probeDomainCookies'), '回传该域一共几份 Cookie');
   final res38 = read('lib/services/web_probe_result.dart');
   check(res38.contains('Cloudflare 挑战页'), '能认出正文是挑战页');
-  check(res38.contains('该域一份 Cookie 都没下发'),
-      '区分「该域没给 cookie」与「给了但没带上」');
+  check(res38.contains('该域一份 Cookie 都没下发'), '区分「该域没给 cookie」与「给了但没带上」');
   // 人机验证常是「先给挑战页、几秒后自动跳回」：只 fetch 一次正好撞在挑战页上，
   // 所以要一轮轮重试。
-  check(activity37.contains('fetchLoop') && activity37.contains('postDelayed(this'),
+  check(
+      activity37.contains('fetchLoop') &&
+          activity37.contains('postDelayed(this'),
       '代取每 2 秒重试一次 fetch，给挑战页留出自动通过的窗口');
   check(activity37.contains('__probeFetches'), '回传一共试了几轮，区分「试过多次」与「只来得及一次」');
   // 这台 ROM 会过滤第三方应用的 Log.d——用 Log.i，并且**诊断必须回传给界面**，
@@ -1126,7 +1175,8 @@ void main() {
   check(!activity37.contains('Log.d("NerelictProbe"'),
       '探针不用 Log.d（部分 ROM 会过滤第三方 debug 日志）');
   check(activity37.contains('Log.i("NerelictProbe"'), '探针用 Log.i');
-  check(activity37.contains('__probeRequests') &&
+  check(
+      activity37.contains('__probeRequests') &&
           activity37.contains('__probeWithCookie') &&
           activity37.contains('__probePages'),
       '没抓到 Cookie 也要回传诊断字段，不能只回 null');
@@ -1139,20 +1189,24 @@ void main() {
   check(hd38.contains('captureProbe') && hd38.contains('_clearanceOverrides'),
       '下载器接受代取结果并按 host 复用');
   final capIdx = hd38.indexOf('await _captureBeforeRetry();');
-  final delayIdx = hd38.indexOf('await Future<void>.delayed(Duration(milliseconds: 400');
-  check(capIdx > 0 && delayIdx > 0 && capIdx < delayIdx,
-      '先补凭证再退避重试（顺序反了就白跑一次）');
-  check(hd38.contains('missingClearance') || hd38.contains('_lastClearanceSent == false'),
+  final delayIdx =
+      hd38.indexOf('await Future<void>.delayed(Duration(milliseconds: 400');
+  check(
+      capIdx > 0 && delayIdx > 0 && capIdx < delayIdx, '先补凭证再退避重试（顺序反了就白跑一次）');
+  check(
+      hd38.contains('missingClearance') ||
+          hd38.contains('_lastClearanceSent == false'),
       '只在「缺通行证」时触发代取，不无脑抓');
   check(read('lib/state/app_state.dart').contains('WebProbe.capture('),
       '状态层把代取接到下载器');
   // 代取到的 Cookie 只有「重试时重新算头」才用得上：
   // 头在闭包外算一次的话，三次重试发的都是同一份旧头，代取等于白做。
-  check(hd38.contains('每轮重试都重新算头'),
-      '重试时重算请求头（否则代取到的 Cookie 用不上）');
+  check(hd38.contains('每轮重试都重新算头'), '重试时重算请求头（否则代取到的 Cookie 用不上）');
   // 同一个地址、同样只剩 UA+Referer，播放代理（dart:io HttpClient）能取到、Dio 403：
   // 差异在客户端本身，所以失败时直接复用「已经跑通」的那套实现。
-  check(hd38.contains('_fetchTextViaClient') && hd38.contains('_fetchBytesViaClient'),
+  check(
+      hd38.contains('_fetchTextViaClient') &&
+          hd38.contains('_fetchBytesViaClient'),
       '清单与分片都有「代理同款 HttpClient」兜底');
   final altIdx = hd38.indexOf('_fetchTextViaClient(url, referer)');
   check(altIdx > 0, 'Dio 失败后才走兜底，不改变正常路径');
@@ -1163,8 +1217,11 @@ void main() {
   // 说明站点按 TLS / HTTP 栈识别客户端：ExoPlayer（Android 栈）能过，dart:io 被拒。
   check(activity37.contains('NATIVE_HTTP_CHANNEL = "com.nerelict/nativehttp"'),
       '原生提供 Android HTTP 栈的取字节通道');
-  check(activity37.contains('HttpURLConnection'), '用与 ExoPlayer 同层的 HttpURLConnection');
-  check(read('lib/services/native_http.dart').contains("'com.nerelict/nativehttp'"),
+  check(activity37.contains('HttpURLConnection'),
+      '用与 ExoPlayer 同层的 HttpURLConnection');
+  check(
+      read('lib/services/native_http.dart')
+          .contains("'com.nerelict/nativehttp'"),
       '两端通道名一致');
   check(hd38.contains('nativeFetch') && hd38.contains('_fetchTextFallback'),
       '下载兜底优先走原生栈');
@@ -1177,15 +1234,17 @@ void main() {
 
   // 代理失败不能直接报错：换个客户端就播不了，等于「开缓存」=「这个站废了」。
   final pp38 = read('lib/ui/player_page.dart');
-  // 0.9.5：封禁改为只作用于单次回退（`_proxyFailure` 记录原因），不再有静态 host 封禁
-  check(pp38.contains('_proxyDisabled') && pp38.contains('_proxyFailure') &&
+  // 0.9.6：回退策略收口到可测的 PlaybackFallback，仍是单次回退
+  final fallback38 = read('lib/services/playback_fallback.dart');
+  check(
+      pp38.contains('PlaybackFallback') &&
+          fallback38.contains('manualRetry') &&
           !pp38.contains('_proxyBlockedHosts'),
       '代理失败时仅本次改直连，并记下失败原因供卡片展示');
-  check(pp38.contains('proxy failed, retry direct'),
-      '代理失败自动换直连重试，而不是直接甩错误');
+  check(pp38.contains('proxy failed, retry direct'), '代理失败自动换直连重试，而不是直接甩错误');
   // 直链以前完全没有重试：被挑战只能直接失败，必须补一条「补凭证后重试」。
-  check(hd38.contains('Future<Response<ResponseBody>> start()'),
-      '直链下载抽出可重试的请求');
+  check(
+      hd38.contains('Future<Response<ResponseBody>> start()'), '直链下载抽出可重试的请求');
   final capCount = '_captureBeforeRetry()'.allMatches(hd38).length;
   check(capCount >= 2, '播放列表/分片与直链两条路都接了代取重试');
   check(files37.contains('if (!file.isDir) parts.add(file.sizeText)'),
@@ -1216,9 +1275,13 @@ void main() {
   check(hd34.contains('PageCookieProbe.lengthFor('), '诊断里带上页面可见 Cookie 读数');
   // 「带了 9 项 Cookie」和「带了通行证」不是一回事：前者可能是 9 个无关的小饼干，
   // 后者才是能过 Cloudflare 的那一张。这一位决定下一步是代取凭证还是查指纹。
-  check(hd34.contains('_lastClearanceSent') && hd34.contains('hasClearanceCookie'),
+  check(
+      hd34.contains('_lastClearanceSent') &&
+          hd34.contains('hasClearanceCookie'),
       '记录这次带的 Cookie 里有没有通行证');
-  check(read('lib/services/download_diagnosis.dart').contains('kClearanceCookieNames'),
+  check(
+      read('lib/services/download_diagnosis.dart')
+          .contains('kClearanceCookieNames'),
       '通行证名字表集中在诊断模块');
   // 播放器只发 UA + Referer 就能 200，下载多带 Cookie / Sec-Fetch 却 403：
   // 403 的第一步应该是「退回播放器那套头」，而不是去猜凭证。
@@ -1241,7 +1304,9 @@ void main() {
   final proxy34 = read('lib/services/streaming_proxy.dart');
   check(!proxy34.contains('browserMediaHeaders'),
       '播放代理不加浏览器特征头（只发 UA + Referer + Cookie）');
-  check(proxy34.contains("req.headers.set('User-Agent', MediaSource.userAgent)") &&
+  check(
+      proxy34.contains(
+              "req.headers.set('User-Agent', MediaSource.userAgent)") &&
           proxy34.contains("req.headers.set('Referer', referer)"),
       '播放代理的身份头仍是 UA + Referer 那套最小集合');
   check(read('lib/services/browser_headers.dart').contains('只给下载器用'),
@@ -1251,9 +1316,11 @@ void main() {
   check(read('lib/services/page_cookie_probe.dart').contains('lastHost'),
       '页面 Cookie 读数按 host 存，换站不串');
   // 0.8.3：探针不再有全局 attach（任一标签 dispose 会把大家的读法一起清掉）
-  check(!read('lib/ui/browser_windows_page.dart').contains('PageCookieProbe.attach(') &&
-      read('lib/ui/browser_windows_page.dart')
-          .contains('PageCookieProbe.refresh('),
+  check(
+      !read('lib/ui/browser_windows_page.dart')
+              .contains('PageCookieProbe.attach(') &&
+          read('lib/ui/browser_windows_page.dart')
+              .contains('PageCookieProbe.refresh('),
       'WebView 侧每次带自己的读法刷新探针（不再是全局单例）');
   check(projectFile('tool/verify_browser_headers.dart').existsSync(),
       '提供头映射与诊断的纯 Dart 断言');
@@ -1263,7 +1330,8 @@ void main() {
   // 提示不能再声称「换 video.m3u8 通常能过」。
   check(!hd34.contains('换那条下载通常能过') && hd34.contains('Cookie 这条仍然存在'),
       '提示不再承诺「换源就能过」（两条都被拦过）');
-  check(hd34.contains('crossHost') &&
+  check(
+      hd34.contains('crossHost') &&
           read('lib/services/download_diagnosis.dart').contains('crossHost'),
       '跨域与 HttpOnly 分开判（分片的 Cookie 读数不通用）');
 
@@ -1275,137 +1343,159 @@ void main() {
   final tab35 = read('lib/ui/browser_windows_page.dart');
   // 0.8.0：标签 view 走的是「主框架一律处理」——`isForMainFrame != true` 在部分
   // 回调路径里是 null，会把主框架失败静默吞掉（AGENTS.md 已记这条坑）
-  check(tab35.contains('error.isForMainFrame != true') &&
-      tab35.contains('_onLoadFailed(error)'),
+  check(
+      tab35.contains('error.isForMainFrame != true') &&
+          tab35.contains('_onLoadFailed(error)'),
       '主框架加载错误一律处理，不静默吞掉');
   check(tab35.contains('_armLoadWatchdog') && tab35.contains('25'),
       '主框架加载有超时兜底，不会无限转圈');
-  check(tab35.contains('_autoScheme') &&
+  check(
+      tab35.contains('_autoScheme') &&
           tab35.contains("uri.replace(scheme: 'http')"),
       '只有 https 是补出来的时候才自动回退 http');
   check(tab35.contains('_httpRetried'),
       'http 回退按 host 只做一次，不会 https → http → https 来回跳');
   // 0.8.0：错误卡片抽到 tab_page_view.dart，两处共用
-  check(read('lib/ui/tab_page_view.dart').contains('class TabLoadErrorCard') &&
+  check(
+      read('lib/ui/tab_page_view.dart').contains('class TabLoadErrorCard') &&
           read('lib/ui/tab_page_view.dart').contains("'重试'") &&
           read('lib/ui/tab_page_view.dart').contains("'改用 HTTP'") &&
           read('lib/ui/tab_page_view.dart').contains("'回到首页'"),
       '加载失败落在可重试的应用内卡片上，而不是只剩 WebView 错误页');
   check(tab35.contains('网页无法打开') && tab35.contains('_reportErrorPage'),
       'HTTP 状态错误（4xx/5xx）也按错误页兜底，且不写进浏览历史');
-  check(tab35.contains('Webpage not available'),
-      '系统语言为英文时错误页标题也要拦掉，否则历史里会混进死链');
-  check(tab35.contains('_loadToken'),
-      '异步回调带加载令牌，旧页面的错误不会盖到新页面上');
+  check(
+      tab35.contains('Webpage not available'), '系统语言为英文时错误页标题也要拦掉，否则历史里会混进死链');
+  check(tab35.contains('_loadToken'), '异步回调带加载令牌，旧页面的错误不会盖到新页面上');
 
   final mainDart = read('lib/main.dart');
   final playerDart = read('lib/ui/player_page.dart');
-  final platformKt =
-      read('android/app/src/main/kotlin/com/nerelict/nerelict/PlayerPlatform.kt');
+  final platformKt = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/PlayerPlatform.kt');
   final activityKt =
       read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
-  check(activityKt.contains('onPictureInPictureModeChanged') &&
+  check(
+      activityKt.contains('onPictureInPictureModeChanged') &&
           activityKt.contains('notifyPipChanged'),
       '画中画进出状态回报给 Flutter');
-  check(!activityKt.contains('onUserLeaveHint') &&
+  check(
+      !activityKt.contains('onUserLeaveHint') &&
           !platformKt.contains('shouldEnterPip'),
       '不再接管首页键：切后台不等于进画中画');
-  check(platformKt.contains('setAspectRatio(Rational(') &&
+  check(
+      platformKt.contains('setAspectRatio(Rational(') &&
           platformKt.contains('coerceIn(0.418f, 2.39f)'),
       '画中画比例取视频自身宽高并夹到系统允许区间');
-  final serviceKt =
-      read('android/app/src/main/kotlin/com/nerelict/nerelict/PlaybackService.kt');
-  check(serviceKt.contains('FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK') &&
+  final serviceKt = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/PlaybackService.kt');
+  check(
+      serviceKt.contains('FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK') &&
           serviceKt.contains('startForeground('),
       '后台播放靠 mediaPlayback 前台服务保活，而不是画中画');
-  check(manifest.contains('FOREGROUND_SERVICE_MEDIA_PLAYBACK') &&
+  check(
+      manifest.contains('FOREGROUND_SERVICE_MEDIA_PLAYBACK') &&
           manifest.contains('foregroundServiceType="mediaPlayback"'),
       '清单里声明前台服务类型与权限，Android 14+ 才允许启动');
-  check(platformKt.contains('"keepAlive"') &&
+  check(
+      platformKt.contains('"keepAlive"') &&
           platformKt.contains('PlaybackService.start(') &&
           platformKt.contains('PlaybackService.stop('),
       '保活服务随播放器生命周期开关，关掉播放器即停');
-  check(playerDart.contains('keepAlive(true)') &&
+  check(
+      playerDart.contains('keepAlive(true)') &&
           playerDart.contains('keepAlive(false)'),
       '播放器打开时开保活，关闭时撤掉服务与常驻通知');
   final keepAliveAt = playerDart.indexOf('platform.keepAlive(true)');
   final mediaGateAt = playerDart.indexOf('if (_settings.playerMediaControls)');
   check(keepAliveAt >= 0 && mediaGateAt > keepAliveAt,
       '保活在「媒体控制」判断之前打开，关掉通知控制也照样后台播');
-  check(read('lib/services/player_core.dart')
+  check(
+      read('lib/services/player_core.dart')
           .contains('allowBackgroundPlayback: true'),
       '播放内核允许后台播放，不用默认的切后台暂停');
-  check(playerDart.contains('Widget _buildPip()') &&
+  check(
+      playerDart.contains('Widget _buildPip()') &&
           !playerDart.contains('_buildPip() => _buildMini()'),
       'PiP 窗口只画画面，不复用带标题栏的小窗布局');
-  check(mainDart.contains('Offstage(offstage: true') &&
+  check(
+      mainDart.contains('Offstage(offstage: true') &&
           mainDart.contains('Positioned.fill(child: panel)'),
       'PiP 时收起页面但保留 State，画面铺满系统小窗');
-  check(mainDart.contains('_PlayerLayer') &&
+  check(
+      mainDart.contains('_PlayerLayer') &&
           mainDart.contains('builder: (context, child)'),
       '播放层挂在 MaterialApp.builder 上，是应用内最高层');
 
   // ---- 后台悬浮小窗（SYSTEM_ALERT_WINDOW）----
-  final floatKt =
-      read('android/app/src/main/kotlin/com/nerelict/nerelict/FloatingPlayer.kt');
+  final floatKt = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/FloatingPlayer.kt');
   check(manifest.contains('android.permission.SYSTEM_ALERT_WINDOW'),
       '清单里声明悬浮窗权限，否则系统设置页不会出现该开关');
-  check(floatKt.contains('TYPE_APPLICATION_OVERLAY') &&
+  check(
+      floatKt.contains('TYPE_APPLICATION_OVERLAY') &&
           floatKt.contains('Settings.canDrawOverlays'),
       '悬浮窗用系统级 overlay 窗口，开窗前先查授权');
-  check(floatKt.contains('ExoPlayer.Builder(') &&
+  check(
+      floatKt.contains('ExoPlayer.Builder(') &&
           floatKt.contains('setVideoTextureView('),
       '悬浮窗自带独立播放器并直接渲染到窗口纹理，不依赖 Flutter 画面');
-  check(floatKt.contains('FLAG_NOT_FOCUSABLE'),
-      '悬浮窗不拿焦点，盖在别人上面也不抢输入');
-  check(floatKt.contains('bringToFront') &&
+  check(floatKt.contains('FLAG_NOT_FOCUSABLE'), '悬浮窗不拿焦点，盖在别人上面也不抢输入');
+  check(
+      floatKt.contains('bringToFront') &&
           platformKt.contains('FloatingPlayer.bringToFront'),
       '点小窗回到应用，而不是呆在原地不动');
-  check(platformKt.contains('"showFloating"') &&
+  check(
+      platformKt.contains('"showFloating"') &&
           platformKt.contains('"hideFloating"') &&
           platformKt.contains('"hasOverlayPermission"') &&
           platformKt.contains('"requestOverlayPermission"'),
       '悬浮窗的权限查询 / 申请 / 显示 / 隐藏都走同一条通道');
-  check(platformKt.contains('private fun route(') &&
+  check(
+      platformKt.contains('private fun route(') &&
           platformKt.contains('override fun onPlay() = route("play")'),
       '媒体按键按「谁在播」分流：悬浮窗接管时不把动作转给已暂停的 Dart 侧');
-  check(platformKt.contains('if (floatingActive) {') &&
-          platformKt.contains('result.success(null)\n                        return'),
+  check(
+      platformKt.contains('if (floatingActive) {') &&
+          platformKt
+              .contains('result.success(null)\n                        return'),
       '悬浮窗期间不接受 Flutter 侧冻结的会话状态');
-  check(playerDart.contains('WidgetsBindingObserver') &&
+  check(
+      playerDart.contains('WidgetsBindingObserver') &&
           playerDart.contains('didChangeAppLifecycleState'),
       '播放器监听前后台，切换时在悬浮窗与本机内核之间交接');
-  check(playerDart.contains('_enterFloating') &&
+  check(
+      playerDart.contains('_enterFloating') &&
           playerDart.contains('_exitFloating') &&
           playerDart.contains('showFloating(') &&
           playerDart.contains('hideFloating()'),
       '切后台起悬浮窗、回前台收回并按进度接上');
-  check(playerDart.contains('playerFloatingWindow'),
-      '悬浮小窗是用户开关，默认不偷偷申请权限');
+  check(playerDart.contains('playerFloatingWindow'), '悬浮小窗是用户开关，默认不偷偷申请权限');
   final enterAt = playerDart.indexOf('await platform.hasOverlayPermission()');
   final showAt = playerDart.indexOf('await platform.showFloating(');
-  check(enterAt >= 0 && showAt > enterAt,
-      '每次弹窗前现查权限，用户收回权限后不会再弹');
+  check(enterAt >= 0 && showAt > enterAt, '每次弹窗前现查权限，用户收回权限后不会再弹');
 
   // ---- 悬浮小窗的形状与缩放 ----
   final stageKt = read(
       'android/app/src/main/kotlin/com/nerelict/nerelict/FloatingStageLayout.kt');
   check(stageKt.contains('const val ASPECT = 16f / 9f'),
       '小窗台面固定 16:9 横屏，竖屏视频不再把窗口挤成细长竖条');
-  check(stageKt.contains('override fun onLayout(') &&
+  check(
+      stageKt.contains('override fun onLayout(') &&
           stageKt.contains('videoAspect'),
       '画面按视频自身比例等比缩放后居中，两侧补黑边而不是拉伸变形');
-  check(floatKt.contains('FloatingStageLayout(appContext)') &&
+  check(
+      floatKt.contains('FloatingStageLayout(appContext)') &&
           floatKt.contains('onVideoSizeChanged('),
       '小窗用台面承载画面，并按解码器回报的真实比例重新适配');
-  check(floatKt.contains('ACTION_POINTER_DOWN') &&
+  check(
+      floatKt.contains('ACTION_POINTER_DOWN') &&
           floatKt.contains('private fun applyWidth('),
       '双指可以拉伸缩放小窗，缩放只改窗口宽高、不重建视图');
-  check(floatKt.contains('putFloat("scale"') &&
+  check(
+      floatKt.contains('putFloat("scale"') &&
           floatKt.contains('getFloat("scale"'),
       '缩放倍率记在本地，下次弹窗沿用用户挑的大小');
-  check(!floatKt.contains('maxVideoHeight'),
-      '窗口尺寸不再跟着视频比例走，宽度只由屏幕与缩放倍率决定');
+  check(!floatKt.contains('maxVideoHeight'), '窗口尺寸不再跟着视频比例走，宽度只由屏幕与缩放倍率决定');
 
   // ---- 首页改版（信息层级 / 首屏焦点 / 响应式）----
   //
@@ -1416,26 +1506,28 @@ void main() {
   final homeTab = read('lib/ui/browser_home_view.dart');
   final browserHome = read('lib/ui/browser_windows_page.dart');
   // 0.8.0：两态由 isHome 决定，首页用主页顶栏（没有地址栏）
-  check(browserHome.contains('final showHome = active != null && active.isHome;') &&
-      browserHome.contains('if (showHome)'),
+  check(
+      browserHome
+              .contains('final showHome = active != null && active.isHome;') &&
+          browserHome.contains('if (showHome)'),
       '首页收起地址栏：整页只剩搜索框一个输入焦点');
-  check(browserHome.contains("'Nerelict'") &&
+  check(
+      browserHome.contains("'Nerelict'") &&
           browserHome.contains('fontSize: 17') &&
           browserHome.contains('fontWeight: FontWeight.w700'),
       '首页标题栏只留品牌与右侧动作');
-  check(homeTab.contains('class ContinueCard') &&
-          homeTab.contains('继续上次 ·'),
+  check(homeTab.contains('class ContinueCard') && homeTab.contains('继续上次 ·'),
       '首屏有「继续上次」，回访不用翻到第三屏');
   final continueIndex = homeTab.indexOf('class ContinueCard');
   final startPageAt = homeTab.indexOf('class BrowserHomeView');
-  check(startPageAt >= 0 && continueIndex > startPageAt,
-      '继续上次卡属于起始页，不进网页视图');
+  check(startPageAt >= 0 && continueIndex > startPageAt, '继续上次卡属于起始页，不进网页视图');
   // 0.7.4：去掉「快速访问」——它与常用站点重复，站点改为从收藏里挑
   check(
       homeTab.contains("const labels = <String>['收藏', '历史'];") &&
           !homeTab.contains('QuickAccessBody'),
       '分段只剩「收藏 / 历史」，没有重复的快速访问');
-  check(homeTab.contains('class HomeSegment') &&
+  check(
+      homeTab.contains('class HomeSegment') &&
           homeTab.contains('AnimatedContainer'),
       '分段控件有选中态（主色淡底 + 主色文字）');
   check(
@@ -1443,31 +1535,37 @@ void main() {
           homeTab.contains('class ShortcutTile') &&
           homeTab.contains('width: 46'),
       '常用站点从 chip 改成 4 列图标宫格，单格点击目标约 90×70');
-  check(homeTab.contains('class DashedHint') &&
+  check(
+      homeTab.contains('class DashedHint') &&
           homeTab.contains('class DashedBorderPainter'),
       '空状态改成虚线细条，不再和真实内容卡长得一样');
-  check(homeTab.contains('kHomePad = 20') &&
+  check(
+      homeTab.contains('kHomePad = 20') &&
           homeTab.contains('kHomeGap = 22') &&
           homeTab.contains('kHomeRadius = 14'),
       '页面边距 / 区块间距 / 圆角收敛到唯一一组常量');
-  check(homeTab.contains('fontSize: 15') &&
+  check(
+      homeTab.contains('fontSize: 15') &&
           homeTab.contains('fontSize: 12.5') &&
           homeTab.contains('fontSize: 11.5'),
       '字号阶梯回到 15 / 12.5 / 11.5 三档可读层级');
   check(homeTab.contains('BoxShadow(') && homeTab.contains('blurRadius: 8'),
       '浅色主题的卡片有淡投影，不再是 1px 描边的白条');
-  check(homeTab.contains('maxWidth: 560') &&
+  check(
+      homeTab.contains('maxWidth: 560') &&
           homeTab.contains('c.maxWidth >= 700') &&
           homeTab.contains('c.maxHeight < 640'),
       '窄屏定宽居中、宽屏两列、矮屏让出继续上次卡');
-  check(!homeTab.contains('_WindowsEntryCard') &&
-          !homeTab.contains('_QuickChip'),
+  check(
+      !homeTab.contains('_WindowsEntryCard') && !homeTab.contains('_QuickChip'),
       '旧的通栏入口卡与 chip 组件已删除');
-  check(homeTab.contains('class HomeContent') &&
+  check(
+      homeTab.contains('class HomeContent') &&
           homeTab.contains('class _HomeContentState'),
       '首页内容区是独立组件，分段状态自持');
   // 0.7.0：主界面与标签页用的是同一个组件，不会再各改各的
-  check(browserHome.contains('BrowserHomeView(') &&
+  check(
+      browserHome.contains('BrowserHomeView(') &&
           read('lib/ui/browser_windows_page.dart').contains('BrowserHomeView('),
       '主界面与每个标签共用同一张首页');
 
@@ -1482,60 +1580,77 @@ void main() {
   stdout.writeln('=== 24b. 边下边播时的卡顿治理 ===');
   // 进度是按网络分片回调的，一个任务每秒上百次；直接 notifyListeners
   // 会把整棵树（含 IndexedStack 里没显示的页）一起重建，网页滚动就是在抢这部分的帧。
-  check(appState.contains('void _notifyProgress()') &&
-      appState.contains('_progressNotifyGap'),
+  check(
+      appState.contains('void _notifyProgress()') &&
+          appState.contains('_progressNotifyGap'),
       '下载进度通知做了合并，最多 8 次/秒');
   final runTaskStart = appState.indexOf('Future<void> _runTask(');
   final runTaskBody = runTaskStart < 0
       ? ''
       : appState.substring(runTaskStart, runTaskStart + 1600);
-  check(runTaskBody.contains('_notifyProgress()') &&
-      !runTaskBody.contains('if (task.detached) return;\n          notifyListeners();'),
+  check(
+      runTaskBody.contains('_notifyProgress()') &&
+          !runTaskBody.contains(
+              'if (task.detached) return;\n          notifyListeners();'),
       'onUpdate 不再直接 notifyListeners');
-  check(appState.contains('_progressTimer?.cancel();\n      _progressTimer = null;\n      if (!task.detached) notifyListeners();'),
+  check(
+      appState.contains(
+          '_progressTimer?.cancel();\n      _progressTimer = null;\n      if (!task.detached) notifyListeners();'),
       '任务收尾时合并掉排队中的进度通知，只发一次最终状态');
 
-  check(filesTab.contains('final state = context.read<AppState>()') &&
-      !filesTab.contains('final state = context.watch<AppState>()'),
+  check(
+      filesTab.contains('final state = context.read<AppState>()') &&
+          !filesTab.contains('final state = context.watch<AppState>()'),
       '文件页不再整页订阅 AppState（它在 IndexedStack 里，看不见也会重建）');
-  check(filesTab.contains('s.filesRevision') && appState.contains('int get filesRevision'),
+  check(
+      filesTab.contains('s.filesRevision') &&
+          appState.contains('int get filesRevision'),
       '文件列表按版本号订阅，只有扫描落地才重建');
-  check(filesTab.contains('class _ActiveDownloadsBanner') &&
-      filesTab.contains('context.watch<AppState>().tasks'),
+  check(
+      filesTab.contains('class _ActiveDownloadsBanner') &&
+          filesTab.contains('context.watch<AppState>().tasks'),
       '下载横幅自己订阅进度，列表不跟着刷新');
-  check(appState.contains('int get sniffedCount') &&
-      appState.contains('bool get hasUnfinishedTasks') &&
-      !homeTab.contains('s.sniffed.length'),
+  check(
+      appState.contains('int get sniffedCount') &&
+          appState.contains('bool get hasUnfinishedTasks') &&
+          !homeTab.contains('s.sniffed.length'),
       '给 select 提供标量口径，不再为了一个长度拷贝整张表');
 
-  check(mainDart.contains('Selector<AppState, Object?>') &&
-      !mainDart.contains('builder: (context, child) => Consumer<AppState>('),
+  check(
+      mainDart.contains('Selector<AppState, Object?>') &&
+          !mainDart
+              .contains('builder: (context, child) => Consumer<AppState>('),
       '浮层只订阅播放相关的值，不跟着下载进度重建');
 
-  check(downloaderDart.contains('static Future<Uint8List> _decryptSegment') &&
-      downloaderDart.contains('Isolate.run(() => aes128Decrypt('),
+  check(
+      downloaderDart.contains('static Future<Uint8List> _decryptSegment') &&
+          downloaderDart.contains('Isolate.run(() => aes128Decrypt('),
       'AES-128 分片解密挪到独立 isolate，不占 UI 线程');
   check(downloaderDart.contains('data.length < 128 * 1024'),
       '小分片仍走原地解密，不为几 KB 起 isolate');
 
   final proxyDart = read('lib/services/streaming_proxy.dart');
-  check(proxyDart.contains('HttpClient _upstreamClient()') &&
-      proxyDart.contains('idleTimeout'),
+  check(
+      proxyDart.contains('HttpClient _upstreamClient()') &&
+          proxyDart.contains('idleTimeout'),
       '播放代理复用连接池，不再每个分片握一次 TLS');
 
   stdout.writeln('=== 40. 0.5.2 定时关闭 / 分享 / 存储概览 / 下载通知 ===');
 
   // ---- 定时关闭：纯逻辑先钉住口径 ----
-  check(sleepRemainingText(const Duration(minutes: 12, seconds: 5)) ==
-          '13 分钟后关闭',
+  check(
+      sleepRemainingText(const Duration(minutes: 12, seconds: 5)) == '13 分钟后关闭',
       '剩余时间向上取整到分钟，不说「12 分钟」骗人');
-  check(sleepRemainingText(const Duration(seconds: 30)) == '30 秒后关闭',
-      '最后一分钟给到秒');
+  check(
+      sleepRemainingText(const Duration(seconds: 30)) == '30 秒后关闭', '最后一分钟给到秒');
   check(sleepRemainingText(Duration.zero) == '即将关闭', '归零时有兜底文案');
-  check(sleepReachedTail(const Duration(minutes: 10),
-          const Duration(minutes: 10)),
+  check(
+      sleepReachedTail(
+          const Duration(minutes: 10), const Duration(minutes: 10)),
       '位置到达时长即判播完');
-  check(!sleepReachedTail(const Duration(minutes: 1), const Duration(minutes: 10)),
+  check(
+      !sleepReachedTail(
+          const Duration(minutes: 1), const Duration(minutes: 10)),
       '中段不算播完');
   check(!sleepReachedTail(Duration.zero, Duration.zero),
       '时长读不出来（直播 / 元数据缺失）时不当成播完');
@@ -1550,25 +1665,31 @@ void main() {
       '档位与时长一一对应');
 
   // ---- 定时关闭：播放器接线 ----
-  check(player.contains('_showSleepSheet') && player.contains('kSleepTimerChoices'),
+  check(
+      player.contains('_showSleepSheet') &&
+          player.contains('kSleepTimerChoices'),
       '播放器三点菜单里有「定时关闭」入口');
   check(player.contains('sleepReachedTail(v.position, v.duration)'),
       '「播完当前」用位置监听判定，不拿首帧时长硬算');
   final disposeStart = player.indexOf('void dispose()');
-  final sleepCancel = player.indexOf('_sleepTick?.cancel();', disposeStart < 0 ? 0 : disposeStart);
+  final sleepCancel = player.indexOf(
+      '_sleepTick?.cancel();', disposeStart < 0 ? 0 : disposeStart);
   check(disposeStart > 0 && sleepCancel > disposeStart,
       'Timer 在 dispose 里取消，关掉播放器后不会去暂停别的页面');
-  check(player.contains('_sleepDeadline = minutes == null ? null : DateTime.now().add(minutes)'),
+  check(
+      player.contains(
+          '_sleepDeadline = minutes == null ? null : DateTime.now().add(minutes)'),
       '分钟档按截止时刻计时（切后台 / 悬浮窗接手照常走）');
-  check(player.contains('if (_floating && core != null)'),
-      '悬浮窗在播时先把画面收回来再暂停');
+  check(player.contains('if (_floating && core != null)'), '悬浮窗在播时先把画面收回来再暂停');
 
   // ---- 分享：路径声明不许放宽 ----
-  check(!filePaths.contains('<root-path') &&
+  check(
+      !filePaths.contains('<root-path') &&
           !filePaths.contains('<external-path') &&
           !filePaths.contains('path="."'),
       'file_paths 没有放开根目录 / 整张存储');
-  check(filePaths.contains('避免整个私有目录被外部读取') ||
+  check(
+      filePaths.contains('避免整个私有目录被外部读取') ||
           filePaths.contains('刻意不写 root-path'),
       'file_paths 里写明为什么只暴露这两处');
   check(activity.contains('"share" ->') && activity.contains('ACTION_SEND'),
@@ -1578,55 +1699,68 @@ void main() {
   final shareService = read('lib/services/file_share.dart');
   check(shareService.contains("MethodChannel('com.nerelict/external')"),
       'Dart 侧复用同一个通道名');
-  check(shareService.contains('shareCopyName') &&
-      shareService.contains('cleanupStale'),
+  check(
+      shareService.contains('shareCopyName') &&
+          shareService.contains('cleanupStale'),
       '声明目录外的文件复制到 cache/shared 并带清理');
   check(filesTab.contains("'分享'") && player.contains('_shareLocalFile'),
       '文件页行菜单与播放器菜单都有分享');
-  check(filesTab.contains('plan.needsConfirm') && player.contains('plan.needsConfirm'),
+  check(
+      filesTab.contains('plan.needsConfirm') &&
+          player.contains('plan.needsConfirm'),
       '大文件复制前先确认体积');
 
   // ---- 存储概览：只读索引 ----
   final overviewPage = read('lib/ui/storage_overview_page.dart');
   final overviewPageFile = projectFile('lib/ui/storage_overview_page.dart');
   check(overviewPageFile.existsSync(), '提供存储概览页');
-  check(overviewPage.contains('FileIndex.instance') &&
+  check(
+      overviewPage.contains('FileIndex.instance') &&
           overviewPage.contains('StorageOverview.fromFiles(_index.files)'),
       '概览只用 FileIndex 的常驻结果');
-  check(!overviewPage.contains('scanAllStorage') &&
+  check(
+      !overviewPage.contains('scanAllStorage') &&
           !overviewPage.contains('ensureFresh'),
       '概览页不发起任何扫描');
-  check(filesTab.contains('StorageOverviewPage') && filesTab.contains('onOverview'),
+  check(
+      filesTab.contains('StorageOverviewPage') &&
+          filesTab.contains('onOverview'),
       '入口收在文件页筛选行右侧（单一入口）');
-  check(overviewPage.contains('deleteDownloadedFile') &&
-      !overviewPage.contains('File(path).delete()'),
+  check(
+      overviewPage.contains('deleteDownloadedFile') &&
+          !overviewPage.contains('File(path).delete()'),
       '删除走 AppState → FileTrash，不在页面里硬删');
   check(read('lib/services/file_trash.dart').contains('from.copy(target)'),
       '回收站保留「复制 + 删源」退路（Android 11+ 跨挂载点 EXDEV）');
 
   // ---- 下载完成通知：两端名字一致 ----
   final notifyService = read('lib/services/download_notify.dart');
-  final notifier =
-      read('android/app/src/main/kotlin/com/nerelict/nerelict/DownloadNotifier.kt');
+  final notifier = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/DownloadNotifier.kt');
   check(notifyService.contains("MethodChannel('com.nerelict/notify')"),
       'Dart 侧使用 com.nerelict/notify');
-  check(activity.contains('private const val NOTIFY_CHANNEL = "com.nerelict/notify"'),
+  check(
+      activity
+          .contains('private const val NOTIFY_CHANNEL = "com.nerelict/notify"'),
       '原生侧注册同名通道');
   check(notifier.contains('CHANNEL_ID = "nerelict_downloads"'),
       '下载完成用独立通知渠道 download');
-  check(notifier.contains('EXTRA_OPEN_DOWNLOADS') &&
-      activity.contains('onNewIntent'),
+  check(
+      notifier.contains('EXTRA_OPEN_DOWNLOADS') &&
+          activity.contains('onNewIntent'),
       '点通知回到应用，落点交给 Dart');
-  check(mainDart.contains('DownloadNotify.instance.onOpenDownloads') &&
-      mainDart.contains('DownloadTasksPage'),
+  check(
+      mainDart.contains('DownloadNotify.instance.onOpenDownloads') &&
+          mainDart.contains('DownloadTasksPage'),
       '前台界面把通知点击落到下载页');
-  check(appState.contains('_queueDownloadNotice') &&
-      appState.contains('_flushDownloadNotice'),
+  check(
+      appState.contains('_queueDownloadNotice') &&
+          appState.contains('_flushDownloadNotice'),
       '完成 / 失败合并成一条通知');
   check(appState.contains('if (_foreground && !busy) return;'),
       '全部完成且应用在前台时不发通知');
-  check(notifier.contains('下载部分失败') && notifier.contains('下载完成'),
-      '文案区分已完成与部分失败');
+  check(
+      notifier.contains('下载部分失败') && notifier.contains('下载完成'), '文案区分已完成与部分失败');
   check(!notifier.contains('filePath') && !notifier.contains('url'),
       '通知文案不暴露路径与地址');
   check(manifest.contains('android.permission.POST_NOTIFICATIONS'),
@@ -1644,82 +1778,99 @@ void main() {
 
   check(floatingKt.contains('override fun onRenderedFirstFrame()'),
       '就绪信号用 onRenderedFirstFrame，而不是 STATE_READY');
-  check(floatingKt.contains('lp.alpha = 0f'),
-      '预热期窗口 alpha 为 0（不先弹一块黑窗）');
-  check(floatingKt.contains('p.volume = 0f') && floatingKt.contains('p.volume = 1f'),
+  check(floatingKt.contains('lp.alpha = 0f'), '预热期窗口 alpha 为 0（不先弹一块黑窗）');
+  check(
+      floatingKt.contains('p.volume = 0f') &&
+          floatingKt.contains('p.volume = 1f'),
       '预热静音只改 player.volume，对齐后恢复');
-  check(floatingKt.contains('fadeTo(1f, FADE_MS)') &&
+  check(
+      floatingKt.contains('fadeTo(1f, FADE_MS)') &&
           floatingKt.contains('const val FADE_MS = 150'),
       '淡入 150ms，且常量与 Dart 侧一致');
   check(floatingKt.contains('ALIGN_TOLERANCE_MS = 120L'),
       '对齐容差 120ms，不为几十毫秒打断画面');
   check(floatingKt.contains('fun align(positionMs: Long): Boolean'),
       '原生提供 align(positionMs)');
-  check(floatingKt.contains('fun snapshot()'),
-      '原生提供只读进度 snapshot（取状态与收窗分开）');
-  check(floatingKt.contains('handler.post { onFailed() }') &&
+  check(floatingKt.contains('fun snapshot()'), '原生提供只读进度 snapshot（取状态与收窗分开）');
+  check(
+      floatingKt.contains('handler.post { onFailed() }') &&
           !floatingKt.contains('hide()\n                    onFailed()'),
       'onPlayerError 不再直接收窗，交回 Dart 走收尾顺序');
 
   check(handoffKt.contains('private const val READY_TIMEOUT_MS = 3_000L'),
       '原生等首帧 3 秒');
-  check(handoffKt.contains('result.success("failed")') &&
-      handoffKt.contains('answer("timeout")') &&
-      handoffKt.contains('answer("ready")'),
+  check(
+      handoffKt.contains('result.success("failed")') &&
+          handoffKt.contains('answer("timeout")') &&
+          handoffKt.contains('answer("ready")'),
       'showFloating 返回三态字符串');
-  check(handoffKt.contains('"alignFloating" ->') &&
-      handoffKt.contains('"floatingState" ->'),
+  check(
+      handoffKt.contains('"alignFloating" ->') &&
+          handoffKt.contains('"floatingState" ->'),
       '通道注册 alignFloating 与 floatingState');
-  check(handoffKt.contains('floating?.hide(FloatingPlayer.FADE_MS)') ||
+  check(
+      handoffKt.contains('floating?.hide(FloatingPlayer.FADE_MS)') ||
           handoffKt.contains('fp.hide(FloatingPlayer.FADE_MS)'),
       'hideFloating 走淡出收窗');
 
-  check(handoffDart.contains('if (raw is bool)'),
-      'Dart 兼容旧原生层的布尔返回');
-  check(handoffDart.contains('kFloatingReadyTimeout') &&
-      handoffDart.contains('Duration(seconds: 3)'),
+  check(handoffDart.contains('if (raw is bool)'), 'Dart 兼容旧原生层的布尔返回');
+  check(
+      handoffDart.contains('kFloatingReadyTimeout') &&
+          handoffDart.contains('Duration(seconds: 3)'),
       'Dart 侧超时常量同为 3 秒');
-  check(handoffDart.contains('kFloatingFadeMs = 150') &&
-      handoffDart.contains('kFloatingAlignToleranceMs = 120'),
+  check(
+      handoffDart.contains('kFloatingFadeMs = 150') &&
+          handoffDart.contains('kFloatingAlignToleranceMs = 120'),
       '淡入与对齐常量与原生一致');
-  check(handoffDart.contains('FloatingEnterStep.pauseLocal') &&
-      handoffDart.contains('FloatingExitStep.hideWindow'),
+  check(
+      handoffDart.contains('FloatingEnterStep.pauseLocal') &&
+          handoffDart.contains('FloatingExitStep.hideWindow'),
       '进出两段流程都有显式步骤枚举');
 
-  check(platformDart.contains('Future<FloatingShowState> showFloating') &&
-      platformDart.contains('Future<bool> alignFloating'),
+  check(
+      platformDart.contains('Future<FloatingShowState> showFloating') &&
+          platformDart.contains('Future<bool> alignFloating'),
       'Dart 侧接口改成三态 + align');
   check(platformDart.contains('Future<FloatingPlayback?> floatingState'),
       '取状态与收窗拆成两个方法');
 
   final enterBody = player.indexOf('Future<void> _enterFloating()');
-  final enterText = enterBody < 0 ? '' : player.substring(enterBody, enterBody + 2600);
-  check(enterText.contains('if (_floating || _disposed || _error != null) return;'),
+  final enterText =
+      enterBody < 0 ? '' : player.substring(enterBody, enterBody + 2600);
+  check(
+      enterText
+          .contains('if (_floating || _disposed || _error != null) return;'),
       '切后台有 _floating 早退守卫，不会重复起窗');
-  check(enterText.contains('FloatingShowState.failed') &&
-      enterText.contains('floating unavailable, keep in-process playback'),
+  check(
+      enterText.contains('FloatingShowState.failed') &&
+          enterText.contains('floating unavailable, keep in-process playback'),
       'failed 时本机继续播，什么都不做');
-  check(enterText.indexOf('FloatingShowState.timeout') <
+  check(
+      enterText.indexOf('FloatingShowState.timeout') <
           enterText.indexOf('await core.pause()'),
       'timeout 分支会暂停本机（防重音）');
   check(enterText.contains('alignFloating(core.position.inMilliseconds)'),
       '对齐用就绪时刻的本机位置，不是发起时的快照');
-  check(enterText.indexOf('alignFloating') < enterText.lastIndexOf('core.pause()'),
+  check(
+      enterText.indexOf('alignFloating') <
+          enterText.lastIndexOf('core.pause()'),
       '先对齐再让位（先接后放）');
 
   final exitBody = player.indexOf('Future<void> _exitFloating()');
-  final exitText = exitBody < 0 ? '' : player.substring(exitBody, exitBody + 2200);
-  check(exitText.contains('await platform.floatingState()'),
-      '回前台先取小窗进度');
+  final exitText =
+      exitBody < 0 ? '' : player.substring(exitBody, exitBody + 2200);
+  check(exitText.contains('await platform.floatingState()'), '回前台先取小窗进度');
   check(exitText.indexOf('_waitLocalBuffer') < exitText.indexOf('core.play()'),
       '先等本机缓冲再起播');
-  check(exitText.indexOf('setVolume(0)') < exitText.indexOf('core.play()') &&
-      exitText.indexOf('core.play()') < exitText.indexOf('hideFloating()'),
+  check(
+      exitText.indexOf('setVolume(0)') < exitText.indexOf('core.play()') &&
+          exitText.indexOf('core.play()') < exitText.indexOf('hideFloating()'),
       '先静音起播、再收窗（不叠音也不会黑一下）');
   check(exitText.indexOf('hideFloating()') < exitText.lastIndexOf('setVolume('),
       '收窗之后才恢复本机音量');
-  check(player.contains('bool get _isForegroundNow') &&
-      enterText.contains('if (_isForegroundNow)'),
+  check(
+      player.contains('bool get _isForegroundNow') &&
+          enterText.contains('if (_isForegroundNow)'),
       '首帧就绪后复查前台状态（快速折返不留在暂停态）');
   check(!player.contains('volume <= 0 ? 1 : volume'),
       '恢复音量原样还原，不把用户按到 0 的音量顶回 1');
@@ -1732,79 +1883,88 @@ void main() {
   final windowsUi = read('lib/ui/browser_windows_page.dart');
   final clickJs = read('lib/services/click_sniff_js.dart');
 
-  check(sessionDart.contains('class BrowserSession') &&
-      sessionDart.contains("'SniffChannel'") &&
-      sessionDart.contains("'ClickChannel'"),
+  check(
+      sessionDart.contains('class BrowserSession') &&
+          sessionDart.contains("'SniffChannel'") &&
+          sessionDart.contains("'ClickChannel'"),
       'BrowserSession 统一挂四个 JS 通道');
-  check(sessionDart.contains('ClickEventType.blank') &&
-      sessionDart.contains('ClickEventType.attach'),
+  check(
+      sessionDart.contains('ClickEventType.blank') &&
+          sessionDart.contains('ClickEventType.attach'),
       'blank / attach 在 session 里被分流，不进嗅探状态机');
-  check(sessionDart.contains(r'catch(e){}'),
-      '注入时每支脚本各自 try/catch，一支抛错不拖累其余');
-  check(storeDart.contains('class SniffStore') &&
-      storeDart.contains('void resetPage()'),
+  check(sessionDart.contains(r'catch(e){}'), '注入时每支脚本各自 try/catch，一支抛错不拖累其余');
+  check(
+      storeDart.contains('class SniffStore') &&
+          storeDart.contains('void resetPage()'),
       '嗅探状态收进每窗口一份的 SniffStore');
   check(!appState.contains('final List<SniffedMedia> _sniffed'),
       'AppState 不再持有全局嗅探表');
   // 0.8.0：mainId 已删——主界面就是标签，嗅探只有一份口径（读活动标签）
-  check(appState.contains('SniffStore get mainSessionStore') &&
-      appState.contains('SniffStore get _mainStore => _browserHost.active?.store'),
+  check(
+      appState.contains('SniffStore get mainSessionStore') &&
+          appState.contains(
+              'SniffStore get _mainStore => _browserHost.active?.store'),
       '嗅探读活动标签的 store（不再有独立的主界面那一份）');
-  check(hostDart.contains('class BrowserHost') &&
-      !hostDart.contains('static const String mainId'),
+  check(
+      hostDart.contains('class BrowserHost') &&
+          !hostDart.contains('static const String mainId'),
       'BrowserHost 不再有 mainId 兜底分支');
-  check(policyDart.contains('kAttachmentExtensions') &&
-      policyDart.contains('bool isAttachmentUrl'),
+  check(
+      policyDart.contains('kAttachmentExtensions') &&
+          policyDart.contains('bool isAttachmentUrl'),
       '附件扩展名与命名是纯策略（可 dart run 验）');
   check(!policyDart.contains('decideWindowOpen'),
       '「满额复用」只由 WindowRegistry 实现，不再养一份没人调用的策略');
 
-  check(browser.contains('BrowserSession.attach') &&
-      browser.contains('_app.browserHost.register(_session)'),
+  check(
+      browser.contains('BrowserSession.attach') &&
+          browser.contains('_app.browserHost.register(_session)'),
       '标签把 controller 交给 session');
   check(browser.contains('_app.browserHost.unregister(widget.windowId)'),
       '标签销毁时注销会话');
   // 0.8.0：分流在 BrowserSession 里（blank / attach / longpress 同级），
   // 标签 view 只负责接住之后怎么做
-  check(read('lib/services/browser_session.dart')
-          .contains('case ClickEventType.blank:') &&
+  check(
       read('lib/services/browser_session.dart')
-          .contains('case ClickEventType.attach:'),
+              .contains('case ClickEventType.blank:') &&
+          read('lib/services/browser_session.dart')
+              .contains('case ClickEventType.attach:'),
       '点击事件分流覆盖 blank / attach');
-  check(browser.contains('_onBlank(String url)') &&
-      browser.contains('_onAttach(String url, String title)'),
+  check(
+      browser.contains('_onBlank(String url)') &&
+          browser.contains('_onAttach(String url, String title)'),
       '标签页把 _blank 变成新标签、把附件变成下载任务');
-  check(browser.contains('_newWindow(url: url)'),
-      '点 _blank 直接开新标签（真的开窗，不再同页跳转）');
-  check(windowsUi.contains('op.message') &&
-      windowsUi.contains('无法打开新标签'),
+  check(
+      browser.contains('_newWindow(url: url)'), '点 _blank 直接开新标签（真的开窗，不再同页跳转）');
+  check(windowsUi.contains('op.message') && windowsUi.contains('无法打开新标签'),
       '标签页在标签满 / 开标签失败时提示，不静默失败');
 
-  check(windowsUi.contains('BrowserSession.attach'),
-      '多窗口每个窗口一份 session');
-  check(windowsUi.contains('SniffStore(label: widget.windowId)'),
-      '嗅探状态按窗口隔离');
+  check(windowsUi.contains('BrowserSession.attach'), '多窗口每个窗口一份 session');
+  check(windowsUi.contains('SniffStore(label: widget.windowId)'), '嗅探状态按窗口隔离');
   // 0.8.0：标签页也用同一份完整面板（搜索 / 分组 / 筛选 / 批量下载）
-  check(windowsUi.contains('_showSniffSheet') &&
-      windowsUi.contains('showSniffedSheet'),
+  check(
+      windowsUi.contains('_showSniffSheet') &&
+          windowsUi.contains('showSniffedSheet'),
       '标签页用完整的嗅探面板（不再能力残缺）');
   check(windowsUi.contains('_openPlayer(event.url, event.title)'),
       '多窗口里点视频直接浮层播放');
-  check(!windowsUi.contains('_EdgeSwipeArea') && !windowsUi.contains('onEdgeSwitch'),
+  check(
+      !windowsUi.contains('_EdgeSwipeArea') &&
+          !windowsUi.contains('onEdgeSwitch'),
       '没有边缘横滑（手势导航会抢，用户也不需要）');
   // 0.8.0：底部工具条整段删除，「长按切上一个」随之消失；
   // 切换统一走「点右上角标签数 → 选卡片」
-  check(!windowsUi.contains('_switchWindow') &&
-      !windowsUi.contains('onLongPress: () =>'),
+  check(
+      !windowsUi.contains('_switchWindow') &&
+          !windowsUi.contains('onLongPress: () =>'),
       '长按切上一个已随底栏删除（切换走标签数按钮）');
-  check(windowsUi.contains('_store.resetPage()'),
-      '换页只清本窗口的资源');
+  check(windowsUi.contains('_store.resetPage()'), '换页只清本窗口的资源');
 
-  check(clickJs.contains("post({ t: 'blank'") &&
-      clickJs.contains("post({ t: 'attach'"),
+  check(
+      clickJs.contains("post({ t: 'blank'") &&
+          clickJs.contains("post({ t: 'attach'"),
       'JS 侧把 _blank 与附件改成 post 消息');
-  check(!clickJs.contains('location.href = target'),
-      '不再用同页跳转降级（会把原页面顶掉）');
+  check(!clickJs.contains('location.href = target'), '不再用同页跳转降级（会把原页面顶掉）');
 
   stdout.writeln('=== 43. 0.6.1 收口（切窗口停声 / 返回确认 / 下载入口）===');
   final probeJs = read('lib/services/player_probe_js.dart');
@@ -1813,68 +1973,78 @@ void main() {
 
   // 切走窗口时暂停离开的窗口：脚本本身不动（播放器已在多处用它），只加调用点。
   // 真机验证时「点 + 新建窗口」这条路径漏过，所以收口成「监听活动窗口变化」一个点。
-  check(probeJs.contains('const String kPauseWebVideosJs') &&
-      probeJs.contains("querySelectorAll('video')"),
+  check(
+      probeJs.contains('const String kPauseWebVideosJs') &&
+          probeJs.contains("querySelectorAll('video')"),
       '暂停脚本仍只停 <video>，不被本版改写');
-  check(windowsUi.contains('kPauseWebVideosJs'),
-      '多窗口页调用暂停脚本（切窗口停声）');
-  check(windowsUi.contains('_windows.addListener(_onActiveWindowChanged)') &&
-      windowsUi.contains('_windows.removeListener(_onActiveWindowChanged)'),
+  check(windowsUi.contains('kPauseWebVideosJs'), '多窗口页调用暂停脚本（切窗口停声）');
+  check(
+      windowsUi.contains('_windows.addListener(_onActiveWindowChanged)') &&
+          windowsUi.contains('_windows.removeListener(_onActiveWindowChanged)'),
       '停声收口在「活动窗口变化」一个监听上，订阅与注销成对');
   // 0.7.6 起先 `setState` 再判断要不要停声，所以守卫写成 `!switched || ...`
-  check(windowsUi.contains('if (!switched || previous == null || previous == current) return;') &&
-      windowsUi.contains('_pauseWindowMedia(previous)'),
+  check(
+      windowsUi.contains(
+              'if (!switched || previous == null || previous == current) return;') &&
+          windowsUi.contains('_pauseWindowMedia(previous)'),
       '暂停的是「离开的那个窗口」，不是进入的那个');
   check(!windowsUi.contains('_activateWindow'),
       '不再逐个入口包一层：点卡片 / 长按 / 点 + / _blank 开窗都走同一个监听');
-  check(windowsUi.contains('vids[i].pause()') == false &&
-      !windowsUi.contains('.play()'),
+  check(
+      windowsUi.contains('vids[i].pause()') == false &&
+          !windowsUi.contains('.play()'),
       '不自动续播（切回来不会突然出声）');
   // 0.8.0：主界面就是标签，没有「进多窗口页」这个动作了；
   // 切标签时的停声收口在「活动标签变化」监听里
-  check(windowsUi.contains('_pauseWindowMedia(previous)'),
-      '切标签时暂停离开的那个标签的网页媒体');
+  check(
+      windowsUi.contains('_pauseWindowMedia(previous)'), '切标签时暂停离开的那个标签的网页媒体');
 
   // 返回：0.6.1 是「≥2 个窗口要确认」，0.7.0 改成「离开不关标签，只有全部关闭才确认」
   // 0.8.1：标签页不再自挂 PopScope（同一路由两个 PopScope 会把一次返回各处理一遍），
   // 改为向 AppState 登记拦截器，由根路由统一调度
-  check(!windowsUi.contains('onPopInvokedWithResult') &&
-      windowsUi.contains('addBackInterceptor(_handlePageBack)') &&
-      windowsUi.contains('removeBackInterceptor(_handlePageBack)'),
+  check(
+      !windowsUi.contains('onPopInvokedWithResult') &&
+          windowsUi.contains('addBackInterceptor(_handlePageBack)') &&
+          windowsUi.contains('removeBackInterceptor(_handlePageBack)'),
       '标签页用返回拦截器接管页面层返回（登记与注销成对）');
-  check(windowsUi.contains('resolvePageBack(') &&
-      !windowsUi.contains("tooltip: '回到浏览器（标签保留）'"),
+  check(
+      windowsUi.contains('resolvePageBack(') &&
+          !windowsUi.contains("tooltip: '回到浏览器（标签保留）'"),
       '页面层返回走 back_router 判定，左上角返回箭头已删');
-  check(windowsUi.contains('_confirmCloseAll') &&
-      windowsUi.contains('将关闭') &&
-      windowsUi.contains('页面与进度不会保留'),
+  check(
+      windowsUi.contains('_confirmCloseAll') &&
+          windowsUi.contains('将关闭') &&
+          windowsUi.contains('页面与进度不会保留'),
       '只有「关闭全部标签」才二次确认');
-  check(!windowsUi.contains('maybePop'),
-      '不再用会绕过确认的 maybePop');
+  check(!windowsUi.contains('maybePop'), '不再用会绕过确认的 maybePop');
 
   // 下载入口与进行中圆点
-  check(windowsUi.contains("value: 'downloads', child: Text('下载任务')") &&
-      windowsUi.contains('DownloadTasksPage'),
+  check(
+      windowsUi.contains("value: 'downloads', child: Text('下载任务')") &&
+          windowsUi.contains('DownloadTasksPage'),
       '⋮ 菜单有「下载任务」并跳到下载页');
   // 0.8.0：圆点从底栏的窗口按钮挪到右上角标签数按钮上，能力不丢
-  check(windowsUi.contains('bool get _hasActiveDownload') &&
-      windowsUi.contains('hasActiveDownload: _hasActiveDownload'),
+  check(
+      windowsUi.contains('bool get _hasActiveDownload') &&
+          windowsUi.contains('hasActiveDownload: _hasActiveDownload'),
       '下载圆点挪到标签数按钮上');
-  check(read('lib/ui/widgets/tab_count_button.dart').contains('hasActiveDownload'),
+  check(
+      read('lib/ui/widgets/tab_count_button.dart')
+          .contains('hasActiveDownload'),
       '标签数按钮接了下载圆点');
   check(downloadPage061.contains('class DownloadTasksPage'),
       '下载页仍是任务队列的唯一实现（多窗口只是多一个入口）');
 
   // 0.8.0：角标换成右上角的「方框数字」，恒 ≥1（主界面自己就是一个标签）
-  check(browser.contains('TabCountButton') &&
-      browser.contains('count: state.count'),
+  check(
+      browser.contains('TabCountButton') &&
+          browser.contains('count: state.count'),
       '右上角标签数按钮显示真实标签数（含主界面）');
 
   // README：0.6.0 推翻的两句不能再回来，满额描述与代码一致
   check(!readme061.contains('不注入嗅探') && !readme061.contains('轻量浏览上下文'),
       'README 不再写多窗口不注入嗅探');
-  check(!readme061.contains('不会自动新开窗口'),
-      'README 不再写 window.open 不开新窗口');
+  check(!readme061.contains('不会自动新开窗口'), 'README 不再写 window.open 不开新窗口');
   check(readme061.contains('拒绝新建') && readme061.contains('请先关闭一个'),
       'README 的满额描述与代码一致（拒绝新建并提示）');
 
@@ -1894,80 +2064,96 @@ void main() {
       'main.dart 不再有底部导航与三页 IndexedStack');
   check(main070.contains('static const double _navBarHeight = 0;'),
       '小窗 / 面板的底部避让不再留 62dp（只避系统手势条）');
-  check(main070.contains('bottom: media.padding.bottom +'),
-      '悬停提示的底部位置加上手势条高度');
-  check(!read('lib/state/app_state.dart').contains('int get tabIndex') &&
-      !read('lib/state/app_state.dart').contains('void setTab'),
+  check(main070.contains('bottom: media.padding.bottom +'), '悬停提示的底部位置加上手势条高度');
+  check(
+      !read('lib/state/app_state.dart').contains('int get tabIndex') &&
+          !read('lib/state/app_state.dart').contains('void setTab'),
       'AppState 不再有 tabIndex / setTab（没有标签可切）');
 
   // 文件与设置改为路由
-  check(files070.contains('class FilesTab') &&
-      browser070.contains("MaterialPageRoute<void>(builder: (_) => const FilesTab())"),
+  check(
+      files070.contains('class FilesTab') &&
+          browser070.contains(
+              "MaterialPageRoute<void>(builder: (_) => const FilesTab())"),
       '文件页是 push 出来的路由');
   // 0.8.0：设置仍在右上角 ⋮ 里（底栏删除后它也是首页「常用功能」的一格）
-  check(browser070.contains('const SettingsTab()') &&
-      browser070.contains('_runHomeAction'),
+  check(
+      browser070.contains('const SettingsTab()') &&
+          browser070.contains('_runHomeAction'),
       '设置从右上角 ⋮ 与首页常用功能都能进');
   check(files070.contains('Navigator.of(context).maybePop()'),
       '文件页空态的「去浏览器」改成 pop');
-  check(read('lib/ui/download_tasks_page.dart').contains('Navigator.of(context).maybePop()'),
+  check(
+      read('lib/ui/download_tasks_page.dart')
+          .contains('Navigator.of(context).maybePop()'),
       '下载页空态的「去浏览器」改成 pop');
 
   // 统一首页
-  check(home070.contains('class BrowserHomeView') &&
-      home070.contains('class ContinueCard') &&
-      home070.contains('class ShortcutSection') &&
-      home070.contains('class HomeContent'),
+  check(
+      home070.contains('class BrowserHomeView') &&
+          home070.contains('class ContinueCard') &&
+          home070.contains('class ShortcutSection') &&
+          home070.contains('class HomeContent'),
       '首页四段都在共用组件里');
-  check(home070.contains('class HomeActionsSection') &&
-      read('lib/services/home_actions.dart').contains('HomeActionId.files'),
+  check(
+      home070.contains('class HomeActionsSection') &&
+          read('lib/services/home_actions.dart').contains('HomeActionId.files'),
       '常用功能宫格含「文件」（0.7.4 从站点宫格挪过来）');
-  check(!tabs070.contains('_WindowHomeView'),
-      '标签页不再有自己那套只有搜索框的首页');
+  check(!tabs070.contains('_WindowHomeView'), '标签页不再有自己那套只有搜索框的首页');
 
   // 标签状态提升
-  check(main070.contains('ChangeNotifierProvider(') &&
-      main070.contains('WindowsState()'),
+  check(
+      main070.contains('ChangeNotifierProvider(') &&
+          main070.contains('WindowsState()'),
       'WindowsState 提到应用级');
   check(!tabs070.contains('ChangeNotifierProvider<WindowsState>'),
       '标签页不再自建 WindowsState');
   check(tabs070.contains('if (_windows.count == 0)'),
       '进入标签页时只在没有标签时才新建（不每次多开一个）');
   // 0.8.1：`_leaveTabs` 随 0.8.0 的「标签页入口」一起退役，根路由只收起总览
-  check(tabs070.contains('void _closeGrid()') &&
-      !tabs070.contains('关闭全部 \$count 个标签？'),
+  check(
+      tabs070.contains('void _closeGrid()') &&
+          !tabs070.contains('关闭全部 \$count 个标签？'),
       '返回只收起总览，不关标签');
 
   // 标签页按 Chrome 重排
-  check(grid070.contains('class TabGridView') &&
-      grid070.contains("hintText: '搜索标签页'") &&
-      grid070.contains('crossAxisCount: 2'),
+  check(
+      grid070.contains('class TabGridView') &&
+          grid070.contains("hintText: '搜索标签页'") &&
+          grid070.contains('crossAxisCount: 2'),
       '顶部动作行 + 搜索框 + 2 列网格');
-  check(grid070.contains('切换为列表') && grid070.contains('切换为网格'),
-      '网格 / 列表可切换');
+  check(grid070.contains('切换为列表') && grid070.contains('切换为网格'), '网格 / 列表可切换');
   check(grid070.contains('class _TabCard') && grid070.contains('class _TabRow'),
       '卡片与列表两种形态');
   check(grid070.contains('RawImage(') && grid070.contains('class _TabPreview'),
       '内容区优先缩略图，取不到退化成主色首字');
-  check(grid070.contains('onNew: full ? null : widget.onNew') &&
-      grid070.contains('tabLimitMessage()'),
+  check(
+      grid070.contains('onNew: full ? null : widget.onNew') &&
+          grid070.contains('tabLimitMessage()'),
       '达到上限时「+」禁用并说明原因，不静默失败');
-  check(tabs070.contains('captureThumbnail') && tabs070.contains('RepaintBoundary('),
+  check(
+      tabs070.contains('captureThumbnail') &&
+          tabs070.contains('RepaintBoundary('),
       '切走标签时截一张快照给总览卡片');
 
   // 缩略图可行性有结论，且没有为此新增原生通道
-  check(thumbsDoc.contains('RepaintBoundary.toImage()') && thumbsDoc.contains('可用'),
+  check(
+      thumbsDoc.contains('RepaintBoundary.toImage()') &&
+          thumbsDoc.contains('可用'),
       '缩略图可行性结论写在 docs/SPECS/v0.7.0-tab-thumbnails.md');
-  check(!read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt')
+  check(
+      !read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt')
           .contains('PixelCopy'),
       'toImage 可用，不新增原生 PixelCopy 通道');
 
   // 模型与注册表
-  check(model070.contains('final String? iconUrl') &&
-      model070.contains("'iconUrl': iconUrl"),
+  check(
+      model070.contains('final String? iconUrl') &&
+          model070.contains("'iconUrl': iconUrl"),
       '标签快照带站点图标');
-  check(registry070.contains('bool markUsed(String id)') &&
-      registry070.contains('List<String> get leastRecentlyUsed'),
+  check(
+      registry070.contains('bool markUsed(String id)') &&
+          registry070.contains('List<String> get leastRecentlyUsed'),
       '注册表记使用顺序（为 0.7.1 的 LRU 冻结预留）');
   check(registry070.contains('static const int maxWindows = maxTabs'),
       '标签总数上限改为取 tab_freeze 的 maxTabs（0.7.1 放到 20）');
@@ -1983,8 +2169,7 @@ void main() {
     final name = f.split('/').last;
     check(!src.contains('backgroundColor: Colors.transparent'),
         '$name 的 Scaffold 不许用透明底（拆 tab 后会露黑）');
-    check(src.contains('backgroundColor: p.bg'),
-        '$name 的 Scaffold 必须自带 p.bg');
+    check(src.contains('backgroundColor: p.bg'), '$name 的 Scaffold 必须自带 p.bg');
   }
   check(main070.contains('backgroundColor: p.bg'),
       '根 Scaffold 显式给底色，不依赖 Theme 的默认值');
@@ -1997,11 +2182,13 @@ void main() {
   final grid071 = read('lib/ui/tab_grid.dart');
   final readme071 = read('README.md');
 
-  check(freeze070.contains('const int maxTabs = 20') &&
-      freeze070.contains('const int maxLive = 5'),
+  check(
+      freeze070.contains('const int maxTabs = 20') &&
+          freeze070.contains('const int maxLive = 5'),
       '容量常量：20 个标签、5 个活的');
-  check(freeze070.contains('FreezePlan planFreeze(') &&
-      freeze070.contains('protectedIds'),
+  check(
+      freeze070.contains('FreezePlan planFreeze(') &&
+          freeze070.contains('protectedIds'),
       '冻结策略是纯函数，且能跳过被保护的标签');
   check(freeze070.contains('class FreezePlan') && freeze070.contains('allowed'),
       '能报告「全都在用时不允许再占活位」');
@@ -2010,42 +2197,46 @@ void main() {
       '标签总数上限取 maxTabs');
   check(registry071.contains('static const int maxLiveTabs = maxLive'),
       '活的 WebView 上限取 maxLive');
-  check(registry071.contains('int get liveCount') &&
-      registry071.contains('List<String> get liveIdsLeastRecentlyUsed'),
+  check(
+      registry071.contains('int get liveCount') &&
+          registry071.contains('List<String> get liveIdsLeastRecentlyUsed'),
       '注册表能报活的标签数与它们的 LRU 顺序');
-  check(registry071.contains('bool markFrozen(') &&
-      registry071.contains('bool markLive('),
+  check(
+      registry071.contains('bool markFrozen(') &&
+          registry071.contains('bool markLive('),
       '冻结 / 唤醒是快照上的状态切换');
-  check(registry071.contains('bool setScrollY(') &&
-      registry071.contains('y < 0) return false'),
+  check(
+      registry071.contains('bool setScrollY(') &&
+          registry071.contains('y < 0) return false'),
       '滚动位置可记可读，负数是取错值不是「到顶部」');
 
-  check(model071.contains('enum TabState') &&
-      model071.contains('bool get isFrozen'),
+  check(
+      model071.contains('enum TabState') &&
+          model071.contains('bool get isFrozen'),
       '标签快照带 frozen 状态');
-  check(model071.contains('final double scrollY'),
-      '标签快照带滚动位置');
+  check(model071.contains('final double scrollY'), '标签快照带滚动位置');
 
   check(tabs071.contains('windows.where((w) => !w.isFrozen)'),
       'IndexedStack 只装活着的标签（冻结的不在树上）');
-  check(tabs071.contains('Future<void> _freezeTab(String id)') &&
-      tabs071.contains('_windows.markFrozen(id)'),
+  check(
+      tabs071.contains('Future<void> _freezeTab(String id)') &&
+          tabs071.contains('_windows.markFrozen(id)'),
       '冻结 = 标状态 + 卸载 controller');
-  check(tabs071.contains('void _wakeTab(String id)') &&
-      tabs071.contains('_windows.markLive(id)'),
+  check(
+      tabs071.contains('void _wakeTab(String id)') &&
+          tabs071.contains('_windows.markLive(id)'),
       '唤醒 = 标活，由 view 重建并 reload');
   check(tabs071.contains('Future<void> _freezeOverflow()'),
       '建 / 切之后按 LRU 把超额的冻掉');
-  check(tabs071.contains('w.loading || _isPlaying(w.id)'),
-      '正在加载或正在播放的标签不冻');
-  check(tabs071.contains('window.scrollY') &&
-      tabs071.contains('window.scrollTo(0,'),
+  check(tabs071.contains('w.loading || _isPlaying(w.id)'), '正在加载或正在播放的标签不冻');
+  check(
+      tabs071.contains('window.scrollY') &&
+          tabs071.contains('window.scrollTo(0,'),
       '唤醒后滚回切走时的位置');
 
   check(grid071.contains('kFrozenLabel') && grid071.contains('Opacity('),
       '冻结卡片降饱和并标「已暂停」');
-  check(grid071.contains('tabLimitMessage()'),
-      '上限文案取统一函数，不写死数字');
+  check(grid071.contains('tabLimitMessage()'), '上限文案取统一函数，不写死数字');
 
   check(readme071.contains('20') && readme071.contains('已暂停'),
       'README 写明 20 个标签与「已暂停」');
@@ -2059,57 +2250,63 @@ void main() {
   final main072 = read('lib/main.dart');
   final page072 = read('lib/ui/browser_windows_page.dart');
 
-  check(codec072.contains('class TabCodec') &&
-      codec072.contains('static Map<String, Object?> encodeTab'),
+  check(
+      codec072.contains('class TabCodec') &&
+          codec072.contains('static Map<String, Object?> encodeTab'),
       '编解码是纯 Dart（能 dart run 验）');
   check(!codec072.contains("import 'package:shared_preferences"),
       '纯 Dart 侧不 import shared_preferences（注释里提到不算）');
-  check(codec072.contains("if (w.isHome) 'home': true"),
-      '首页标签有可识别标记（否则恢复出来认不出）');
-  check(codec072.contains('滚动') || codec072.contains('scrollY'),
-      '滚动位置进 JSON');
-  check(!codec072.contains("'tabState': ") &&
-      codec072.contains('冻结态不进 JSON') == false,
+  check(
+      codec072.contains("if (w.isHome) 'home': true"), '首页标签有可识别标记（否则恢复出来认不出）');
+  check(codec072.contains('滚动') || codec072.contains('scrollY'), '滚动位置进 JSON');
+  check(
+      !codec072.contains("'tabState': ") &&
+          codec072.contains('冻结态不进 JSON') == false,
       '冻结态不写进 JSON（用注释与结构保证）');
   check(codec072.contains('static List<BrowserWindow> applyLiveBudget'),
       '有「前 5 个活」的预算函数');
-  check(codec072.contains('static TabRestoreResult decodeList') &&
-      codec072.contains('TabRestoreStatus.failed'),
+  check(
+      codec072.contains('static TabRestoreResult decodeList') &&
+          codec072.contains('TabRestoreStatus.failed'),
       '解析失败有独立状态，不抛异常');
 
-  check(store072.contains('kStorageKey') &&
-      store072.contains('nerelict_tabs_v1'),
+  check(
+      store072.contains('kStorageKey') && store072.contains('nerelict_tabs_v1'),
       '落盘键名是 nerelict_tabs_v1');
-  check(store072.contains('if (tabs.isEmpty)') && store072.contains('prefs.remove'),
+  check(
+      store072.contains('if (tabs.isEmpty)') &&
+          store072.contains('prefs.remove'),
       '空列表时删键，不留空数组');
   check(store072.contains('export') || store072.contains('TabCodec'),
       '存储层复用纯编解码');
 
-  check(state072.contains('Future<void> restore()') &&
-      state072.contains('bool get restoreDone'),
+  check(
+      state072.contains('Future<void> restore()') &&
+          state072.contains('bool get restoreDone'),
       '状态层有恢复接口与完成标记');
-  check(state072.contains('_schedulePersist') ||
-      state072.contains('void _schedulePersist()'),
+  check(
+      state072.contains('_schedulePersist') ||
+          state072.contains('void _schedulePersist()'),
       '落盘有合并窗口');
-  check(state072.contains('Future<void> persistNow()'),
-      '有立即落盘（切后台用）');
-  check(main072.contains('WidgetsBindingObserver') &&
-      main072.contains('AppLifecycleState.paused') &&
-      main072.contains('persistNow'),
+  check(state072.contains('Future<void> persistNow()'), '有立即落盘（切后台用）');
+  check(
+      main072.contains('WidgetsBindingObserver') &&
+          main072.contains('AppLifecycleState.paused') &&
+          main072.contains('persistNow'),
       '切后台强制落盘');
-  check(page072.contains('ensureRestored()'),
-      '进标签页先等恢复完成，避免抢先生成一个');
+  check(page072.contains('ensureRestored()'), '进标签页先等恢复完成，避免抢先生成一个');
   // 0.8.7：冷启动从「只保当前 1 个」改成「保活动 + 最近两个」（kColdStartLive = 3）
-  check(page072.contains('void _keepRecentLive()') &&
-      page072.contains('leastRecentlyUsed.reversed') &&
-      read('lib/services/tab_freeze.dart').contains('const int kColdStartLive = 3;'),
+  check(
+      page072.contains('void _keepRecentLive()') &&
+          page072.contains('leastRecentlyUsed.reversed') &&
+          read('lib/services/tab_freeze.dart')
+              .contains('const int kColdStartLive = 3;'),
       '恢复后保活最近 3 个标签（活动 + 最近两个）');
   check(page072.contains('reloadFromSnapshot'),
       '唤醒时按快照地址重新加载（view 复用旧 State，initState 不会重跑）');
-  check(page072.contains('takeRestoreScroll'),
-      '滚动位置由 view 主动取，不靠一次性 widget 参数');
-  check(read('README.md').contains('不预加载'),
-      'README 写明恢复不预加载');
+  check(
+      page072.contains('takeRestoreScroll'), '滚动位置由 view 主动取，不靠一次性 widget 参数');
+  check(read('README.md').contains('不预加载'), 'README 写明恢复不预加载');
 
   stdout.writeln('=== 47. 0.7.3 标签分组与闲置归档 ===');
   final groups073 = read('lib/services/tab_groups.dart');
@@ -2118,62 +2315,66 @@ void main() {
   final grid073 = read('lib/ui/tab_grid.dart');
   final readme073 = read('README.md');
 
-  check(groups073.contains('class TabGroup') &&
-      groups073.contains('List<TabGroupBucket> bucketize'),
+  check(
+      groups073.contains('class TabGroup') &&
+          groups073.contains('List<TabGroupBucket> bucketize'),
       '分组是纯 Dart：组模型 + 按组聚合');
-  check(groups073.contains('kTabGroupColors') &&
-      groups073.contains('String nextGroupId'),
+  check(
+      groups073.contains('kTabGroupColors') &&
+          groups073.contains('String nextGroupId'),
       '组有预设色，新组 id 不与已有冲突');
-  check(groups073.contains('kUngroupedLabel'),
-      '未分组有固定展示名');
-  check(groups073.contains('collapsedGroupIds'),
-      '折叠状态由调用方传入，聚合函数不持有状态');
+  check(groups073.contains('kUngroupedLabel'), '未分组有固定展示名');
+  check(groups073.contains('collapsedGroupIds'), '折叠状态由调用方传入，聚合函数不持有状态');
 
-  check(archive073.contains('const Duration kArchiveIdleFor') &&
-      archive073.contains('Duration(days: 7)'),
+  check(
+      archive073.contains('const Duration kArchiveIdleFor') &&
+          archive073.contains('Duration(days: 7)'),
       '闲置阈值是 7 天');
-  check(archive073.contains('List<String> pickArchivable') &&
-      archive073.contains('isActive') &&
-      archive073.contains('hasGroup'),
+  check(
+      archive073.contains('List<String> pickArchivable') &&
+          archive073.contains('isActive') &&
+          archive073.contains('hasGroup'),
       '归档判定跳过当前 / 上组 / 首页标签');
-  check(archive073.contains('const int kArchiveMax'),
-      '归档有上限，不做无限堆积');
-  check(archive073.contains('String archiveSummary'),
-      '归档区文案统一');
+  check(archive073.contains('const int kArchiveMax'), '归档有上限，不做无限堆积');
+  check(archive073.contains('String archiveSummary'), '归档区文案统一');
 
-  check(registry073.contains('List<TabGroup> get groups') &&
-      registry073.contains('TabGroup addGroup('),
+  check(
+      registry073.contains('List<TabGroup> get groups') &&
+          registry073.contains('TabGroup addGroup('),
       '注册表管组');
-  check(registry073.contains('bool removeGroup(String groupId)') &&
-      registry073.contains('closeGroup'),
+  check(
+      registry073.contains('bool removeGroup(String groupId)') &&
+          registry073.contains('closeGroup'),
       '能只删组（标签留下）与整组关闭（连标签）');
-  check(registry073.contains('List<BrowserWindow> get activeWindows') &&
-      registry073.contains('int get archivedCount'),
+  check(
+      registry073.contains('List<BrowserWindow> get activeWindows') &&
+          registry073.contains('int get archivedCount'),
       '活动与归档是两个口径');
-  check(registry073.contains('bool get isFull => count >= maxWindows') &&
-      registry073.contains('count => activeWindows.length'),
+  check(
+      registry073.contains('bool get isFull => count >= maxWindows') &&
+          registry073.contains('count => activeWindows.length'),
       '20 个上限只算活动标签（归档不占名额）');
-  check(registry073.contains('bool archive(String id') &&
-      registry073.contains('TabState.frozen'),
+  check(
+      registry073.contains('bool archive(String id') &&
+          registry073.contains('TabState.frozen'),
       '归档的标签同时被冻结（不占活的预算）');
-  check(registry073.contains('lastUsedAt: DateTime.now().millisecondsSinceEpoch'),
+  check(
+      registry073.contains('lastUsedAt: DateTime.now().millisecondsSinceEpoch'),
       '使用时间写进快照（跨进程判闲置）');
 
-  check(grid073.contains('class _GroupBar') &&
-      grid073.contains('ArchiveSection'),
+  check(
+      grid073.contains('class _GroupBar') && grid073.contains('ArchiveSection'),
       'UI 有分组条与归档区');
-  check(grid073.contains('class _GroupHeader') &&
-      grid073.contains('_collapsed'),
+  check(
+      grid073.contains('class _GroupHeader') && grid073.contains('_collapsed'),
       '组可折叠（折叠只出组头）');
-  check(grid073.contains('class _CardMenu') &&
-      grid073.contains("收进归档"),
+  check(grid073.contains('class _CardMenu') && grid073.contains("收进归档"),
       '卡片菜单能移组与收进归档');
   check(grid073.contains('kFrozenLabel') || grid073.contains('isFrozen'),
       '冻结状态在卡片上仍可见');
   check(read('lib/state/settings_state.dart').contains('autoArchiveTabs'),
       '自动归档可在设置里关');
-  check(readme073.contains('不占 20 个名额'),
-      'README 写明归档不占名额');
+  check(readme073.contains('不占 20 个名额'), 'README 写明归档不占名额');
 
   stdout.writeln('=== 48. 0.7.4 每个标签都是一张首页 ===');
   final actions074 = read('lib/services/home_actions.dart');
@@ -2182,70 +2383,72 @@ void main() {
   final favPage074 = read('lib/ui/web_favorites_page.dart');
   final readme074 = read('README.md');
 
-  check(actions074.contains('const List<HomeAction> kHomeActions') &&
-      actions074.contains('HomeActionId.files') &&
-      actions074.contains('HomeActionId.downloads') &&
-      actions074.contains('HomeActionId.settings'),
+  check(
+      actions074.contains('const List<HomeAction> kHomeActions') &&
+          actions074.contains('HomeActionId.files') &&
+          actions074.contains('HomeActionId.downloads') &&
+          actions074.contains('HomeActionId.settings'),
       '常用功能三格是纯 Dart 常量表');
   // 0.7.4 收尾：历史 / 收藏在第三段已有入口，标签在标签页里是冗余——三格只留文件 / 下载 / 设置
-  check(!actions074.contains('HomeActionId.history') &&
-      !actions074.contains('HomeActionId.favorites') &&
-      !actions074.contains('HomeActionId.tabs'),
+  check(
+      !actions074.contains('HomeActionId.history') &&
+          !actions074.contains('HomeActionId.favorites') &&
+          !actions074.contains('HomeActionId.tabs'),
       '常用功能不重复第三段的历史 / 收藏，也不放冗余的标签入口');
-  check(actions074.contains('const int kQuickSitesMax = 8'),
-      '常用站点上限 8');
-  check(actions074.contains('quickSitesFullMessage'),
-      '满了有提示文案，不静默丢弃');
+  check(actions074.contains('const int kQuickSitesMax = 8'), '常用站点上限 8');
+  check(actions074.contains('quickSitesFullMessage'), '满了有提示文案，不静默丢弃');
   check(!actions074.contains("import 'package:flutter"),
       '功能定义不引 Flutter（可 dart run 验）');
 
   // 标签首页形态：isHome 时不出地址栏与底部工具条
-  check(tabs074.contains('if (showHome)') &&
-      tabs074.contains('_buildHomeTopBar(p, active)'),
+  check(
+      tabs074.contains('if (showHome)') &&
+          tabs074.contains('_buildHomeTopBar(p, active)'),
       '标签停在首页时用主页顶栏，而不是地址栏');
   // 0.8.0：底部工具条整段删除，两种形态都没有
-  check(!tabs074.contains('_buildBottomBar') && !tabs074.contains('_bottomButton'),
+  check(
+      !tabs074.contains('_buildBottomBar') &&
+          !tabs074.contains('_bottomButton'),
       '底部工具条已整段删除（两种形态都没有）');
   // 0.8.0：顶栏的 `+` 删掉，新建只留在切换器顶栏
-  check(tabs074.contains('Widget _buildHomeTopBar') &&
-      tabs074.contains('TabCountButton') &&
-      !tabs074.contains("tooltip: '新建标签'"),
+  check(
+      tabs074.contains('Widget _buildHomeTopBar') &&
+          tabs074.contains('TabCountButton') &&
+          !tabs074.contains("tooltip: '新建标签'"),
       '主页顶栏是 品牌 / 标签数 / ⋮，没有 +');
   check(tabs074.contains('final showHome = active != null && active.isHome;'),
       '两态由 isHome 决定（与主界面 _hasPage 同一套判断）');
 
   // 首页三段：功能 → 站点 → 收藏 / 历史
-  check(home074.contains('class HomeActionsSection') &&
-      home074.contains('class ShortcutSection'),
+  check(
+      home074.contains('class HomeActionsSection') &&
+          home074.contains('class ShortcutSection'),
       '首页有常用功能与常用站点两段');
-  check(home074.contains('Text(\'常用功能\'') &&
-      home074.contains('Text(\'常用站点\''),
+  check(home074.contains('Text(\'常用功能\'') && home074.contains('Text(\'常用站点\''),
       '两段各有标题');
   final actionsIdx = home074.indexOf('actions,');
   final shortcutsIdx = home074.indexOf('shortcuts,');
-  check(actionsIdx > 0 && shortcutsIdx > actionsIdx,
-      '功能段在站点段之前（手段先于目标）');
+  check(actionsIdx > 0 && shortcutsIdx > actionsIdx, '功能段在站点段之前（手段先于目标）');
   check(home074.contains('final sites = favorites.quickAccessItems'),
       '常用站点读收藏里的 quickAccess，不再写死');
-  check(!home074.contains('hlsjs.video-dev.org') &&
-      !home074.contains('www.baidu.com'),
+  check(
+      !home074.contains('hlsjs.video-dev.org') &&
+          !home074.contains('www.baidu.com'),
       '写死的四个站点已删掉');
-  check(!home074.contains('class QuickAccessBody'),
-      '「快速访问」分段已删除');
+  check(!home074.contains('class QuickAccessBody'), '「快速访问」分段已删除');
 
-  check(home074.contains('iconUrl: site.iconUrl') ||
-      home074.contains('iconUrl: iconUrl'),
+  check(
+      home074.contains('iconUrl: site.iconUrl') ||
+          home074.contains('iconUrl: iconUrl'),
       '常用站点带收藏抓到的图标（取不到由 SiteIcon 降级）');
-  check(favPage074.contains('加到常用站点') &&
-      favPage074.contains('canAddQuickSite'),
+  check(favPage074.contains('加到常用站点') && favPage074.contains('canAddQuickSite'),
       '收藏页能加 / 移常用站点，并做上限判定');
-  check(favPage074.contains('bookmark_add_outlined'),
-      '收藏页用的是书签图标（与「收藏本页」的星标区分）');
+  check(
+      favPage074.contains('bookmark_add_outlined'), '收藏页用的是书签图标（与「收藏本页」的星标区分）');
 
   check(readme074.contains('常用功能') && readme074.contains('常用站点'),
       'README 写明首页两段的名称');
-  check(readme074.contains('地址栏'),
-      'README 提到地址栏形态');
+  check(readme074.contains('地址栏'), 'README 提到地址栏形态');
 
   stdout.writeln('=== 49. 返回键优先级与播放器生命周期 ===');
   final main049 = read('lib/main.dart');
@@ -2262,53 +2465,52 @@ void main() {
   final hb = bodyOf(main049, 'Future<void> _handleBack(');
   final closeIdx = hb.indexOf('state.closePlayer()');
   final pageIdx = hb.indexOf('await state.handleBack()');
-  check(closeIdx > 0 && pageIdx > 0 && closeIdx < pageIdx,
-      '主界面返回先关播放器，再让页面后退');
-  check(!hb.contains('setPlayerMode(PlayerMode.panel)') ||
-      hb.indexOf('setPlayerMode') > pageIdx,
+  check(closeIdx > 0 && pageIdx > 0 && closeIdx < pageIdx, '主界面返回先关播放器，再让页面后退');
+  check(
+      !hb.contains('setPlayerMode(PlayerMode.panel)') ||
+          hb.indexOf('setPlayerMode') > pageIdx,
       '全屏不再只缩成浮层：一次关干净，不用按第二下');
 
   // 0.8.1：播放器归壳层（main.dart 的 resolveShellBack），页面层只管
   // 总览 / 网页后退 / 回首页——两段顺序写在 back_router.dart 的两个纯函数里
   final hbT = bodyOf(tabs049, 'Future<bool> _handlePageBack()', 3200);
-  check(!hbT.contains('closePlayer()'),
-      '页面层不再自己关播放器（顺序交给壳层，避免两边各关一次）');
+  check(!hbT.contains('closePlayer()'), '页面层不再自己关播放器（顺序交给壳层，避免两边各关一次）');
   check(hbT.contains('resolvePageBack(') && !hbT.contains('gridShown'),
       '页面层返回由 back_router 判定（0.8.4 起不再有「总览」这一维）');
 
   // 问题 1：标签页不再无条件离开
-  check(tabs049.contains('Future<bool> _handlePageBack()') &&
-      tabs049.contains('addBackInterceptor(_handlePageBack)'),
+  check(
+      tabs049.contains('Future<bool> _handlePageBack()') &&
+          tabs049.contains('addBackInterceptor(_handlePageBack)'),
       '系统返回走统一优先级（登记拦截器，不自挂 PopScope）');
-  check(!tabs049.contains('unawaited(_leaveTabs());'),
-      '返回不再无条件走 _leaveTabs');
-  check(hbT.contains('await controller.goBack()'),
-      '能后退就退一页，而不是把标签页关掉');
+  check(!tabs049.contains('unawaited(_leaveTabs());'), '返回不再无条件走 _leaveTabs');
+  check(hbT.contains('await controller.goBack()'), '能后退就退一页，而不是把标签页关掉');
 
   // 问题 2：小窗也不受保护
   check(!state049.contains('keepPlayer || _playerMode == PlayerMode.mini'),
       '小窗不再被 keepPlayer 保护：退出网页时一并关掉');
-  check(main049.contains('state.closePlayer()') &&
-      !bodyOf(main049, 'Future<void> _handleBack(')
-          .contains('_playerMode == PlayerMode.mini'),
+  check(
+      main049.contains('state.closePlayer()') &&
+          !bodyOf(main049, 'Future<void> _handleBack(')
+              .contains('_playerMode == PlayerMode.mini'),
       '返回时不再区分形态，浮层 / 全屏 / 小窗都关');
 
   // 问题 3：退出网页（回首页）时收掉播放器（0.8.0：主界面与标签页是同一份实现）
-  check(bodyOf(tabs049, 'void _goHomeActive()', 700)
+  check(
+      bodyOf(tabs049, 'void _goHomeActive()', 700)
           .contains('resetPageResources()'),
       '回首页时一并收播放器');
-  check(bodyOf(tabs049, 'void _goHomeActive()', 700)
+  check(
+      bodyOf(tabs049, 'void _goHomeActive()', 700)
           .contains('resetPageResources()'),
       '标签页回首页时一并收播放器');
 
   // 退无可退时不要和「关播放器」抢：交回上层处理
   final sb = bodyOf(tabs049, 'Future<bool> _handlePageBack()', 2600);
   // 0.8.2：canGoBack 加了 400ms 超时，不再是 `await controller.canGoBack()` 的字面形态
-  check(sb.contains('.canGoBack()') &&
-      sb.contains('await controller.goBack()'),
+  check(sb.contains('.canGoBack()') && sb.contains('await controller.goBack()'),
       '网页还能后退就退页，退到底才回首页');
-  check(sb.contains('PageBack.notHandled') &&
-      sb.contains('return false'),
+  check(sb.contains('PageBack.notHandled') && sb.contains('return false'),
       '停在首页时交回壳层走退出流程');
 
   stdout.writeln('=== 50. 0.7.6 标签页切标签必须重建 ===');
@@ -2316,7 +2518,9 @@ void main() {
 
   String seg(String needle, [int len = 1600]) {
     final i = tabs076.indexOf(needle);
-    return i < 0 ? '' : tabs076.substring(i, (i + len).clamp(0, tabs076.length));
+    return i < 0
+        ? ''
+        : tabs076.substring(i, (i + len).clamp(0, tabs076.length));
   }
 
   // 根因：只靠 context.watch 时，同一帧里的多次状态变动会把重建合并掉，
@@ -2327,18 +2531,15 @@ void main() {
   check(newWin.contains('setState'), '新建标签后重建（点 + 立刻切到新标签）');
   final goHome = seg('void _goHomeActive()');
   check(goHome.contains('setState'), '回首页后重建（点首页真的回到主页形态）');
-  check(seg('void _closeWindow(').contains('setState'),
-      '关闭标签后重建（换到相邻标签）');
-  check(seg('void _loadInWindow(').contains('setState'),
-      '在标签里导航后重建（切到网页形态）');
-  check(seg('void _closeGroup(').contains('setState'),
-      '整组关闭后重建');
-  check(seg('void _restoreAllArchived()').contains('setState'),
-      '全部恢复归档后重建');
+  check(seg('void _closeWindow(').contains('setState'), '关闭标签后重建（换到相邻标签）');
+  check(seg('void _loadInWindow(').contains('setState'), '在标签里导航后重建（切到网页形态）');
+  check(seg('void _closeGroup(').contains('setState'), '整组关闭后重建');
+  check(seg('void _restoreAllArchived()').contains('setState'), '全部恢复归档后重建');
 
   // 首页形态与地址栏形态由 isHome 决定，两者不能同时出现
-  check(tabs076.contains('final showHome = active != null && active.isHome;') &&
-      tabs076.contains('_buildHomeTopBar(p, active)'),
+  check(
+      tabs076.contains('final showHome = active != null && active.isHome;') &&
+          tabs076.contains('_buildHomeTopBar(p, active)'),
       '两态由 isHome 决定：首页用主页顶栏，网页用地址栏');
 
   stdout.writeln('=== 51. 0.7.8 标签页入口与小窗返回 ===');
@@ -2347,26 +2548,28 @@ void main() {
 
   // 点「标签页」按钮就该看到总览：默认落在当前页等于「点了没反应」
   // 0.8.4：切换器是路由，没有「进来先看总览」这种初值了
-  check(!tabs078.contains('_showGrid') &&
-      !tabs078.contains('showGridInitially') &&
-      tabs078.contains('bool _gridOpen = false;'),
+  check(
+      !tabs078.contains('_showGrid') &&
+          !tabs078.contains('showGridInitially') &&
+          tabs078.contains('bool _gridOpen = false;'),
       '切换器不再是页面内状态（0.8.4 改成独立路由）');
-  check(!tabs078.contains('PageBack.closeGrid') &&
-      tabs078.contains('Navigator.of(context).push(_gridRoute())') &&
-      !tabs078.contains('widget.onExit'),
+  check(
+      !tabs078.contains('PageBack.closeGrid') &&
+          tabs078.contains('Navigator.of(context).push(_gridRoute())') &&
+          !tabs078.contains('widget.onExit'),
       '切换器是独立路由：返回由 Navigator pop，不进判定表');
   // 0.9.2：新建后不再收起切换器，直接转发 `_newWindow`
-  check(tabs078.contains('onNew: _newWindow,'),
-      '总览里能新建标签，且建完留在切换器');
+  check(tabs078.contains('onNew: _newWindow,'), '总览里能新建标签，且建完留在切换器');
 
   // 小窗（mini）不抢返回：先退网页，退无可退才收窗
-  check(main078.contains('playerIsMini: state.playerMode == PlayerMode.mini') &&
-      main078.contains('ShellBack.closeMini'),
+  check(
+      main078.contains('playerIsMini: state.playerMode == PlayerMode.mini') &&
+          main078.contains('ShellBack.closeMini'),
       '主界面的返回对小窗让路（判定在 back_router）');
-  check(main078.contains('close mini player after page back'),
-      '网页退无可退才关小窗');
-  check(read('lib/services/back_router.dart').contains('playerIsMini') &&
-      !tabs078.contains('app.playerMode'),
+  check(main078.contains('close mini player after page back'), '网页退无可退才关小窗');
+  check(
+      read('lib/services/back_router.dart').contains('playerIsMini') &&
+          !tabs078.contains('app.playerMode'),
       '小窗让路收口在壳层（页面层不再判播放器形态）');
 
   stdout.writeln('=== 51b. 0.7.9 输入与退路 ===');
@@ -2378,55 +2581,58 @@ void main() {
   final ws079 = read('lib/state/windows_state.dart');
 
   // 联想：纯 Dart、只读、收藏优先
-  check(suggest079.contains('List<UrlSuggestion> buildSuggestions') &&
-      suggest079.contains('const int kSuggestionMax = 8'),
+  check(
+      suggest079.contains('List<UrlSuggestion> buildSuggestions') &&
+          suggest079.contains('const int kSuggestionMax = 8'),
       '联想是纯 Dart 函数，上限 8');
   check(!suggest079.contains("import 'package:flutter"),
       '联想不引 Flutter（可 dart run 验）');
-  check(suggest079.contains('s.url.toLowerCase().contains(q)') &&
-      suggest079.contains('s.title.toLowerCase().contains(q)'),
+  check(
+      suggest079.contains('s.url.toLowerCase().contains(q)') &&
+          suggest079.contains('s.title.toLowerCase().contains(q)'),
       'url 与 title 都参与不区分大小写匹配');
   check(suggest079.contains('if (q.isEmpty) return const <UrlSuggestion>[]'),
       '空查询返回空（不把首页内容重复一遍）');
   check(suggest079.contains('seen.add(suggestionKey(s.url))'),
       '同 URL 只出一条（按归一化键去重，尾斜杠 / 大小写不产生重复）');
-  check(suggest079.contains('fromFavorite: true'),
-      '收藏那条带标记（排序与图标都靠它）');
+  check(suggest079.contains('fromFavorite: true'), '收藏那条带标记（排序与图标都靠它）');
   check(!suggest079.contains('http.get') && !suggest079.contains('dio'),
       '不做网络搜索建议');
 
   // 输入框：订阅 controller、点击走 onSubmit
-  check(box079.contains('_ctrl.addListener(_refreshSuggestions)') &&
-      box079.contains('_ctrl.removeListener(_refreshSuggestions)'),
+  check(
+      box079.contains('_ctrl.addListener(_refreshSuggestions)') &&
+          box079.contains('_ctrl.removeListener(_refreshSuggestions)'),
       '输入框订阅 / 注销 controller，成对');
-  check(box079.contains('widget.onSubmit(s.url)') &&
-      box079.contains('void _pick(UrlSuggestion s)'),
+  check(
+      box079.contains('widget.onSubmit(s.url)') &&
+          box079.contains('void _pick(UrlSuggestion s)'),
       '点候选走与手输相同的 onSubmit 路径');
-  check(box079.contains('_showSuggestions = next.isNotEmpty'),
-      '没有候选时不展开下拉（不占位）');
+  check(
+      box079.contains('_showSuggestions = next.isNotEmpty'), '没有候选时不展开下拉（不占位）');
 
   // 最近关闭：模型纯 Dart、上限 5、同址替换
-  check(closed079.contains('class ClosedTab') &&
-      closed079.contains('const int kClosedTabsMax = 5'),
+  check(
+      closed079.contains('class ClosedTab') &&
+          closed079.contains('const int kClosedTabsMax = 5'),
       '最近关闭快照模型 + 上限 5');
-  check(!closed079.contains("import 'package:flutter"),
-      '快照模型不引 Flutter');
-  check(closed079.contains('List<ClosedTab> pushClosedTab') &&
-      closed079.contains('...current.where((e) => e.url != tab.url)'),
+  check(!closed079.contains("import 'package:flutter"), '快照模型不引 Flutter');
+  check(
+      closed079.contains('List<ClosedTab> pushClosedTab') &&
+          closed079.contains('...current.where((e) => e.url != tab.url)'),
       '同址再关替换而不是并存');
-  check(closed079.contains('static ClosedTab? fromJson'),
-      '坏数据能逐条跳过（返回 null）');
+  check(closed079.contains('static ClosedTab? fromJson'), '坏数据能逐条跳过（返回 null）');
   check(closedStore079.contains("kClosedTabsKey = 'nerelict_closed_tabs_v1'"),
       '落盘键是版本化的 nerelict_closed_tabs_v1');
   check(closedStore079.contains('if (tab.url.isEmpty) return'),
       '空白首页不入栈（没有可恢复的内容）');
-  check(closedStore079.contains('catch (_)'),
-      '读写失败不抛，只丢恢复能力');
+  check(closedStore079.contains('catch (_)'), '读写失败不抛，只丢恢复能力');
 
   // 页面接线
   check(tabs079.contains('unawaited(_windows.rememberClosed(snapshot))'),
       '关闭标签时把快照推进最近关闭');
-  final closedPushIdx = tabs079.indexOf('unawaited(_windows.rememberClosed(snapshot))');
+  final closedPushIdx =
+      tabs079.indexOf('unawaited(_windows.rememberClosed(snapshot))');
   final forgetIdx = tabs079.indexOf('_forgetTab(id);', closedPushIdx);
   check(closedPushIdx > 0 && forgetIdx > closedPushIdx,
       '入栈发生在 close / forget 之前（关了就取不到 url）');
@@ -2436,29 +2642,31 @@ void main() {
       '已在收藏里时文案变成「取消收藏」');
   check(tabs079.contains('enabled: active != null && !active.isHome'),
       '停在首页时「收藏本页」置灰（没有网址可收藏）');
-  check(ws079.contains('Future<void> loadClosedTabs()') &&
-      ws079.contains('Future<void> rememberClosed(BrowserWindow w)'),
+  check(
+      ws079.contains('Future<void> loadClosedTabs()') &&
+          ws079.contains('Future<void> rememberClosed(BrowserWindow w)'),
       '状态层负责最近关闭的读写');
 
   // 三条关闭路径都要入栈（真机暴露过：只补了单条关闭，关闭全部没写盘）
   String seg79(String needle, [int len = 900]) {
     final i = tabs079.indexOf(needle);
-    return i < 0 ? '' : tabs079.substring(i, (i + len).clamp(0, tabs079.length));
+    return i < 0
+        ? ''
+        : tabs079.substring(i, (i + len).clamp(0, tabs079.length));
   }
+
   check(seg79('void _closeAllTabs()').contains('rememberClosed'),
       '「关闭全部」逐条入最近关闭（否则误点后一条都找不回）');
-  check(seg79('void _closeGroup(').contains('rememberClosed'),
-      '「整组关闭」也逐条入最近关闭');
-  check(seg79('void _closeWindow(').contains('rememberClosed'),
-      '单个关闭入最近关闭');
+  check(
+      seg79('void _closeGroup(').contains('rememberClosed'), '「整组关闭」也逐条入最近关闭');
+  check(seg79('void _closeWindow(').contains('rememberClosed'), '单个关闭入最近关闭');
 
   // 0.8.1：最近关闭只在切换器 ⋮ 里（页面 ⋮ 归位成「这一页」的四项）
-  check(!tabs079.contains("value: 'closed'"),
-      '页面 ⋮ 不再放最近关闭（归切换器）');
+  check(!tabs079.contains("value: 'closed'"), '页面 ⋮ 不再放最近关闭（归切换器）');
   check(read('lib/ui/tab_grid.dart').contains("value: 'closed'"),
       '总览顶栏也有最近关闭（0.7.8 起进标签页先看总览，只在页面里加等于看不到）');
-  check(read('lib/ui/tab_grid.dart').contains('closedTabCount'),
-      '总览菜单能显示最近关闭条数');
+  check(
+      read('lib/ui/tab_grid.dart').contains('closedTabCount'), '总览菜单能显示最近关闭条数');
 
   // 版本与文档
   check(read('README.md').contains('最近关闭'), 'README 写到最近关闭');
@@ -2476,57 +2684,76 @@ void main() {
   final readme710 = read('README.md');
 
   // 脚本独立成文件，不动 click_sniff_js 的护栏
-  check(lpJs.contains('const String kLongPressJs') &&
-      !read('lib/services/click_sniff_js.dart').contains('longpress'),
+  check(
+      lpJs.contains('const String kLongPressJs') &&
+          !read('lib/services/click_sniff_js.dart').contains('longpress'),
       '长按脚本独立成文件，没有并进 click_sniff_js');
-  check('preventDefault'.allMatches(read('lib/services/click_sniff_js.dart')).length == 3,
+  check(
+      'preventDefault'
+              .allMatches(read('lib/services/click_sniff_js.dart'))
+              .length ==
+          3,
       'click_sniff_js 的 preventDefault 计数仍是 3（护栏未松动）');
   check(lpJs.contains('if (!hitOf(e.target)) return;'),
       'contextmenu 只在命中 a[href] / img 时才 preventDefault（文字留给原生选择）');
   check(lpJs.contains('insideVideo'), '视频优先给浮标，长按脚本不抢');
 
   // 解析层纯 Dart
-  check(lp.contains('LongPressEvent? parseLongPress') &&
-      !lp.contains("import 'package:flutter"),
+  check(
+      lp.contains('LongPressEvent? parseLongPress') &&
+          !lp.contains("import 'package:flutter"),
       '解析层是纯 Dart（可 dart run 验）');
-  check(lp.contains('bool shouldHandleLongPress') &&
-      lp.contains("return t == 'a' || t == 'img'"),
+  check(
+      lp.contains('bool shouldHandleLongPress') &&
+          lp.contains("return t == 'a' || t == 'img'"),
       '只认 a 与 img');
 
   // 通道复用：longpress 在进嗅探状态机之前分走
-  check(sess.contains('case ClickEventType.longpress:') &&
-      sess.contains('parseLongPress(raw)'),
+  check(
+      sess.contains('case ClickEventType.longpress:') &&
+          sess.contains('parseLongPress(raw)'),
       'longpress 与 blank / attach 同级，在进状态机之前分走');
-  check(sess.contains('if (longPress) kLongPressJs'),
-      '注入受开关控制，关掉就不注入');
+  check(sess.contains('if (longPress) kLongPressJs'), '注入受开关控制，关掉就不注入');
   check(sess.contains('final void Function(LongPressEvent event)? onLongPress'),
       'SessionHandlers 有 onLongPress');
 
   // 菜单三档
-  check(browser710.contains('新标签打开') &&
-      browser710.contains('复制链接') && browser710.contains('下载'),
+  check(
+      browser710.contains('新标签打开') &&
+          browser710.contains('复制链接') &&
+          browser710.contains('下载'),
       '主界面菜单三档齐全');
-  check(tabs710.contains('新标签打开') &&
-      tabs710.contains('复制图片地址') && tabs710.contains('下载'),
+  check(
+      tabs710.contains('新标签打开') &&
+          tabs710.contains('复制图片地址') &&
+          tabs710.contains('下载'),
       '标签页菜单三档齐全');
-  check(browser710.contains("case 'copy':") && browser710.contains('Clipboard.setData'),
+  check(
+      browser710.contains("case 'copy':") &&
+          browser710.contains('Clipboard.setData'),
       '复制走系统剪贴板');
 
   // 0.6.0 漏掉的能力对等：标签页要接 onFloatMessage
-  check(tabs710.contains('onFloatMessage: _onFloatMessage') &&
-      tabs710.contains('用 Nerelict 打开'),
+  check(
+      tabs710.contains('onFloatMessage: _onFloatMessage') &&
+          tabs710.contains('用 Nerelict 打开'),
       '标签页也接了 onFloatMessage（0.6.0 漏的能力对等）');
 
   // 开关
-  check(settings710.contains('bool get longPressMenu') &&
-      settings710.contains('_kLongPressMenu = \'long_press_menu\''),
+  check(
+      settings710.contains('bool get longPressMenu') &&
+          settings710.contains('_kLongPressMenu = \'long_press_menu\''),
       '有「长按菜单」开关与版本化键名');
-  check(settingsUi710.contains("const Text('长按菜单')"),
-      '开关接进设置页');
-  check(browser710.contains('longPress: context.read<SettingsState>().longPressMenu') ||
-      browser710.contains('longPress: context.read<SettingsState>().longPressMenu'),
+  check(settingsUi710.contains("const Text('长按菜单')"), '开关接进设置页');
+  check(
+      browser710.contains(
+              'longPress: context.read<SettingsState>().longPressMenu') ||
+          browser710.contains(
+              'longPress: context.read<SettingsState>().longPressMenu'),
       '主界面注入读开关');
-  check(tabs710.contains('longPress: context.read<SettingsState>().longPressMenu'),
+  check(
+      tabs710
+          .contains('longPress: context.read<SettingsState>().longPressMenu'),
       '标签页注入读开关');
 
   // 关闭其他
@@ -2535,24 +2762,24 @@ void main() {
   check(reg710.contains('where((w) => w.id != keepId && !w.isArchived)'),
       'closeOthers 只关活动标签，归档区不动');
   // 0.8.1：这三项归切换器（0.8.0 §12 已定），页面 ⋮ 只留这一页的事
-  check(tabs710.contains('_confirmCloseOthers') &&
-      !tabs710.contains("child: const Text('关闭其他标签')") &&
-      !tabs710.contains("value: 'close_all'"),
+  check(
+      tabs710.contains('_confirmCloseOthers') &&
+          !tabs710.contains("child: const Text('关闭其他标签')") &&
+          !tabs710.contains("value: 'close_all'"),
       '页面 ⋮ 不再放「关闭其他 / 关闭全部」（归切换器）');
-  check(grid710.contains("value: 'close_others'"),
-      '总览顶栏也有「关闭其他标签」');
-  check(tabs710.contains('「最近关闭」最多保留') &&
-      tabs710.contains('kClosedTabsMax'),
+  check(grid710.contains("value: 'close_others'"), '总览顶栏也有「关闭其他标签」');
+  check(tabs710.contains('「最近关闭」最多保留') && tabs710.contains('kClosedTabsMax'),
       '超过 5 条时确认文案写明只保留 5 条');
-  check(tabs710.contains('unawaited(_windows.rememberClosed(w))'),
-      '关闭其他逐条入最近关闭');
+  check(
+      tabs710.contains('unawaited(_windows.rememberClosed(w))'), '关闭其他逐条入最近关闭');
 
   // 文档收口
   check(readme710.contains('最多同时开 20 个'), 'README 上限已改成 20');
   check(!readme710.contains('最多同时开 5 个'), 'README 不再说最多 5 个');
   check(!readme710.contains('谷歌快捷入口'), 'README 已删「快速访问」入口那行');
-  check(read('docs/SPECS/README.md').contains('| 0.7.8 |') &&
-      read('docs/SPECS/README.md').contains('| 0.7.7 |'),
+  check(
+      read('docs/SPECS/README.md').contains('| 0.7.8 |') &&
+          read('docs/SPECS/README.md').contains('| 0.7.7 |'),
       'SPECS 索引补了 0.7.7 / 0.7.8 两行');
 
   stdout.writeln('=== 53. 0.8.0 主界面就是标签 #1 ===');
@@ -2571,46 +2798,53 @@ void main() {
       '根路由渲染 TabBrowserHost，不再用 BrowserTab');
   check(!File('lib/ui/browser_tab.dart').existsSync(),
       'browser_tab.dart 已删除（两套实现收成一套）');
-  check(!main080.contains('showGridInitially') &&
-      main080.contains('const TabBrowserHost()'),
+  check(
+      !main080.contains('showGridInitially') &&
+          main080.contains('const TabBrowserHost()'),
       '根路由只放 TabBrowserHost，没有「先看总览」的初值（0.8.4）');
 
   // mainId 与独立主界面 store
   check(!host080.contains('static const String mainId'),
       'BrowserHost 不再有 mainId 兜底分支');
-  check(app080.contains('SniffStore get _mainStore => _browserHost.active?.store'),
+  check(
+      app080
+          .contains('SniffStore get _mainStore => _browserHost.active?.store'),
       '嗅探读活动标签的 store（只有一份口径）');
 
   // 标签数恒 ≥1
-  check(reg080.contains('void _ensureOne()') && reg080.contains('void ensureOne()'),
+  check(
+      reg080.contains('void _ensureOne()') &&
+          reg080.contains('void ensureOne()'),
       '注册表保证标签数恒 ≥1');
-  check(reg080.contains('if (activeWindows.isNotEmpty)'),
-      '_ensureOne 先看有没有活动标签');
+  check(
+      reg080.contains('if (activeWindows.isNotEmpty)'), '_ensureOne 先看有没有活动标签');
 
   // 顶部统一
   check(tabs080.contains('TabCountButton'), '右上角是标签数按钮');
-  check(!tabs080.contains("tooltip: '新建标签'"),
-      '顶栏没有 +（新建只留在切换器）');
-  check(count080.contains('class TabCountButton') &&
-      count080.contains('hasActiveDownload'),
+  check(!tabs080.contains("tooltip: '新建标签'"), '顶栏没有 +（新建只留在切换器）');
+  check(
+      count080.contains('class TabCountButton') &&
+          count080.contains('hasActiveDownload'),
       '标签数按钮带下载小圆点');
 
   // 底部条删除
-  check(!tabs080.contains('_buildBottomBar') && !tabs080.contains('_bottomButton') &&
-      !tabs080.contains('_WindowCountIcon'),
+  check(
+      !tabs080.contains('_buildBottomBar') &&
+          !tabs080.contains('_bottomButton') &&
+          !tabs080.contains('_WindowCountIcon'),
       '底部工具条整段删除');
   check(!tabs080.contains('_switchWindow'), '长按切上一个随之删除');
-  check(!tabs080.contains("tooltip: '回到浏览器（标签保留）'"),
-      '左上角返回箭头已删');
+  check(!tabs080.contains("tooltip: '回到浏览器（标签保留）'"), '左上角返回箭头已删');
   check(!tabs080.contains('Navigator.of(context).pop()'),
       '根路由不再 pop（否则最后一个标签关掉会黑屏）');
 
   // 网页形态 ⋮
-  check(tabs080.contains("value: 'history'") && tabs080.contains("value: 'downloads'"),
+  check(
+      tabs080.contains("value: 'history'") &&
+          tabs080.contains("value: 'downloads'"),
       '⋮ 里有历史记录与下载任务');
   check(tabs080.contains("value: 'close'"), '⋮ 里有关闭当前标签');
-  check(!tabs080.contains("value: 'windows'"),
-      '⋮ 里没有与标签数重复的「标签页」');
+  check(!tabs080.contains("value: 'windows'"), '⋮ 里没有与标签数重复的「标签页」');
 
   // 页面能力没有因为主界面退役而回退
   check(tabs080.contains('_handleAdNavigation'), '广告跳转拦截在标签 view 里');
@@ -2622,7 +2856,9 @@ void main() {
   check(tabs080.contains('showSniffedSheet'), '标签页用完整的嗅探面板');
   check(sheet080.contains('class SniffSheet') && sheet080.contains('全部下载'),
       '完整面板抽到 sniff_sheet.dart');
-  check(page080.contains('class TabPageView') && page080.contains('class TabLoadErrorCard'),
+  check(
+      page080.contains('class TabPageView') &&
+          page080.contains('class TabLoadErrorCard'),
       '页面视图与错误卡片抽到 tab_page_view.dart');
 
   // 文档
@@ -2638,95 +2874,115 @@ void main() {
   final agents081 = read('../AGENTS.md');
 
   // 判定表本身
-  check(router081.contains('enum ShellBack') &&
-      router081.contains('ShellBack resolveShellBack('),
+  check(
+      router081.contains('enum ShellBack') &&
+          router081.contains('ShellBack resolveShellBack('),
       '壳层判定（播放器 / 页面层 / 小窗 / 退出）在 back_router');
-  check(router081.contains('enum PageBack') &&
-      router081.contains('PageBack resolvePageBack('),
+  check(
+      router081.contains('enum PageBack') &&
+          router081.contains('PageBack resolvePageBack('),
       '页面层判定（总览 / 后退 / 回首页）在 back_router');
-  check(router081.contains('if (hasPlayer && !playerIsMini) return ShellBack.closePlayer;') &&
-      router081.contains('if (!pageTried) return ShellBack.askPage;') &&
-      router081.contains('if (hasPlayer) return ShellBack.closeMini;'),
+  check(
+      router081.contains(
+              'if (hasPlayer && !playerIsMini) return ShellBack.closePlayer;') &&
+          router081.contains('if (!pageTried) return ShellBack.askPage;') &&
+          router081.contains('if (hasPlayer) return ShellBack.closeMini;'),
       '壳层顺序：播放器 → 页面层 → 小窗 → 退出');
-  check(!router081.contains('gridShown') &&
-      !router081.contains('PageBack.closeGrid') &&
-      !router081.contains('enum PageBack {\n  /// 总览') &&
-      router081.contains('if (!hasPage) return PageBack.notHandled;') &&
-      router081.contains('if (canGoBack) return PageBack.backInPage;') &&
-      router081.contains('return PageBack.goHome;'),
+  check(
+      !router081.contains('gridShown') &&
+          !router081.contains('PageBack.closeGrid') &&
+          !router081.contains('enum PageBack {\n  /// 总览') &&
+          router081.contains('if (!hasPage) return PageBack.notHandled;') &&
+          router081.contains('if (canGoBack) return PageBack.backInPage;') &&
+          router081.contains('return PageBack.goHome;'),
       '页面层顺序：后退 → 回首页 → 交回壳层（总览维随路由化删除）');
 
   // 同一路由只能有一个 PopScope
   check(!tabs081.contains('onPopInvokedWithResult'),
       '标签宿主不再自挂 PopScope（同一路由两个会被各处理一次）');
-  check(tabs081.contains('addBackInterceptor(_handlePageBack)') &&
-      tabs081.contains('removeBackInterceptor(_handlePageBack)'),
+  check(
+      tabs081.contains('addBackInterceptor(_handlePageBack)') &&
+          tabs081.contains('removeBackInterceptor(_handlePageBack)'),
       '拦截器登记与注销成对');
-  check(!tabs081.contains('Future<bool> _handleTabsBack()') &&
-      tabs081.contains('Future<bool> _handlePageBack()'),
+  check(
+      !tabs081.contains('Future<bool> _handleTabsBack()') &&
+          tabs081.contains('Future<bool> _handlePageBack()'),
       '旧的多入口返回处理已并入 _handlePageBack');
-  check(main081.contains('resolveShellBack(') &&
-      main081.indexOf('resolveShellBack(') <
-          main081.indexOf('await state.handleBack()'),
+  check(
+      main081.contains('resolveShellBack(') &&
+          main081.indexOf('resolveShellBack(') <
+              main081.indexOf('await state.handleBack()'),
       '根路由先问壳层，再问页面层');
 
   // 切换器盖在页面上，不再替换 body
-  check(!tabs081.contains('body: Stack(') &&
-      !tabs081.contains('if (_showGrid)') &&
-      tabs081.contains('body: SafeArea('),
+  check(
+      !tabs081.contains('body: Stack(') &&
+          !tabs081.contains('if (_showGrid)') &&
+          tabs081.contains('body: SafeArea('),
       '页面就是 body，切换器不再和它挤在同一棵树里（0.8.4）');
-  check(tabs081.contains('if (_showGrid)') == false &&
-      tabs081.contains('Route<void> _gridRoute()') &&
-      tabs081.contains('IndexedStack('),
+  check(
+      tabs081.contains('if (_showGrid)') == false &&
+          tabs081.contains('Route<void> _gridRoute()') &&
+          tabs081.contains('IndexedStack('),
       '切换器是一条 opaque:false 的路由，页面留在 IndexedStack 里');
   final openGrid081 = () {
     final i = tabs081.indexOf('Future<void> _openGrid()');
-    return i < 0 ? '' : tabs081.substring(i, (i + 520).clamp(0, tabs081.length));
+    return i < 0
+        ? ''
+        : tabs081.substring(i, (i + 520).clamp(0, tabs081.length));
   }();
   check(openGrid081.contains('_pauseWindowMedia(id)'),
       '进总览时暂停当前标签的网页媒体（页面不卸载了，不停就会继续响）');
-  check(tabs081.contains('void _closeGrid()') &&
-      !tabs081.contains('Future<void> _leaveTabs()'),
+  check(
+      tabs081.contains('void _closeGrid()') &&
+          !tabs081.contains('Future<void> _leaveTabs()'),
       '收起总览是独立动作，_leaveTabs 已删');
 
   // 菜单归位
-  check(tabs081.contains("value: 'downloads'") &&
-      tabs081.contains("value: 'history'") &&
-      tabs081.contains("value: 'favorite'") &&
-      tabs081.contains("value: 'close'") &&
-      tabs081.contains("value: 'sniff'") &&
-      tabs081.contains("value: 'settings'"),
+  check(
+      tabs081.contains("value: 'downloads'") &&
+          tabs081.contains("value: 'history'") &&
+          tabs081.contains("value: 'favorite'") &&
+          tabs081.contains("value: 'close'") &&
+          tabs081.contains("value: 'sniff'") &&
+          tabs081.contains("value: 'settings'"),
       '页面 ⋮ 六项：嗅探资源 / 下载任务 / 历史记录 / 收藏本页 / 设置 / 关闭当前标签');
-  check(!tabs081.contains("value: 'close_others'") &&
-      !tabs081.contains("value: 'close_all'") &&
-      !tabs081.contains("value: 'closed'"),
+  check(
+      !tabs081.contains("value: 'close_others'") &&
+          !tabs081.contains("value: 'close_all'") &&
+          !tabs081.contains("value: 'closed'"),
       '最近关闭 / 关闭其他 / 关闭全部只在切换器 ⋮');
-  check(!tabs081.contains("Text('回到浏览器')") &&
-      !grid081.contains('onExit') &&
-      !grid081.contains("Text('回到浏览器')"),
+  check(
+      !tabs081.contains("Text('回到浏览器')") &&
+          !grid081.contains('onExit') &&
+          !grid081.contains("Text('回到浏览器')"),
       '「回到浏览器」菜单项与参数已删（根路由下点了没反应）');
 
   // 死代码
-  check(!tabs081.contains('class BrowserWindowsPage') &&
-      !tabs081.contains('widget.onExit') &&
-      !tabs081.contains('_BrowserWindowsView(\n        initialUrl'),
+  check(
+      !tabs081.contains('class BrowserWindowsPage') &&
+          !tabs081.contains('widget.onExit') &&
+          !tabs081.contains('_BrowserWindowsView(\n        initialUrl'),
       'BrowserWindowsPage / 入口 initialUrl / onExit 已删');
 
   // 0.8.0 拆主界面时弄丢的 UA 采纳（0.8.1 补回）
-  check(tabs081.contains('_adoptWebViewUserAgent') &&
-      tabs081.contains('UserAgent.adopt(') &&
-      tabs081.contains('controller.getUserAgent()'),
+  check(
+      tabs081.contains('_adoptWebViewUserAgent') &&
+          tabs081.contains('UserAgent.adopt(') &&
+          tabs081.contains('controller.getUserAgent()'),
       'WebView 建好后把真实 UA 交给下载器与代理');
 
   // 文档
   check(readme081.contains('v0.8.1') && readme081.contains('返回只算一次'),
       'README 版本历史写了 0.8.1');
-  check(!readme081.contains('关掉最后一个标签则回到浏览器首页') &&
-      !readme081.contains('主界面与标签页共用一条顺序') &&
-      !readme081.contains('底部「标签」按钮旁有一个小圆点'),
+  check(
+      !readme081.contains('关掉最后一个标签则回到浏览器首页') &&
+          !readme081.contains('主界面与标签页共用一条顺序') &&
+          !readme081.contains('底部「标签」按钮旁有一个小圆点'),
       'README 不再留 0.7.x 的标签页 / 底栏说法');
-  check(agents081.contains('返回键只有一个调度者') &&
-      agents081.contains('back_router.dart'),
+  check(
+      agents081.contains('返回键只有一个调度者') &&
+          agents081.contains('back_router.dart'),
       'AGENTS 写明返回键只有一个调度者');
 
   stdout.writeln('=== 55. 0.8.2 返回键归位到每条路由 ===');
@@ -2736,40 +2992,46 @@ void main() {
   final router082 = read('lib/services/back_router.dart');
 
   // 文件页：从「AppState 拦截器」改成「自己挂 PopScope」
-  check(!files082.contains('addBackInterceptor') &&
-      !files082.contains('removeBackInterceptor'),
+  check(
+      !files082.contains('addBackInterceptor') &&
+          !files082.contains('removeBackInterceptor'),
       '文件页不再向 AppState 登记拦截器（根路由拿不到栈顶路由的返回）');
-  check(files082.contains('PopScope<Object?>(') &&
-      files082.contains('canPop: _canLeaveFiles'),
+  check(
+      files082.contains('PopScope<Object?>(') &&
+          files082.contains('canPop: _canLeaveFiles'),
       '文件页自己挂 PopScope，canPop 由子状态决定');
-  check(files082.contains('bool get _canLeaveFiles') &&
-      files082.contains('!_selecting') &&
-      files082.contains('_query.isEmpty') &&
-      files082.contains("_view != _FilesView.downloads") &&
-      files082.contains('_filter == null'),
+  check(
+      files082.contains('bool get _canLeaveFiles') &&
+          files082.contains('!_selecting') &&
+          files082.contains('_query.isEmpty') &&
+          files082.contains("_view != _FilesView.downloads") &&
+          files082.contains('_filter == null'),
       '多选 / 搜索 / 下载视图 / 筛选四件套都参与判定');
-  check(files082.contains('void _unwindSubState()') &&
-      !files082.contains('Future<bool> _handleSystemBack()'),
+  check(
+      files082.contains('void _unwindSubState()') &&
+          !files082.contains('Future<bool> _handleSystemBack()'),
       '_handleSystemBack 改名 _unwindSubState，不再返回 bool');
   final unwind082 = bodyOf(files082, 'void _unwindSubState()', 900);
-  check(unwind082.isNotEmpty && !unwind082.contains('Navigator.of(context).pop'),
+  check(
+      unwind082.isNotEmpty && !unwind082.contains('Navigator.of(context).pop'),
       '退子状态里不再手工 pop（放行交给 canPop）');
-  check(files082.contains('onPopInvokedWithResult: (bool didPop, Object? _)') &&
-      files082.contains('if (didPop) return;'),
+  check(
+      files082.contains('onPopInvokedWithResult: (bool didPop, Object? _)') &&
+          files082.contains('if (didPop) return;'),
       'PopScope 只在被拦下时退子状态，放行时不动');
 
   // 总览：先开再截图
   final openGrid082 = bodyOf(tabs082, 'Future<void> _openGrid()', 900);
   final capIdx082 = openGrid082.indexOf('unawaited(_captureThumbnail(id))');
   final pushIdx082 = openGrid082.indexOf('push(_gridRoute())');
-  check(capIdx082 > 0 && pushIdx082 > 0,
-      '截图与 push 都在 _openGrid 里');
+  check(capIdx082 > 0 && pushIdx082 > 0, '截图与 push 都在 _openGrid 里');
   check(!openGrid082.contains('await _captureThumbnail'),
       '截图不 await，不挡着打开切换器（重页面上不再像没反应）');
   // 取到下一个方法之前为止，避免把 _forgetTab 里的 remove 算进来
   final thumb082 = bodyOf(tabs082, 'void _onThumbnail(', 432);
-  check(thumb082.contains('if (image == null) return;') &&
-      !thumb082.contains('_thumbnails.remove('),
+  check(
+      thumb082.contains('if (image == null) return;') &&
+          !thumb082.contains('_thumbnails.remove('),
       '截图返回 null 不再删掉已有缩略图（并发时的那张好图）');
 
   // 地址栏：有焦点时让路
@@ -2778,13 +3040,15 @@ void main() {
   final stampIdx = sync082.indexOf('_syncedUrl = expected');
   check(focusIdx > 0 && stampIdx > 0 && focusIdx < stampIdx,
       '有焦点时不同步，且**不**推进 _syncedUrl（否则失焦后永远同步不回来）');
-  check(tabs082.contains('_urlFocus.addListener(_onUrlFocusChanged)') &&
-      tabs082.contains('void _onUrlFocusChanged()'),
+  check(
+      tabs082.contains('_urlFocus.addListener(_onUrlFocusChanged)') &&
+          tabs082.contains('void _onUrlFocusChanged()'),
       '失焦时补一次地址同步');
 
   // 返回链：超时兜底 + 不阻塞
-  check(tabs082.contains('milliseconds: 400') &&
-      tabs082.contains('canGoBack timeout, using cached='),
+  check(
+      tabs082.contains('milliseconds: 400') &&
+          tabs082.contains('canGoBack timeout, using cached='),
       'canGoBack 有 400ms 超时，超时改用缓存值（0.9.1 起不再硬判「不能后退」）');
   check(tabs082.contains('unawaited(_refreshNav(id, controller))'),
       '后退后的导航状态刷新不挡返回');
@@ -2792,8 +3056,9 @@ void main() {
   // 退出武装：消费即作废
   check(router082.contains('DateTime? exitArmAfterPageBack('),
       '武装作废抽成纯函数（可 dart run 测）');
-  check(main082.contains('final consumed = await state.handleBack();') &&
-      main082.contains('exitArmAfterPageBack(_lastBackAt, consumed)'),
+  check(
+      main082.contains('final consumed = await state.handleBack();') &&
+          main082.contains('exitArmAfterPageBack(_lastBackAt, consumed)'),
       'HomeScreen 页面层消费返回后清武装');
 
   // 关闭其他：只剩一个标签就收起切换器（0.8.4 改成 pop 路由）
@@ -2813,41 +3078,50 @@ void main() {
   final probe083 = read('lib/services/page_cookie_probe.dart');
 
   // 判定本身
-  check(rule083.contains('String? resolveActiveSessionId(') &&
-      rule083.contains("if (preferred != null && live.contains(preferred))"),
+  check(
+      rule083.contains('String? resolveActiveSessionId(') &&
+          rule083
+              .contains("if (preferred != null && live.contains(preferred))"),
       '活动会话判定是纯函数（dart run 可测）');
-  check(host083.contains('resolveActiveSessionId(') &&
-      host083.contains('static String? resolveActiveId('),
+  check(
+      host083.contains('resolveActiveSessionId(') &&
+          host083.contains('static String? resolveActiveId('),
       'BrowserHost 转发这条判定');
 
   // 接线：这一版的重点，断言的是**调用点**而不是被调用方存在
   final activeCb083 = bodyOf(tabs083, 'void _onActiveWindowChanged()', 1600);
   check(activeCb083.contains('browserHost.activate(current)'),
       '切标签时真的调用了 browserHost.activate');
-  check(activeCb083.indexOf('browserHost.activate(current)') <
+  check(
+      activeCb083.indexOf('browserHost.activate(current)') <
           activeCb083.indexOf('if (!switched'),
       'activate 在「没切换就 return」之前：首帧进入也要归位');
   final sessCb083 = bodyOf(tabs083, 'void _onSessionReady(', 700);
-  check(sessCb083.contains('if (id == _windows.activeId)') &&
-      sessCb083.contains('browserHost.activate(id)'),
+  check(
+      sessCb083.contains('if (id == _windows.activeId)') &&
+          sessCb083.contains('browserHost.activate(id)'),
       '会话就绪时若正是活动标签，补一次 activate（恢复冷启动的空窗）');
 
   // 面板绑到当前标签的 store
   check(tabs083.contains('session.store,\n'), '嗅探面板用当前会话的 store 取数');
-  check(sheet083.contains('final SniffStore store;') &&
-      sheet083.contains('final all = widget.store.items;') &&
-      sheet083.contains('final hints = widget.store.hints;'),
+  check(
+      sheet083.contains('final SniffStore store;') &&
+          sheet083.contains('final all = widget.store.items;') &&
+          sheet083.contains('final hints = widget.store.hints;'),
       'SniffSheet 只认传进来的 store，不再读 AppState 的「活动」');
   check(!sheet083.contains('widget.state.sniffed'), '面板不再读全局活动 store');
 
   // 探针
-  check(!probe083.contains('static Future<int?> Function()? _reader') &&
-      probe083.contains('static final Map<String, int> _byHost'),
+  check(
+      !probe083.contains('static Future<int?> Function()? _reader') &&
+          probe083.contains('static final Map<String, int> _byHost'),
       '探针没有全局读法槽了，读数按 host 存');
-  check(probe083.contains('static void clear([String? host])') &&
-      probe083.contains('static Future<void> refresh(\n    String host,'),
+  check(
+      probe083.contains('static void clear([String? host])') &&
+          probe083.contains('static Future<void> refresh(\n    String host,'),
       'clear 可按 host 作废、refresh 由调用方带读法');
-  check(tabs083.contains("PageCookieProbe.clear(Uri.tryParse(url)?.host ?? '')"),
+  check(
+      tabs083.contains("PageCookieProbe.clear(Uri.tryParse(url)?.host ?? '')"),
       '换页只作废当前页面那个 host 的读数');
   check(tabs083.contains('_readDocumentCookieLength,\n            )'),
       '刷新时把本页的读法传进去');
@@ -2864,8 +3138,7 @@ void main() {
   final readme083 = read('README.md');
   check(readme083.contains('v0.8.3') && readme083.contains('嗅探跟对人'),
       'README 版本历史写了 0.8.3');
-  check(read('../AGENTS.md').contains('活动会话必须跟着可见标签走'),
-      'AGENTS 写明活动会话随标签走');
+  check(read('../AGENTS.md').contains('活动会话必须跟着可见标签走'), 'AGENTS 写明活动会话随标签走');
 
   stdout.writeln('=== 57. 0.8.4 切换器做成路由 ===');
   final tabs084 = read('lib/ui/browser_windows_page.dart');
@@ -2874,20 +3147,25 @@ void main() {
 
   // 页面内状态彻底消失
   check(!tabs084.contains('_showGrid'), '页面里不再有 _showGrid');
-  check(!tabs084.contains('showGridInitially') && !main084.contains('showGridInitially'),
+  check(
+      !tabs084.contains('showGridInitially') &&
+          !main084.contains('showGridInitially'),
       'showGridInitially 参数已删（不再有「进来先看总览」）');
 
   // 打开：一条 opaque:false 的路由
   final gridRoute084 = bodyOf(tabs084, 'Route<void> _gridRoute()', 900);
-  check(gridRoute084.contains('PageRouteBuilder<void>(') &&
-      gridRoute084.contains('opaque: false'),
+  check(
+      gridRoute084.contains('PageRouteBuilder<void>(') &&
+          gridRoute084.contains('opaque: false'),
       '切换器是 PageRouteBuilder + opaque:false（下层页面继续存活并绘制）');
-  check(gridRoute084.contains('transitionDuration') &&
-      gridRoute084.contains('ReverseTransitionDuration') ||
-      gridRoute084.contains('reverseTransitionDuration'),
+  check(
+      gridRoute084.contains('transitionDuration') &&
+              gridRoute084.contains('ReverseTransitionDuration') ||
+          gridRoute084.contains('reverseTransitionDuration'),
       '正反两个方向的转场时长都在');
-  check(gridRoute084.contains('FadeTransition(') &&
-      gridRoute084.contains('ScaleTransition('),
+  check(
+      gridRoute084.contains('FadeTransition(') &&
+          gridRoute084.contains('ScaleTransition('),
       '转场是淡入 + 轻微缩放，不再硬切');
   final open084 = bodyOf(tabs084, 'Future<void> _openGrid()', 900);
   check(open084.contains('Navigator.of(context).push(_gridRoute())'),
@@ -2897,41 +3175,47 @@ void main() {
 
   // 关闭：两道守卫
   final close084 = bodyOf(tabs084, 'void _closeGrid()', 500);
-  check(close084.contains('if (!_gridOpen) return;') &&
-      close084.contains('nav.canPop()'),
+  check(
+      close084.contains('if (!_gridOpen) return;') &&
+          close084.contains('nav.canPop()'),
       '收起切换器有 _gridOpen + canPop 双守卫（否则会 pop 掉根路由）');
 
   // 路由内容靠合并监听重建
-  check(tabs084.contains('Listenable.merge(<Listenable>[_windows, _settings, _hostTicker])') &&
-      !tabs084.contains('merge(<Listenable>[_windows, _app'),
+  check(
+      tabs084.contains(
+              'Listenable.merge(<Listenable>[_windows, _settings, _hostTicker])') &&
+          !tabs084.contains('merge(<Listenable>[_windows, _app'),
       '切换器监听 标签 / 设置 / ticker，**不挂 AppState**（每秒数次通知会把网格带抖）');
   final build084 = bodyOf(tabs084, 'Widget _buildGrid()', 700);
-  check(build084.contains('listenable: _gridListenable') == false &&
-      build084.contains('TabGridView(') &&
-      build084.contains('tabs: _windows.windows'),
+  check(
+      build084.contains('listenable: _gridListenable') == false &&
+          build084.contains('TabGridView(') &&
+          build084.contains('tabs: _windows.windows'),
       '内容用现取的数据画（TabGridView 收到的是当前标签列表）');
   check(tabs084.contains('listenable: _gridListenable'),
       'route 的 pageBuilder 里挂了 ListenableBuilder');
-  check(tabs084.contains('_hostTicker.tick()'),
-      '缩略图 / 会话变化会 tick 路由重建');
+  check(tabs084.contains('_hostTicker.tick()'), '缩略图 / 会话变化会 tick 路由重建');
 
   // 判定表少一维
-  check(!router084.contains('gridShown') && !router084.contains('PageBack.closeGrid'),
+  check(
+      !router084.contains('gridShown') &&
+          !router084.contains('PageBack.closeGrid'),
       'resolvePageBack 不再有总览维（返回由 Navigator pop 路由）');
-  check(tabs084.contains('PageBack.notHandled') &&
-      !tabs084.contains('case PageBack.closeGrid'),
+  check(
+      tabs084.contains('PageBack.notHandled') &&
+          !tabs084.contains('case PageBack.closeGrid'),
       '页面层 switch 里没有 closeGrid 分支');
 
   // body 不再和切换器挤在一起
-  check(tabs084.contains('body: SafeArea(') && !tabs084.contains('body: Stack('),
+  check(
+      tabs084.contains('body: SafeArea(') && !tabs084.contains('body: Stack('),
       'body 只有页面本体');
 
   // 文档
   final readme084 = read('README.md');
   check(readme084.contains('v0.8.4') && readme084.contains('切换器做成路由'),
       'README 版本历史写了 0.8.4');
-  check(read('../AGENTS.md').contains('切换器是独立路由'),
-      'AGENTS 写明切换器是路由');
+  check(read('../AGENTS.md').contains('切换器是独立路由'), 'AGENTS 写明切换器是路由');
 
   stdout.writeln('=== 58. 0.8.5 重新嗅探、面板跟着动 ===');
   final sheet085 = read('lib/ui/sniff_sheet.dart');
@@ -2939,30 +3223,32 @@ void main() {
   final readme085 = read('README.md');
 
   // 面板：重建源与按钮
-  check(sheet085.contains('Listenable.merge(<Listenable>[widget.state, widget.ticker])'),
+  check(
+      sheet085.contains(
+          'Listenable.merge(<Listenable>[widget.state, widget.ticker])'),
       '面板监听 AppState + 宿主 ticker（否则开着时列表不动）');
-  check(sheet085.contains('final Future<void> Function() onResniff;') &&
-      sheet085.contains('final Listenable ticker;'),
+  check(
+      sheet085.contains('final Future<void> Function() onResniff;') &&
+          sheet085.contains('final Listenable ticker;'),
       'SniffSheet 收 onResniff / ticker 两个参数');
   check(sheet085.contains('Icons.refresh') && sheet085.contains('正在重新嗅探'),
       '头部与空态都有「重新嗅探」，跑的时候转圈');
-  check(sheet085.contains('if (_resniffing) return;'),
-      '重扫按钮挡住连点');
-  check(!sheet085.contains('雷达图标手动嗅探'),
-      '空态不再指向不存在的「雷达图标手动嗅探」');
+  check(sheet085.contains('if (_resniffing) return;'), '重扫按钮挡住连点');
+  check(!sheet085.contains('雷达图标手动嗅探'), '空态不再指向不存在的「雷达图标手动嗅探」');
 
   // 宿主：四支脚本与顺序
-  final resniff085 = bodyOf(tabs085, 'Future<void> _resniff(BrowserSession session)', 700);
+  final resniff085 =
+      bodyOf(tabs085, 'Future<void> _resniff(BrowserSession session)', 700);
   final o1 = resniff085.indexOf('kClickSniffResetJs');
   final o2 = resniff085.indexOf('kClickSniffJs');
   final o3 = resniff085.indexOf('await session.run(kSniffJs)');
   final o4 = resniff085.indexOf('kManualSniffJs');
   check(o1 > 0 && o2 > o1 && o3 > o2 && o4 > o3,
       '重扫顺序：重置点击捕获 → 重挂点击脚本 → 嗅探器 → 手动扫一轮');
-  check(resniff085.contains('session.store.clearHints()'),
-      '重扫顺带清掉旧的点击提示');
-  check(tabs085.contains('onResniff: () => _resniff(session)') &&
-      tabs085.contains('ticker: _hostTicker,'),
+  check(resniff085.contains('session.store.clearHints()'), '重扫顺带清掉旧的点击提示');
+  check(
+      tabs085.contains('onResniff: () => _resniff(session)') &&
+          tabs085.contains('ticker: _hostTicker,'),
       '面板拿到重扫回调与宿主 ticker');
 
   // 两支脚本不再是孤儿
@@ -2973,8 +3259,8 @@ void main() {
 
   // ticker 释放
   final dispose085 = bodyOf(tabs085, 'void dispose()', 700);
-  check(dispose085.contains('_hostTicker.dispose()'),
-      '宿主销毁时释放 ticker（0.8.4 漏的）');
+  check(
+      dispose085.contains('_hostTicker.dispose()'), '宿主销毁时释放 ticker（0.8.4 漏的）');
 
   // 文档冲突
   // 只查功能表那一行：版本历史里回顾「以前有个菜单项」是合理的
@@ -2995,24 +3281,25 @@ void main() {
       'notifySniffUpdated 已删除（没有调用点，接上会把每条嗅探变成整树重建）');
 
   // 播放器抑制按地址
-  check(app086.contains('String? playerClosedUrl;'),
-      'AppState 记下「关掉的是哪个视频」');
+  check(app086.contains('String? playerClosedUrl;'), 'AppState 记下「关掉的是哪个视频」');
   final closeP086 = bodyOf(app086, 'void closePlayer()', 700);
   check(closeP086.contains('playerClosedUrl = _player?.url;'),
       'closePlayer 同时记地址与时间');
   final reset086 = bodyOf(app086, 'void _resetPageData(', 500);
-  check(reset086.contains('playerClosedUrl = null;') &&
-      reset086.contains('playerClosedAt = null;'),
+  check(
+      reset086.contains('playerClosedUrl = null;') &&
+          reset086.contains('playerClosedAt = null;'),
       '换页时地址与时间一起清');
-  final msg086 = bodyOf(tabs086, 'Future<void> _onPlayerMessage(String raw)', 900);
+  final msg086 =
+      bodyOf(tabs086, 'Future<void> _onPlayerMessage(String raw)', 900);
   final urlIdx = msg086.indexOf("url = (data['url']");
   final guardIdx = msg086.indexOf('url == _app.playerClosedUrl');
-  check(urlIdx > 0 && guardIdx > urlIdx,
-      '先解析出地址，再按「同址」判断抑制（不会误伤别的视频）');
+  check(urlIdx > 0 && guardIdx > urlIdx, '先解析出地址，再按「同址」判断抑制（不会误伤别的视频）');
 
   // 探针表上限
-  check(probe086.contains('static const int _maxHosts = 32;') &&
-      probe086.contains('while (_byHost.length > _maxHosts)'),
+  check(
+      probe086.contains('static const int _maxHosts = 32;') &&
+          probe086.contains('while (_byHost.length > _maxHosts)'),
       '探针 host 表有 32 条上限并淘汰最早的');
   check(readme085.contains('v0.8.6') || readme085.contains('三个小口子'),
       'README 版本历史写了 0.8.6');
@@ -3028,53 +3315,57 @@ void main() {
   check(!activeCb087.contains('_captureThumbnail'),
       '切走标签不再截图（toImage 碰 platform view，重载的最大嫌疑）');
   final openGrid087 = bodyOf(tabs087, 'Future<void> _openGrid()', 900);
-  check(openGrid087.contains('_captureThumbnail(id)'),
-      '缩略图只在打开切换器时截当前标签');
+  check(openGrid087.contains('_captureThumbnail(id)'), '缩略图只在打开切换器时截当前标签');
 
   // 生命周期日志
-  check(tabs087.contains("logD('Tabs', 'switch "),
-      '切换标签有日志（谁切到谁、当前几个活的）');
-  check(tabs087.contains("logD('Tabs', 'controller ready ") &&
-      tabs087.contains("logD('Tabs', 'controller released "),
+  check(tabs087.contains("logD('Tabs', 'switch "), '切换标签有日志（谁切到谁、当前几个活的）');
+  check(
+      tabs087.contains("logD('Tabs', 'controller ready ") &&
+          tabs087.contains("logD('Tabs', 'controller released "),
       'controller 建 / 释放都有日志');
-  check(tabs087.contains("logD('Tabs', 'wake-reload ") &&
-      tabs087.contains("logD('Tabs', 'pull refresh "),
+  check(
+      tabs087.contains("logD('Tabs', 'wake-reload ") &&
+          tabs087.contains("logD('Tabs', 'pull refresh "),
       '唤醒重载与下拉刷新各自留痕');
 
   // ⋮ 两项
   final menu087 = bodyOf(tabs087, 'Widget _buildMoreMenu(', 2200);
-  check(menu087.contains("value: 'sniff'") &&
-      menu087.contains("value: 'settings'"),
+  check(
+      menu087.contains("value: 'sniff'") &&
+          menu087.contains("value: 'settings'"),
       '⋮ 有「嗅探资源」与「设置」');
   check(menu087.contains('_sessions.containsKey(active.id)'),
       '嗅探项按「有页面 + 会话就绪」置灰');
-  check(tabs087.contains('Future<void> _openSettings()') &&
-      tabs087.contains('await _openSettings();'),
+  check(
+      tabs087.contains('Future<void> _openSettings()') &&
+          tabs087.contains('await _openSettings();'),
       '设置页入口抽成一个方法，首页三格与 ⋮ 共用');
 
   // 下拉刷新：JS
-  check(pull087.contains('THRESHOLD = 72') &&
-      pull087.contains('scrollingElement') &&
-      pull087.contains('scrollTop <= 0'),
+  check(
+      pull087.contains('THRESHOLD = 72') &&
+          pull087.contains('scrollingElement') &&
+          pull087.contains('scrollTop <= 0'),
       '下拉刷新只在页面顶部响应，阈值 72');
-  check(pull087.contains('PullChannel.postMessage(') &&
-      pull087.contains('__ssPullInjected'),
+  check(
+      pull087.contains('PullChannel.postMessage(') &&
+          pull087.contains('__ssPullInjected'),
       '松手才 post，且脚本只装一次');
   check(pull087.contains("passive: true, capture: true"),
       'touch 监听全部 passive（不阻断页面自己的滚动）');
 
   // 下拉刷新：通道与注入
-  check(sess087.contains("'PullChannel'") &&
-      sess087.contains('handlers.onPullRefresh?.call()'),
+  check(
+      sess087.contains("'PullChannel'") &&
+          sess087.contains('handlers.onPullRefresh?.call()'),
       'PullChannel 单独一条通道，不进点击归因状态机');
-  check(sess087.contains('kPullRefreshJs'),
-      '页面加载时注入下拉刷新脚本');
-  check(tabs087.contains('await controller.reload();'),
-      '下拉松手后真的重载');
+  check(sess087.contains('kPullRefreshJs'), '页面加载时注入下拉刷新脚本');
+  check(tabs087.contains('await controller.reload();'), '下拉松手后真的重载');
 
   // 冷启动保 3
-  check(tabs087.contains('void _keepRecentLive()') &&
-      read('lib/services/tab_freeze.dart').contains('kColdStartLive = 3'),
+  check(
+      tabs087.contains('void _keepRecentLive()') &&
+          read('lib/services/tab_freeze.dart').contains('kColdStartLive = 3'),
       '冷启动保活 3 个（活动 + 最近两个）');
 
   // 文档
@@ -3088,28 +3379,26 @@ void main() {
   final tabs088 = read('lib/ui/browser_windows_page.dart');
 
   // 下拉刷新：内层滚动不再误触
-  check(pull088.contains('function atTop(from)') &&
-      pull088.contains('while (el && el !== document.documentElement)') &&
-      pull088.contains('if (el.scrollTop > 0) return false;') &&
-      pull088.contains('el = el.parentElement;'),
+  check(
+      pull088.contains('function atTop(from)') &&
+          pull088.contains('while (el && el !== document.documentElement)') &&
+          pull088.contains('if (el.scrollTop > 0) return false;') &&
+          pull088.contains('el = el.parentElement;'),
       '顶部判定逐层看祖先的 scrollTop（内层 div 滚动时文档级恒为 0）');
   check(pull088.contains('startEl = e.target || null;'),
       'touchstart 记下触摸起点，后续几处都用它判断');
-  check(!pull088.contains('!atTop()'),
-      '不再有「只看文档级滚动」的旧写法');
+  check(!pull088.contains('!atTop()'), '不再有「只看文档级滚动」的旧写法');
 
   // 冷启动预算落位
   check(freeze088.contains('const int kColdStartLive = 3;'),
       'kColdStartLive 与 maxLive 放在一处');
-  check(state088.contains('budget: kColdStartLive'),
-      '恢复时就按冷启动预算分活位（不依赖调度顺序）');
-  check(!tabs088.contains('static const int kColdStartLive'),
-      '页面不再自己定义这个常量');
+  check(state088.contains('budget: kColdStartLive'), '恢复时就按冷启动预算分活位（不依赖调度顺序）');
+  check(!tabs088.contains('static const int kColdStartLive'), '页面不再自己定义这个常量');
 
   // 下拉防连点
-  final pullCb088 = bodyOf(tabs088, 'Future<void> _onPullRefresh(String id)', 400);
-  check(pullCb088.contains('?.loading == true) return;'),
-      '正在加载时再拉不再叠加 reload');
+  final pullCb088 =
+      bodyOf(tabs088, 'Future<void> _onPullRefresh(String id)', 400);
+  check(pullCb088.contains('?.loading == true) return;'), '正在加载时再拉不再叠加 reload');
 
   // 行为测试存在
   check(projectFile('tool/pull_js_test.js').existsSync(),
@@ -3125,34 +3414,41 @@ void main() {
   final sheet090 = read('lib/ui/sniff_sheet.dart');
 
   // P0-1：菜单不再被视频区高度截断
-  check(player090.contains('final body = ConstrainedBox(') &&
-      player090.contains('height: size.height,'),
+  check(
+      player090.contains('final body = ConstrainedBox(') &&
+          player090.contains('height: size.height,'),
       '菜单开着时这一层撑到整屏（以前只铺满面板那块 ~402dp）');
-  check(player090.contains('Positioned(left: 0, right: 0, bottom: 0, child: body)'),
+  check(
+      player090
+          .contains('Positioned(left: 0, right: 0, bottom: 0, child: body)'),
       '面板本身仍贴底，菜单在整屏上居中');
   check(player090.contains('MediaQuery.of(context).size.height * 0.7'),
       '菜单限高从 50% 提到 70%');
-  check(player090.contains('_moreBelow') && player090.contains('Icons.expand_more'),
+  check(
+      player090.contains('_moreBelow') &&
+          player090.contains('Icons.expand_more'),
       '内容没露完时底部有渐隐 + 箭头提示');
 
   // P0-2：小窗避让底部面板
-  check(main090.contains('bottomSheetDepth') &&
-      main090.contains('BottomSheetObserver()'),
+  check(
+      main090.contains('bottomSheetDepth') &&
+          main090.contains('BottomSheetObserver()'),
       '用 NavigatorObserver 数底部面板层数');
   check(main090.contains('final sheetOpen = bottomSheetDepth.value > 0;'),
       '小窗位置按「面板是否开着」切换');
-  check(main090.contains('小窗可拖动'),
-      '首次进小窗提示一次「可拖动」');
+  check(main090.contains('小窗可拖动'), '首次进小窗提示一次「可拖动」');
 
   // P1：错误态只说一次
-  check(!player090.contains('无法直接播放该内容：\$_error'),
-      '播放器不再有第二处同义错误文案（红横幅已删）');
-  check(tabs090.contains('child: ColoredBox(') &&
-      tabs090.contains('color: p.bg,'),
+  check(!player090.contains('无法直接播放该内容：\$_error'), '播放器不再有第二处同义错误文案（红横幅已删）');
+  check(
+      tabs090.contains('child: ColoredBox(') &&
+          tabs090.contains('color: p.bg,'),
       '失败时先用页面底色盖住 WebView 原生错误页');
 
   // P1：地址栏与历史
-  check(tabs090.contains('TextSelection(baseOffset: 0, extentOffset: text.length)'),
+  check(
+      tabs090
+          .contains('TextSelection(baseOffset: 0, extentOffset: text.length)'),
       '聚焦地址栏自动全选（不再把新地址拼在原地址后面）');
   check(tabs090.contains('_urlFocus.hasFocus ? p.accent : p.border'),
       '聚焦态描边换成强调色');
@@ -3160,31 +3456,37 @@ void main() {
       '失败页不写浏览历史');
 
   // P1：本地地址不再被强升 HTTPS
-  check(win090.contains('bool isLocalOrPrivateHost(String host)') &&
-      win090.contains('192') && win090.contains('172'),
+  check(
+      win090.contains('bool isLocalOrPrivateHost(String host)') &&
+          win090.contains('192') &&
+          win090.contains('172'),
       '本机 / 内网网段判定是纯函数');
-  check(win090.contains('preferHttp') &&
-      win090.contains("'\${preferHttp ? 'http' : 'https'}://\$text'"),
+  check(
+      win090.contains('preferHttp') &&
+          win090.contains("'\${preferHttp ? 'http' : 'https'}://\$text'"),
       '补 scheme 时本地地址走 http');
 
   // P1：两处反馈缺口
-  check(settings090.contains('清空诊断日志？') &&
-      settings090.contains('showDialog<bool>('),
+  check(
+      settings090.contains('清空诊断日志？') &&
+          settings090.contains('showDialog<bool>('),
       '清空诊断日志有二次确认');
-  check(fav090.split('toggleQuickAccess').length >= 3 &&
-      fav090.contains('已加到首页常用站点'),
+  check(
+      fav090.split('toggleQuickAccess').length >= 3 &&
+          fav090.contains('已加到首页常用站点'),
       '常用站点的加/移都有 toast');
 
   // P2：关键动作给出口
-  check(tabs090.contains("actionLabel: '查看收藏'"),
-      '「收藏本页」的提示带「查看收藏」');
-  check(sheet090.contains("actionLabel: '查看任务'") &&
-      player090.contains("actionLabel: '查看任务'"),
+  check(tabs090.contains("actionLabel: '查看收藏'"), '「收藏本页」的提示带「查看收藏」');
+  check(
+      sheet090.contains("actionLabel: '查看任务'") &&
+          player090.contains("actionLabel: '查看任务'"),
       '下载入队的提示带「查看任务」（复用通知点击那条钩子）');
 
   // 文档
-  check(read('README.md').contains('v0.9.0') ||
-      read('README.md').contains('浮层不再挡路'),
+  check(
+      read('README.md').contains('v0.9.0') ||
+          read('README.md').contains('浮层不再挡路'),
       'README 版本历史写了 0.9.0');
 
   stdout.writeln('=== 63. 0.9.1 搜索结果返回不再掉回首页 ===');
@@ -3195,53 +3497,65 @@ void main() {
   final tabs091 = read('lib/ui/browser_windows_page.dart');
 
   // 来源标签字段
-  check(win091.contains('final String? openerId;'),
-      'BrowserWindow 记住「从哪个标签打开」');
+  check(
+      win091.contains('final String? openerId;'), 'BrowserWindow 记住「从哪个标签打开」');
   check(win091.contains('openerId: identical(openerId, _kUnset)'),
       'copyWith 能保留来源');
-  check(!win091.contains("'openerId': openerId"),
-      '来源不进 toJson（跨重启的关系会悬空）');
+  check(!win091.contains("'openerId': openerId"), '来源不进 toJson（跨重启的关系会悬空）');
 
   // 打开时传来源
-  check(reg091.contains('WindowOp open(String url, {String? title, String? openerId})') &&
-      reg091.contains('openerId: openerId,'),
+  check(
+      reg091.contains(
+              'WindowOp open(String url, {String? title, String? openerId})') &&
+          reg091.contains('openerId: openerId,'),
       'Registry.open 接收并记录来源');
   check(reg091.contains('if (w.openerId == null && openerId != null)'),
       '复用已有标签时也补来源（点已在标签里的结果同样要能回去）');
-  check(st091.contains('WindowOp open(String url, {String? title, String? openerId})'),
+  check(
+      st091.contains(
+          'WindowOp open(String url, {String? title, String? openerId})'),
       'WindowsState 转发来源');
   check(tabs091.contains('_windows.open(url, openerId: widget.windowId)'),
       '_onBlank 把当前标签作为来源传进去');
 
   // 判定表
-  check(rt091.contains('bool hasOpener = false') &&
-      rt091.contains('returnToOpener'),
+  check(
+      rt091.contains('bool hasOpener = false') &&
+          rt091.contains('returnToOpener'),
       '判定表新增「退回来源」这一维与动作');
   final resolve091 = bodyOf(rt091, 'PageBack resolvePageBack(', 700);
-  check(resolve091.indexOf('if (canGoBack) return PageBack.backInPage;') <
-      resolve091.indexOf('if (hasOpener) return PageBack.returnToOpener;'),
+  check(
+      resolve091.indexOf('if (canGoBack) return PageBack.backInPage;') <
+          resolve091.indexOf('if (hasOpener) return PageBack.returnToOpener;'),
       '有历史优先退一页，来源只在无路可退时才用');
 
   // 宿主处理
   final back091 = bodyOf(tabs091, 'Future<bool> _handlePageBack()', 3000);
-  check(back091.contains('final hasOpener = openerId != null && _windows.byId(openerId) != null;'),
+  check(
+      back091.contains(
+          'final hasOpener = openerId != null && _windows.byId(openerId) != null;'),
       '来源标签被关掉后不再算有来源');
-  check(back091.contains('case PageBack.returnToOpener:') &&
-      back091.contains('_closeWindow(id);') &&
-      back091.contains('_windows.activate(opener);'),
+  check(
+      back091.contains('case PageBack.returnToOpener:') &&
+          back091.contains('_closeWindow(id);') &&
+          back091.contains('_windows.activate(opener);'),
       '退回来源 = 关掉新标签 + 激活来源标签');
-  check(back091.contains('if (_windows.byId(opener)?.isFrozen == true) _wakeTab(opener);'),
+  check(
+      back091.contains(
+          'if (_windows.byId(opener)?.isFrozen == true) _wakeTab(opener);'),
       '来源标签被冻结时先唤醒（唤醒会按快照恢复滚动位置）');
 
   // 超时不再直接判「不能后退」
-  check(back091.contains('if (timedOut) {') &&
-      back091.contains('_windows.byId(activeId)?.canGoBack ?? false') &&
-      back091.contains('canGoBack timeout, using cached='),
+  check(
+      back091.contains('if (timedOut) {') &&
+          back091.contains('_windows.byId(activeId)?.canGoBack ?? false') &&
+          back091.contains('canGoBack timeout, using cached='),
       'canGoBack 超时改用缓存值，并留日志');
 
   // 文档
-  check(read('README.md').contains('v0.9.1') ||
-      read('README.md').contains('回到来源'),
+  check(
+      read('README.md').contains('v0.9.1') ||
+          read('README.md').contains('回到来源'),
       'README 版本历史写了 0.9.1');
 
   stdout.writeln('=== 64. 0.9.2 窗口能力对齐与调试产物 ===');
@@ -3251,50 +3565,59 @@ void main() {
   final fav092 = read('lib/ui/web_favorites_page.dart');
 
   // ① 列表行补「⋯」，与网格共用同一份菜单
-  check(grid092.contains('if (onSetGroup != null || onArchive != null)\n              _CardMenu('),
+  check(
+      grid092.contains(
+          'if (onSetGroup != null || onArchive != null)\n              _CardMenu('),
       '列表行尾部有「⋯」，且复用 `_CardMenu`（不另写一份）');
-  check(grid092.split('_CardMenu(').length >= 3,
-      '网格卡片与列表行都用 `_CardMenu`');
-  check(grid092.contains('this.groups = const <TabGroup>[],') &&
-      grid092.contains('final String? Function(String name)? onAddGroup;'),
+  check(grid092.split('_CardMenu(').length >= 3, '网格卡片与列表行都用 `_CardMenu`');
+  check(
+      grid092.contains('this.groups = const <TabGroup>[],') &&
+          grid092.contains('final String? Function(String name)? onAddGroup;'),
       '列表行接收分组 / 归档回调（与卡片同参）');
 
   // ② 新建标签后留在切换器
-  check(tabs092.contains('onNew: _newWindow,') &&
-      !tabs092.contains('_closeGrid();\n          _newWindow();'),
+  check(
+      tabs092.contains('onNew: _newWindow,') &&
+          !tabs092.contains('_closeGrid();\n          _newWindow();'),
       '点「+」不再先收起切换器（能看到标签数 +1，也能连续新建）');
 
   // ③ 同标题标签用「最近使用」区分
   final notes092 = bodyOf(grid092, 'Map<String, String> _titleNotes()', 700);
-  check(notes092.contains('count[k] = (count[k] ?? 0) + 1') &&
-      notes092.contains('> 1'),
+  check(
+      notes092.contains('count[k] = (count[k] ?? 0) + 1') &&
+          notes092.contains('> 1'),
       '只给「标题归一后重复」的标签加说明');
-  check(grid092.contains('String _ageNote(BrowserWindow w)') &&
-      grid092.contains("if (ms <= 0)") &&
-      grid092.contains("return '#"),
+  check(
+      grid092.contains('String _ageNote(BrowserWindow w)') &&
+          grid092.contains("if (ms <= 0)") &&
+          grid092.contains("return '#"),
       '没有 lastUsedAt 时退回 id 尾号');
-  check(grid092.contains("return '刚刚';") &&
-      grid092.contains("分钟前") &&
-      grid092.contains("小时前"),
+  check(
+      grid092.contains("return '刚刚';") &&
+          grid092.contains("分钟前") &&
+          grid092.contains("小时前"),
       '相对时间覆盖刚刚 / 分钟 / 小时');
-  check(grid092.contains('_hostLabel(host, note)'),
-      '网格卡片与列表行都用带说明的域名行');
+  check(grid092.contains('_hostLabel(host, note)'), '网格卡片与列表行都用带说明的域名行');
 
   // ④ 根目录 ui.xml 不算用户文档
-  check(scan092.contains("if (depth <= 1 && itemName.toLowerCase() == 'ui.xml')"),
+  check(
+      scan092.contains("if (depth <= 1 && itemName.toLowerCase() == 'ui.xml')"),
       '只按根目录 + 精确文件名排除 ui.xml');
-  check(!scan092.contains("endsWith('.xml')") ||
-      !scan092.contains('kDocumentExts'),
+  check(
+      !scan092.contains("endsWith('.xml')") ||
+          !scan092.contains('kDocumentExts'),
       '没有按扩展名一刀切（用户 XML 仍可扫描）');
 
   // ⑤ 常用站点 toast 带回首页出口
-  check(fav092.contains("actionLabel: '查看首页'") &&
-      fav092.contains('popUntil((r) => r.isFirst)'),
+  check(
+      fav092.contains("actionLabel: '查看首页'") &&
+          fav092.contains('popUntil((r) => r.isFirst)'),
       '常用站点提示带「查看首页」，点击回到首页');
 
   // 文档
-  check(read('README.md').contains('v0.9.2') ||
-      read('README.md').contains('窗口能力对齐'),
+  check(
+      read('README.md').contains('v0.9.2') ||
+          read('README.md').contains('窗口能力对齐'),
       'README 版本历史写了 0.9.2');
 
   stdout.writeln('=== 65. 0.9.3 播放列表与连播 ===');
@@ -3305,58 +3628,71 @@ void main() {
   final model093 = read('lib/services/playlist.dart');
 
   // 纯模型
-  check(model093.contains('class PlaylistItem') &&
-      model093.contains('class Playlist') &&
-      model093.contains('static const int maxItems = 50;'),
+  check(
+      model093.contains('class PlaylistItem') &&
+          model093.contains('class Playlist') &&
+          model093.contains('static const int maxItems = 50;'),
       '队列是纯 Dart 模型，上限 50');
-  check(model093.contains('bool get hasNext => _cursor >= 0 && _cursor + 1 < _items.length;'),
+  check(
+      model093.contains(
+          'bool get hasNext => _cursor >= 0 && _cursor + 1 < _items.length;'),
       '游标不环绕（末尾就是没有下一条）');
 
   // 状态层
-  check(app093.contains('int playPlaylist(') &&
-      app093.contains('bool playNextInPlaylist(') &&
-      app093.contains('bool playPrevInPlaylist('),
+  check(
+      app093.contains('int playPlaylist(') &&
+          app093.contains('bool playNextInPlaylist(') &&
+          app093.contains('bool playPrevInPlaylist('),
       'AppState 提供建队 / 下一条 / 上一条');
-  check(app093.contains('bool get playlistActive') &&
-      app093.contains('bool get playlistHasPrev') &&
-      app093.contains('bool get playlistHasNext'),
+  check(
+      app093.contains('bool get playlistActive') &&
+          app093.contains('bool get playlistHasPrev') &&
+          app093.contains('bool get playlistHasNext'),
       'UI 需要的三个状态位齐全');
   final openP093 = bodyOf(app093, 'void openPlayer({', 1500);
-  check(openP093.contains('_playlist.clear()'),
-      '单点一条播放会清空队列');
-  check(app093.contains('_playlist.clear();') &&
-      app093.contains('playerClosedUrl = _player?.url;'),
+  check(openP093.contains('_playlist.clear()'), '单点一条播放会清空队列');
+  check(
+      app093.contains('_playlist.clear();') &&
+          app093.contains('playerClosedUrl = _player?.url;'),
       '关闭播放器同样清队列');
 
   // 播放器：自动连播 + 控制条
   final onValue093 = bodyOf(page093, 'void _onValue()', 2000);
-  check(onValue093.contains('playlistHasNext') &&
-      onValue093.contains('Future<void>.microtask') &&
-      onValue093.contains('playNextInPlaylist'),
+  check(
+      onValue093.contains('playlistHasNext') &&
+          onValue093.contains('Future<void>.microtask') &&
+          onValue093.contains('playNextInPlaylist'),
       '播完自动下一条，且延后到微任务（不在监听回调里换片）');
-  check(page093.contains('Icons.skip_previous') && page093.contains('Icons.skip_next'),
+  check(
+      page093.contains('Icons.skip_previous') &&
+          page093.contains('Icons.skip_next'),
       '控制条有上一个 / 下一个');
-  check(page093.contains(': null,\n                      tooltip: \'播放上一个\',') &&
-      page093.contains(': null,\n                      tooltip: \'播放下一个\','),
+  check(
+      page093.contains(': null,\n                      tooltip: \'播放上一个\',') &&
+          page093
+              .contains(': null,\n                      tooltip: \'播放下一个\','),
       '到首条 / 末条时按钮禁用（不是静默无反应）');
 
   // 面板：播放全部 + 建队反馈
   check(sheet093.contains('onPlayAll') && sheet093.contains('播放全部'),
       '面板头部有「播放全部 N 个」');
-  check(sheet093.contains("widget.state.showToast('没有可播放的条目')"),
-      '空列表点播放全部会明确提示');
-  check(sheet093.contains('widget.onPlayAll(items);') &&
-      sheet093.contains('Navigator.of(context).pop();'),
+  check(
+      sheet093.contains("widget.state.showToast('没有可播放的条目')"), '空列表点播放全部会明确提示');
+  check(
+      sheet093.contains('widget.onPlayAll(items);') &&
+          sheet093.contains('Navigator.of(context).pop();'),
       '点了先建队再收起面板');
-  check(host093.contains('_app.playPlaylist(<PlaylistItem>[') &&
-      host093.contains('referer: m.pageUrl.isEmpty ? null : m.pageUrl'),
+  check(
+      host093.contains('_app.playPlaylist(<PlaylistItem>[') &&
+          host093.contains('referer: m.pageUrl.isEmpty ? null : m.pageUrl'),
       '建队保留 referer 与请求头');
   check(host093.contains("_toast('仅播放前 \${Playlist.maxItems} 条')"),
       '超过上限时提示截断，不静默少播');
 
   // 文档
-  check(read('README.md').contains('v0.9.3') ||
-      read('README.md').contains('播放列表'),
+  check(
+      read('README.md').contains('v0.9.3') ||
+          read('README.md').contains('播放列表'),
       'README 版本历史写了 0.9.3');
 
   stdout.writeln('=== 66. 0.9.4 HLS 一律走代理，缓存只管落盘 ===');
@@ -3365,50 +3701,121 @@ void main() {
 
   check(!page094.contains('_settings.playerStreamingCache &&'),
       'HLS 是否走代理不再取决于缓存开关');
-  check(page094.contains('_source.kind == MediaKind.hls') &&
-      page094.contains('StreamingProxy.instance.playbackUrl(_source)'),
+  check(
+      page094.contains('_source.kind == MediaKind.hls') &&
+          page094.contains('StreamingProxy.instance.playbackUrl(_source)'),
       'HLS 一律经本地代理回源');
-  check(page094.contains('StreamingProxy.instance.cacheSegments =') &&
-      page094.contains('_settings.playerStreamingCache'),
+  check(
+      page094.contains('StreamingProxy.instance.cacheSegments =') &&
+          page094.contains('_settings.playerStreamingCache'),
       '缓存开关只决定分片是否落盘');
-  check(proxy094.contains('bool cacheSegments = true;'),
-      '代理对外暴露 cacheSegments');
-  check(proxy094.contains('cache: cacheSegments, h: headerToken)'),
+  check(
+      proxy094.contains('bool cacheSegments = true;'), '代理对外暴露 cacheSegments');
+  check(
+      proxy094.contains('cache: cacheSegments') &&
+          proxy094.contains('h: headerToken, sessionId: sessionId'),
       '分片路由按 cacheSegments 决定是否落盘（仍经代理带鉴权头）');
-  check(page094.contains('if (_usingProxy && _settings.playerStreamingCache)'),
+  check(
+      page094.contains(
+              '_fallback.usingProxy && _settings.playerStreamingCache') &&
+          page094.contains('边下边播缓存已启用'),
       '「边下边播缓存已启用」只在缓存真的开着时显示');
 
   // 文档
-  check(read('README.md').contains('v0.9.4') ||
-      read('README.md').contains('分片也验防盗链'),
+  check(
+      read('README.md').contains('v0.9.4') ||
+          read('README.md').contains('分片也验防盗链'),
       'README 版本历史写了 0.9.4');
 
   stdout.writeln('=== 67. 0.9.5 代理失败不再永久封禁该域，原因随身带 ===');
   check(!page094.contains('static final Set<String> _proxyBlockedHosts'),
       '不再有会话级静态封禁集合（一次偶发失败不会让该域整场直连）');
-  check(!page094.contains('_proxyBlockedHosts'),
-      '代理条件里不再查封禁集合');
+  check(!page094.contains('_proxyBlockedHosts'), '代理条件里不再查封禁集合');
 
-  final fail095 = bodyOf(page094, 'void _fail(', 2600);
-  check(fail095.contains('_proxyFailure = StreamingProxy.instance.lastUpstreamError'),
-      '回退直连前先记下代理失败的原因');
-  check(fail095.contains('已回退直连仍失败'),
-      '回退后直连再失败，卡片仍带出代理那一步的原因');
-  check(fail095.contains('_usingProxy\n        ? StreamingProxy.instance.lastUpstreamError\n        : _proxyFailure'),
-      '未回退时取本次代理错误，回退后取记下的原因');
+  final fallback095 = read('lib/services/playback_fallback.dart');
+  final fail095 = bodyOf(page094, 'void _fail(', 3200);
+  check(
+      fail095.contains('errorForSession') &&
+          fail095.contains('onFailure(liveProxyError: liveProxyError)'),
+      '回退直连前先取本次播放的代理失败原因');
+  check(fallback095.contains('已回退直连仍失败'), '回退后直连再失败，卡片仍带出代理那一步的原因');
+  check(
+      fallback095.contains('reasonForFailure') &&
+          fallback095.contains('directStartedSuccessfully'),
+      '未回退时取本次代理错误，直连成功后清掉旧原因');
 
-  final retry095 = bodyOf(page094, 'Future<void> _retry({bool retryProxy = false})', 500);
-  check(retry095.contains('if (retryProxy) {') &&
-      retry095.contains('_proxyDisabled = false;') &&
-      retry095.contains('_proxyFailure = null;'),
+  final retry095 =
+      bodyOf(page094, 'Future<void> _retry({bool retryProxy = false})', 800);
+  check(
+      retry095.contains('if (retryProxy) _fallback.manualRetry();') &&
+          fallback095.contains('void manualRetry() {') &&
+          fallback095.contains('_proxyDisabled = false;') &&
+          fallback095.contains('_proxyFailure = null;'),
       '用户点重试会重新尝试代理');
   check(page094.contains('onRetry: () => _retry(retryProxy: true)'),
       '错误卡的重试走手动重试（重新允许代理）');
 
   // 文档
-  check(read('README.md').contains('v0.9.5') ||
-      read('README.md').contains('不再永久封禁'),
+  check(
+      read('README.md').contains('v0.9.5') ||
+          read('README.md').contains('不再永久封禁'),
       'README 版本历史写了 0.9.5');
+
+  stdout.writeln('=== 68. 0.9.6 错误可见、诊断隔离与本地代理鉴权 ===');
+  final page096 = read('lib/ui/player_page.dart');
+  final proxy096 = read('lib/services/streaming_proxy.dart');
+  final diagnostics096 = read('lib/services/proxy_diagnostics.dart');
+  final errorView096 = read('lib/ui/player_error_view.dart');
+
+  final full096 = bodyOf(page096, 'Widget _buildFullscreen()', 900);
+  final mini096 = bodyOf(page096, 'Widget _buildMini()', 2600);
+  final panel096 = bodyOf(page096, 'Widget _buildPanel()', 2600);
+  check(
+      full096.contains('if (error != null)') &&
+          mini096.contains('PlayerErrorCard(') &&
+          panel096.contains('core != null && error == null'),
+      '面板 / 全屏 / 小窗都先看错误态，不被旧核心遮住');
+  check(
+      errorView096.contains('maxMessageChars = 220') &&
+          errorView096.contains('maxLines: 3') &&
+          errorView096.contains("child: const Text('重试'"),
+      '错误卡展示长诊断并提供重试入口');
+
+  check(
+      diagnostics096.contains('describeProxyTransportFailure') &&
+          diagnostics096.contains('describeProxyHtmlFailure') &&
+          diagnostics096.contains('describeProxyEmptyFailure') &&
+          diagnostics096.contains('proxyResponseLooksLikeHtml'),
+      '超时 / 连接 / TLS / HTML / 空响应都有独立诊断');
+  check(
+      proxy096.contains('errorForSession') &&
+          proxy096.contains('_sessionErrors') &&
+          !proxy096.contains('lastUpstreamError'),
+      '代理错误按播放会话隔离，不再使用全局可变字符串');
+  check(
+      proxy096.contains('proxyAccessTokenMatches(q[\'t\'], _accessToken)') &&
+          proxy096.contains('_sessionErrors.containsKey(sessionId)'),
+      '回环代理校验进程随机令牌与有效播放会话');
+  check(
+      proxy096.contains('final client = _upstreamClient();') &&
+          !proxy096.contains('final client = HttpClient()'),
+      '播放列表和分片共用同一回源连接池');
+  check(
+      proxy096.contains('describeProxyHttpFailure') &&
+          proxy096.contains('response.statusCode != 200') &&
+          proxy096.contains('_dropResponse(response)'),
+      '播放列表先看状态码，不先读完 403 正文');
+
+  check(projectFile('tool/verify_v096.dart').existsSync(),
+      '提供 0.9.6 纯 Dart 诊断与回退行为测试');
+  check(projectFile('test/player_error_view_test.dart').existsSync(),
+      '提供错误卡组件与紧凑布局测试');
+  check(projectFile('test/streaming_proxy_test.dart').existsSync(),
+      '提供本地 HTTP 真实代理集成测试');
+  check(
+      read('README.md').contains('v0.9.6') ||
+          read('README.md').contains('错误卡和重试入口'),
+      'README 版本历史写了 0.9.6');
 
   stdout.writeln();
   if (failures.isEmpty) {
