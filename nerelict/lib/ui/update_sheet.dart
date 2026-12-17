@@ -266,7 +266,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
     final p = paletteOf(context);
     final info = widget.info;
     final asset = info.asset;
-    final notes = info.plainNotes;
+    final blocks = info.noteBlocks;
     final maxHeight = MediaQuery.of(context).size.height * 0.82;
 
     return SafeArea(
@@ -317,9 +317,9 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                 style: TextStyle(fontSize: 12, color: p.textFaint),
               ),
               const SizedBox(height: 14),
-              if (notes.isNotEmpty) ...<Widget>[
+              if (blocks.isNotEmpty) ...<Widget>[
                 Container(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                   decoration: BoxDecoration(
                     color: p.surfaceAlt,
                     borderRadius: BorderRadius.circular(10),
@@ -327,22 +327,16 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                   ),
                   // 高度跟着内容走：之前固定 240 会把文字裁在半行，
                   // 展开后交给外层滚动，按钮始终能滚到
-                  child: Text(
-                    _expanded || notes.length <= 300
-                        ? notes
-                        : '${notes.substring(0, 300).trimRight()}…',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.6,
-                      color: p.textSub,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: _buildNoteBlocks(context, blocks, p, _expanded),
                   ),
                 ),
-                if (notes.length > 300)
+                if (!_expanded && _notesExceeds(blocks, 300))
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton(
-                      onPressed: () => setState(() => _expanded = !_expanded),
+                      onPressed: () => setState(() => _expanded = true),
                       style: TextButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 2, vertical: 4),
@@ -350,7 +344,24 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       child: Text(
-                        _expanded ? '收起' : '展开全文',
+                        '展开全文',
+                        style: TextStyle(fontSize: 12, color: p.accent),
+                      ),
+                    ),
+                  ),
+                if (_expanded && _notesExceeds(blocks, 300))
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () => setState(() => _expanded = false),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 2, vertical: 4),
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(
+                        '收起',
                         style: TextStyle(fontSize: 12, color: p.accent),
                       ),
                     ),
@@ -438,4 +449,150 @@ class _UpdateSheetState extends State<_UpdateSheet> {
       ),
     );
   }
+
+  /// 正文超过 [limit] 个字符才给「展开全文」入口，短说明不占按钮位。
+  bool _notesExceeds(List<NoteBlock> blocks, int limit) {
+    final length = blocks.fold<int>(0, (sum, b) => sum + b.text.length);
+    return length > limit;
+  }
+}
+
+/// 把更新要点正文按块渲染：标题加粗、小节独立成行、表格行名加粗、
+/// 列表项带圆点。未展开时只渲染前 [limit] 个字符内的内容，截断处补省略号。
+List<Widget> _buildNoteBlocks(
+    BuildContext context,
+    List<NoteBlock> blocks,
+    AppPalette p,
+    bool expanded) {
+  const limit = 300;
+  var used = 0;
+  final widgets = <Widget>[];
+
+  for (final block in blocks) {
+    if (expanded || used < limit) {
+      switch (block.kind) {
+        case NoteBlockKind.heading:
+          widgets.add(Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 2),
+            child: Text(
+              block.text,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: p.text,
+                height: 1.4,
+              ),
+            ),
+          ));
+        case NoteBlockKind.section:
+          widgets.add(Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 2),
+            child: Text(
+              block.text,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: p.accent,
+                height: 1.4,
+              ),
+            ),
+          ));
+        case NoteBlockKind.table:
+          final lines = block.text.split('\n');
+          for (var i = 0; i < lines.length; i++) {
+            final line = lines[i];
+            final sep = line.indexOf('：');
+            final name = sep > 0 ? line.substring(0, sep) : '';
+            final value = sep > 0 ? line.substring(sep + 1) : line;
+            widgets.add(Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 4 : 6),
+              child: name.isEmpty
+                  ? Text(
+                      line,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.55,
+                        color: p.textSub,
+                      ),
+                    )
+                  : RichText(
+                      text: TextSpan(children: <InlineSpan>[
+                        TextSpan(
+                          text: '$name：',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: p.text,
+                            height: 1.55,
+                          ),
+                        ),
+                        TextSpan(
+                          text: value,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.55,
+                            color: p.textSub,
+                          ),
+                        ),
+                      ]),
+                    ),
+            ));
+          }
+        case NoteBlockKind.listItem:
+          widgets.add(Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.only(top: 5, right: 6),
+                  child: Container(
+                    width: 4,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: p.textFaint,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    block.text,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.55,
+                      color: p.textSub,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ));
+        case NoteBlockKind.paragraph:
+          widgets.add(Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              block.text,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.6,
+                color: p.textSub,
+              ),
+            ),
+          ));
+      }
+      used += block.text.length;
+    }
+    if (!expanded && used >= limit) {
+      widgets.add(Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text(
+          '…',
+          style: TextStyle(fontSize: 12.5, color: p.textFaint),
+        ),
+      ));
+      break;
+    }
+  }
+  return widgets;
 }

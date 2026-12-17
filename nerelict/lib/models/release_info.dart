@@ -4,6 +4,173 @@
 /// 可以 `dart run` 直接跑断言；网络请求与缓存分别放在 `release_feed.dart`。
 library;
 
+/// 更新要点正文的一种展示块。[ReleaseInfo.noteBlocks] 按 Markdown
+/// 结构把正文拆成这些块，更新面板据此渲染标题、小节、表格与列表；
+/// 解析不出结构的正文退化成单段 [NoteBlock.text]。
+enum NoteBlockKind {
+  /// `##` / `###` 标题，面板里加粗显示。
+  heading,
+
+  /// 小节名（`### x.y ...` 或行首版本标题），面板里单独成行。
+  section,
+
+  /// Markdown 表格：[NoteBlock.firstColumn] 是行名列表，
+  /// [NoteBlock.text] 里按行拼接 `行名：内容`。
+  table,
+
+  /// 无序 / 有序列表项。
+  listItem,
+
+  /// 普通段落。
+  paragraph,
+}
+
+class NoteBlock {
+  const NoteBlock({
+    required this.kind,
+    required this.text,
+    this.firstColumn,
+  });
+
+  final NoteBlockKind kind;
+
+  /// 块的正文。表格时为逐行拼接的 `行名：内容`。
+  final String text;
+
+  /// 表格各行第一列（行名），只有 [NoteBlockKind.table] 有值。
+  final List<String>? firstColumn;
+}
+
+/// 行内标记的清理：链接只留文字、加粗保留内容。
+/// 反引号刻意保留：Release 正文里 `` `pointerdown` `` 这类标记有语义，
+/// 去掉会留下悬空空格，面板按原样显示即可。
+String _inlineCleanup(String text) {
+  var out = text;
+  out = out.replaceAllMapped(
+    RegExp(r'\[([^\]]*)\]\([^)]*\)'),
+    (m) => m.group(1) ?? '',
+  );
+  out = out.replaceAllMapped(
+    RegExp(r'(\*\*|__)(.*?)\1'),
+    (m) => m.group(2) ?? '',
+  );
+  return out;
+}
+
+List<String> _splitTableCells(String line) {
+  var text = line.trim();
+  if (text.startsWith('|')) text = text.substring(1);
+  if (text.endsWith('|')) text = text.substring(0, text.length - 1);
+  return text.split('|').map((c) => c.trim()).toList();
+}
+
+/// 把 Release 正文解析成展示块。只依赖正文本身，不碰网络与 Flutter，
+/// `tool/verify_update.dart` 可以直接断言。
+///
+/// 规则刻意保守：
+/// - `#` 到 `######` 行 → [NoteBlockKind.heading]；
+/// - 行首像 `0.9.9 标题` 的版本小节行 → [NoteBlockKind.section]；
+/// - `| a | b |` 表格：`---` 分隔行跳过，其余每行渲染成 `a：b`，
+///   行名进 [NoteBlock.firstColumn]，供面板做加粗行名；
+/// - `-` / `*` / `+` / `1.` 开头 → [NoteBlockKind.listItem]；
+/// - 其余连续非空行合并成一段 [NoteBlockKind.paragraph]。
+List<NoteBlock> parseNoteBlocks(String notes) {
+  final lines = notes.split('\n');
+  final blocks = <NoteBlock>[];
+  final paragraph = <String>[];
+
+  void flushParagraph() {
+    if (paragraph.isEmpty) return;
+    blocks.add(
+        NoteBlock(kind: NoteBlockKind.paragraph, text: paragraph.join('\n')));
+    paragraph.clear();
+  }
+
+  final sectionRe = RegExp(r'^(\d+\.\d+(?:\.\d+)?)\s+(\S.*)$');
+  final headingRe = RegExp(r'^\s{0,3}#{1,6}\s*(.+?)\s*$');
+  final bulletRe = RegExp(r'^\s*[-*+]\s+(.+)$');
+  final orderedRe = RegExp(r'^\s*\d+[.)]\s+(.+)$');
+  final separatorRe = RegExp(r'^:?-{2,}:?$');
+
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i].trim();
+    if (line.isEmpty) {
+      flushParagraph();
+      continue;
+    }
+
+    final heading = headingRe.firstMatch(line);
+    if (heading != null) {
+      flushParagraph();
+      blocks.add(NoteBlock(
+          kind: NoteBlockKind.heading, text: _inlineCleanup(heading.group(1)!)));
+      continue;
+    }
+
+    if (line.startsWith('|')) {
+      flushParagraph();
+      final rows = <List<String>>[];
+      var j = i;
+      while (j < lines.length && lines[j].trim().startsWith('|')) {
+        rows.add(_splitTableCells(lines[j].trim()));
+        j++;
+      }
+      i = j - 1;
+      final names = <String>[];
+      final body = <String>[];
+      for (var r = 0; r < rows.length; r++) {
+        final cells = rows[r];
+        if (cells.length < 2) continue;
+        if (cells.every((c) => c.isNotEmpty && separatorRe.hasMatch(c))) continue;
+        final name = _inlineCleanup(cells.first);
+        final rest = cells
+            .sublist(1)
+            .where((c) => c.isNotEmpty)
+            .map(_inlineCleanup)
+            .join(' ');
+        names.add(name);
+        // 第一行是表头：只贡献列名，正文不渲染
+        if (r == 0) continue;
+        body.add('$name：$rest');
+      }
+      if (body.isNotEmpty) {
+        blocks.add(NoteBlock(
+          kind: NoteBlockKind.table,
+          text: body.join('\n'),
+          firstColumn: names,
+        ));
+      }
+      continue;
+    }
+
+    if (sectionRe.hasMatch(line)) {
+      flushParagraph();
+      blocks.add(NoteBlock(kind: NoteBlockKind.section, text: _inlineCleanup(line)));
+      continue;
+    }
+
+    final bullet = bulletRe.firstMatch(line);
+    if (bullet != null) {
+      flushParagraph();
+      blocks.add(NoteBlock(
+          kind: NoteBlockKind.listItem, text: _inlineCleanup(bullet.group(1)!)));
+      continue;
+    }
+
+    final ordered = orderedRe.firstMatch(line);
+    if (ordered != null) {
+      flushParagraph();
+      blocks.add(NoteBlock(
+          kind: NoteBlockKind.listItem, text: _inlineCleanup(ordered.group(1)!)));
+      continue;
+    }
+
+    paragraph.add(_inlineCleanup(line));
+  }
+  flushParagraph();
+  return blocks;
+}
+
 /// 体积的人类可读格式：1023 B 以下按字节，其余一位小数的 KB / MB。
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 B';
@@ -82,6 +249,10 @@ class ReleaseInfo {
   final bool prerelease;
 
   bool get hasAsset => asset != null;
+
+  /// 更新要点正文的轻量结构化解析：标题、小节、表格、列表都拆成块，
+  /// 由更新面板渲染成富文本；[plainNotes] 仍保留纯文本兜底。
+  List<NoteBlock> get noteBlocks => parseNoteBlocks(notes);
 
   /// 说明里常带 Markdown 标题与链接，纯文本预览先把标记削掉。
   String get plainNotes {
