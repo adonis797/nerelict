@@ -1,3 +1,5 @@
+import 'media_format_hint.dart';
+
 /// 播放器三态，共用同一个播放内核与同一个浮层实例。
 enum PlayerMode {
   /// 可拖动的浮层（默认，保持原有布局）
@@ -21,6 +23,8 @@ class PlayerRequest {
     this.referer,
     this.local = false,
     this.headers = const <String, String>{},
+    this.formatHint,
+    this.ephemeralHeaders = false,
   });
 
   final String url;
@@ -33,4 +37,10 @@ class PlayerRequest {
 
   /// true 表示播放设备上的本地文件（已下载 / 已转换的内容）
   final bool local;
+
+  /// 显式媒体格式提示；旧入口 / 续播记录没有时由 URL 后缀兼容推断。
+  final MediaFormatHint? formatHint;
+
+  /// 页面自动采集的鉴权头只属于本次内存请求，保存进度时不得落盘。
+  final bool ephemeralHeaders;
 }

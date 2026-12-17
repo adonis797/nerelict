@@ -7,12 +7,16 @@ library;
 
 /// 队列里的一项。与 `PlayerRequest` 的区别：打开时才转成请求，
 /// 队列里只留「重开这一条需要的最小信息」。
+import '../models/media_format_hint.dart';
+
 class PlaylistItem {
   const PlaylistItem({
     required this.url,
     this.title = '',
     this.referer,
     this.headers = const <String, String>{},
+    this.formatHint,
+    this.ephemeralHeaders = false,
   });
 
   final String url;
@@ -21,6 +25,8 @@ class PlaylistItem {
   /// 来源页地址：播放代理与下载都要它做 Referer。
   final String? referer;
   final Map<String, String> headers;
+  final MediaFormatHint? formatHint;
+  final bool ephemeralHeaders;
 
   @override
   String toString() => 'PlaylistItem($url)';

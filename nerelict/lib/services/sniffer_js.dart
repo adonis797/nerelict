@@ -1,16 +1,13 @@
-/// 注入到 WebView 的嗅探脚本。
+/// 注入到 WebView 的嗅探与请求元数据脚本。
 ///
-/// 三条互补的路径：
-/// 1. 包装 window.fetch / XMLHttpRequest.open —— 页面主动发起请求时立即命中；
-/// 2. 扫描 performance 资源条目 —— 兜住脚本注入之前就已经发出的请求；
-/// 3. 扫描 <video>/<source> 的 src —— 兜住直接用标签播放的页面。
+/// 0.9.9 起，fetch / XHR 在这里统一建立有界请求元数据：
+/// - `requestUrl` 与重定向后的 `effectiveUrl` 分开记录；
+/// - 鉴权头只保留白名单字段，并记下来源 `headerOrigin`；
+/// - 文本响应最多读取前 4KB，识别 HLS / DASH 清单标记；
+/// - 不读取二进制媒体正文，也不为了探测额外发请求。
 ///
-/// 上报分两类：
-/// - `playlist`：m3u8（含 master / 码率变体），可直接交给 Nerelict 播放与统一下载；
-/// - `segment`：`.ts` / `.m4s` / fMP4 分片，由 Dart 侧聚合到所属视频，不单独成项。
-///
-/// mp4 等直链视频仍由 PlayerChannel 独立处理，保持原有播放行为不变。
-/// 结果通过 JavaScriptChannel `SniffChannel` 回传给 Dart 层。
+/// 请求元数据通过 `SniffChannel` 的 `t:'request'` 消息上报；播放候选由
+/// `PlayerProbeJs` 与 `ClickSniffJs` 从同一份记录派生，避免三处各自解析。
 const String kSniffJs = r'''
 (function () {
   if (window.__ssInjected) {
@@ -19,46 +16,91 @@ const String kSniffJs = r'''
   }
   window.__ssInjected = true;
 
+  var GEN = window.__ssGen || 0;
+  var MAX_META = 200;
+  var MAX_BODY = 4096;
+  var MAX_PASSIVE_SEG = 240;
+  var MAX_BODY_URLS = 8;
+
   var seen = {};
+  var seenHdr = {};
   var segCount = 0;
-  var MAX_SEG = 240;
+  var requestSeq = 0;
+  var records = [];
+  var byId = {};
   var playlists = {};
+  var hooks = window.__ssSnifferHooks = window.__ssSnifferHooks || [];
+  var fetchRecords = new WeakMap();
+  var xhrRecords = new WeakMap();
 
   var HLS = /\.m3u8(\?|#|$)/i;
+  var DASH = /\.mpd(\?|#|$)/i;
   var TS = /\.(ts|m4s)(\?|#|$)/i;
+  var PROG = /\.(mp4|m4v|mov|webm|mkv|flv|3gp|m2ts)(\?|#|$)/i;
   var MP4_SEG = /\.(mp4|m4v|webm)(\?|#|$)/i;
   var SEG_HINT = /(^|[\/_\-.])(seg|segment|chunk|fragment|part|init)[\/_\-.]?\d*/i;
+  var MEDIA_IN_TEXT =
+    /https?:\/\/[^\s"'\\<>]+?\.(?:m3u8|mpd|mp4|m4v|mov|webm|ts|m4s)(?:\?[^\s"'\\<>]*)?/gi;
 
   function absolute(u) {
-    try { return new URL(u, location.href).href; } catch (e) { return u; }
+    try { return new URL(String(u), location.href).href; } catch (e) { return ''; }
   }
-  function noHash(u) { return u.split('#')[0]; }
+
+  function noHash(u) {
+    try { return String(u).split('#')[0]; } catch (e) { return ''; }
+  }
+
+  function originOf(u) {
+    try {
+      var x = new URL(u);
+      if (x.origin && x.origin !== 'null') return x.origin;
+      return x.protocol + '//' + x.host;
+    } catch (e) { return ''; }
+  }
+
+  function sameOrigin(a, b) {
+    var oa = originOf(a);
+    var ob = originOf(b);
+    return !!oa && oa === ob;
+  }
+
   function dirOf(u) {
     try {
       var x = new URL(u);
       return x.origin + x.pathname.replace(/[^/]*$/, '');
     } catch (e) { return ''; }
   }
+
+  function referencePage() {
+    try {
+      if (typeof window.__ssTakeoverReferencePage === 'function') {
+        var p = window.__ssTakeoverReferencePage();
+        if (p) return p;
+      }
+    } catch (e) {}
+    return location.href;
+  }
+
+  function pageTitle() {
+    try { return String(document.title || '').slice(0, 120); } catch (e) { return ''; }
+  }
+
   function kindOf(u) {
-    var clean = u.split('?')[0].split('#')[0];
-    if (HLS.test(u)) return 'playlist';
+    var clean = String(u || '').split('?')[0].split('#')[0];
+    if (HLS.test(u) || DASH.test(u)) return 'playlist';
     if (TS.test(clean)) return 'segment';
     if (MP4_SEG.test(clean) && SEG_HINT.test(clean)) return 'segment';
+    if (PROG.test(clean)) return 'progressive';
     return '';
   }
 
-  // ---- 请求头透传 ----
-  // 一部分站点不靠 Cookie，而是靠 Authorization / X-* 鉴权。这里按白名单挑出
-  // 这类头随上报一起带给 Dart；Dart 侧 HeaderPolicy 会再过滤一遍（页面脚本不
-  // 可当作可信输入）。Cookie / Range / Referer / UA 由链路自己生成，必须排除，
-  // 否则会覆盖掉正确的值。
+  // ---- 请求头白名单 ----
+  // Dart 侧 HeaderPolicy 会再清洗一次；页面脚本不能作为可信输入源。
   var HDR_ALLOW = /^(authorization|x-[a-z0-9!#$%&*+.^_`|~-]+|origin)$/i;
   var HDR_BLOCK = /^(cookie|set-cookie|host|content-length|content-type|content-encoding|transfer-encoding|connection|range|if-[a-z-]+|referer|user-agent|accept|accept-encoding|accept-language|pragma|cache-control|sec-[a-z-]+|te|upgrade|proxy-[a-z-]+)$/i;
   var HDR_MAX = 8;
   var HDR_VAL_MAX = 1024;
-  var seenHdr = {};
 
-  // 把 Headers / Map / [[k,v]] / 普通对象统一成 [[k,v]]
   function headersToList(src, out) {
     if (!src || !out) return;
     try {
@@ -79,8 +121,8 @@ const String kSniffJs = r'''
   }
 
   function pickHeaders(list) {
-    if (!list || !list.length) return null;
     var out = {};
+    if (!list || !list.length) return out;
     var lower = {};
     var n = 0;
     for (var i = 0; i < list.length && n < HDR_MAX; i++) {
@@ -95,127 +137,390 @@ const String kSniffJs = r'''
       var low = name.toLowerCase();
       var key = lower[low] || name;
       if (!(low in lower)) { lower[low] = key; n++; }
-      // 同名头后者覆盖前者：token 刷新后应该用新值
       out[key] = val;
     }
-    return n > 0 ? out : null;
+    return out;
   }
 
-  function post(item) {
-    try { SniffChannel.postMessage(JSON.stringify(item)); } catch (e) {}
+  function postRequest(record) {
+    var payload = {
+      t: 'request',
+      gen: GEN,
+      requestId: record.requestId,
+      requestUrl: record.requestUrl,
+      effectiveUrl: record.effectiveUrl,
+      headerOrigin: record.headerOrigin,
+      headers: record.headers || {},
+      contentType: record.contentType || '',
+      manifest: !!record.manifest,
+      manifestKind: record.manifestKind || '',
+      crossOriginRedirect: !!record.crossOriginRedirect,
+      page: record.page || referencePage(),
+      title: record.title || pageTitle(),
+      from: record.from || 'unknown',
+      status: record.status || 0
+    };
+    try { SniffChannel.postMessage(JSON.stringify(payload)); } catch (e) {}
+    var copy = hooks.slice();
+    for (var i = 0; i < copy.length; i++) {
+      try { copy[i](record, payload); } catch (e) {}
+    }
   }
 
-  function report(u, from, hdrs) {
+  function storeRecord(record) {
+    records.push(record);
+    byId[record.requestId] = record;
+    while (records.length > MAX_META) {
+      var old = records.shift();
+      if (old && byId[old.requestId] === old) delete byId[old.requestId];
+    }
+  }
+
+  function createRecord(raw, from, hdrs, opts) {
+    var u = absolute(raw);
+    if (!/^https?:/i.test(u)) return null;
+    opts = opts || {};
+    var record = {
+      requestId: ++requestSeq,
+      requestUrl: u,
+      effectiveUrl: u,
+      headerOrigin: opts.headerOrigin || originOf(u),
+      headers: pickHeaders(hdrs),
+      contentType: opts.contentType || '',
+      manifest: !!opts.manifest,
+      manifestKind: opts.manifestKind || '',
+      crossOriginRedirect: !!opts.crossOriginRedirect,
+      page: opts.page || referencePage(),
+      title: opts.title || pageTitle(),
+      from: from || 'unknown',
+      status: opts.status || 0,
+      _startedAt: opts.startedAt || Date.now(),
+      _completed: false,
+      _notified: false,
+      _bodySeen: {},
+      _takeover: null,
+      _passive: !!opts.passive
+    };
+    if (!record.headers || !Object.keys(record.headers).length) record.headers = {};
+    if (!opts.passive && !opts.noBind && typeof window.__ssTakeoverRequestStarted === 'function') {
+      try { record._takeover = window.__ssTakeoverRequestStarted(record); } catch (e) {}
+    }
+    storeRecord(record);
+    return record;
+  }
+
+  function notifyRecord(record, bodyText) {
+    if (!record || record._notified) return;
+    record._notified = true;
+    var info = inspectManifest(bodyText || '');
+    if (info.flag) {
+      record.manifest = true;
+      record.manifestKind = info.kind;
+    }
+    postRequest(record);
+    if (bodyText) scanBody(bodyText, 'body', record);
+  }
+
+  function failRecord(record) {
+    if (!record || record._notified) return;
+    notifyRecord(record, '');
+  }
+
+  function inspectManifest(text) {
+    if (!text || typeof text !== 'string') return { flag: false, kind: '' };
+    var up = text.toUpperCase();
+    if (up.indexOf('<MPD') >= 0) return { flag: true, kind: 'dash' };
+    if (up.indexOf('#EXTM3U') < 0) return { flag: false, kind: '' };
+    if (up.indexOf('#EXT-X-STREAM-INF') >= 0 ||
+        up.indexOf('#EXT-X-MEDIA:') >= 0 ||
+        up.indexOf('#EXT-X-I-FRAME-STREAM-INF') >= 0) {
+      return { flag: true, kind: 'master' };
+    }
+    if (up.indexOf('#EXTINF') >= 0 ||
+        up.indexOf('#EXT-X-TARGETDURATION') >= 0 ||
+        up.indexOf('#EXT-X-MEDIA-SEQUENCE') >= 0 ||
+        up.indexOf('#EXT-X-ENDLIST') >= 0) {
+      return { flag: true, kind: 'media' };
+    }
+    return { flag: true, kind: 'hls' };
+  }
+
+  function textLike(ct) {
+    return /json|text|xml|javascript|mpegurl|dash\+xml/i.test(String(ct || ''));
+  }
+
+  function decodeBytes(bytes) {
     try {
-      if (!u || typeof u !== 'string') return;
-      if (u.indexOf('blob:') === 0 || u.indexOf('data:') === 0) return;
-      var abs = absolute(u);
-      if (!/^https?:/i.test(abs)) return;
-      var k = kindOf(abs);
-      if (!k) return;
-      var picked = pickHeaders(hdrs);
-      // 同一地址只上报一次；带不同签名的同一 m3u8 由 Dart 侧规范化去重
-      var key = k + '|' + noHash(abs);
-      if (seen[key]) {
-        // 首次是靠 performance 扫描发现的（只有地址、没有头），后来才被
-        // fetch/XHR 命中。这时补报一次把头带上，否则这条永远 403。
-        if (!picked || seenHdr[key]) return;
-        seenHdr[key] = 1;
-        post({
-          url: abs,
-          kind: k,
-          from: from,
-          page: location.href,
-          title: (document.title || '').slice(0, 120),
-          headers: picked
-        });
-        return;
+      if (typeof TextDecoder !== 'undefined') {
+        return new TextDecoder('utf-8').decode(bytes);
       }
-      if (k === 'segment') {
-        if (segCount >= MAX_SEG) return;
-        segCount++;
-      }
-      seen[key] = 1;
-      if (picked) seenHdr[key] = 1;
-
-      // 分片尽量带上同目录已发现的播放列表，方便 Dart 侧精确聚合
-      var d = dirOf(abs);
-      var parent = playlists[d] || null;
-      if (k === 'playlist' && d && !playlists[d]) playlists[d] = abs;
-
-      post({
-        url: abs,
-        kind: k,
-        from: from,
-        page: location.href,
-        title: (document.title || '').slice(0, 120),
-        parent: parent,
-        headers: picked || undefined
-      });
     } catch (e) {}
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+    return out;
   }
 
-  window.__ssReport = report;
+  function readBodyPrefix(res) {
+    return new Promise(function (resolve) {
+      var text = '';
+      try {
+        var clone = res.clone();
+        if (clone && clone.body && typeof clone.body.getReader === 'function') {
+          var reader = clone.body.getReader();
+          var chunks = [];
+          var total = 0;
+          var ended = false;
+          function finish() {
+            try {
+              if (!ended && reader && typeof reader.cancel === 'function') reader.cancel();
+            } catch (e) {}
+            try {
+              var joined = new Uint8Array(total);
+              var at = 0;
+              for (var i = 0; i < chunks.length; i++) {
+                joined.set(chunks[i], at);
+                at += chunks[i].length;
+              }
+              resolve(decodeBytes(joined));
+            } catch (e) { resolve(''); }
+          }
+          function pull() {
+            try {
+              reader.read().then(function (part) {
+                try {
+                  if (!part || part.done) {
+                    ended = true;
+                    finish();
+                    return;
+                  }
+                  var value = part.value;
+                  if (typeof value === 'string') {
+                    var rest = MAX_BODY - total;
+                    chunks.push(value.slice(0, rest));
+                    total += Math.min(value.length, rest);
+                  } else if (value) {
+                    var bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+                    var room = MAX_BODY - total;
+                    var piece = bytes.length > room ? bytes.slice(0, room) : bytes;
+                    if (piece.length) {
+                      chunks.push(piece);
+                      total += piece.length;
+                    }
+                  }
+                  if (total >= MAX_BODY) {
+                    finish();
+                    return;
+                  }
+                  pull();
+                } catch (e) { ended = true; finish(); }
+              }, function () { ended = true; finish(); });
+            } catch (e) { ended = true; finish(); }
+          }
+          pull();
+          return;
+        }
+        if (clone && typeof clone.text === 'function') {
+          var declared = -1;
+          try {
+            var rawLength = res.headers.get('content-length');
+            if (rawLength !== null && rawLength !== undefined &&
+                String(rawLength).trim() !== '') {
+              var parsedLength = Number(rawLength);
+              if (!isNaN(parsedLength)) declared = parsedLength;
+            }
+          } catch (e) {}
+          if (declared >= 0 && declared <= MAX_BODY) {
+            clone.text().then(function (value) {
+              resolve(String(value || '').slice(0, MAX_BODY));
+            }, function () { resolve(''); });
+          } else {
+            resolve('');
+          }
+          return;
+        }
+      } catch (e) {}
+      resolve(text);
+    });
+  }
 
-  // 0. 响应体扫描：很多站点把播放地址放在 POST 的 JSON 里（/api/play、GraphQL），
-  //    请求 URL 本身不带任何媒体特征，只看 URL 永远抓不到。这里读一份 response 克隆，
-  //    在文本里找媒体地址。只读 json/text/xml、限 512KB，不阻塞原请求。
-  var MEDIA_IN_TEXT =
-    /https?:\/\/[^\s"'\\<>]+?\.(?:m3u8|mpd|mp4|m4v|mov|webm|ts|m4s)(?:\?[^\s"'\\<>]*)?/gi;
-
-  function scanBody(text, from, hdrs) {
+  function scanBody(text, from, record) {
     try {
       if (!text || typeof text !== 'string') return;
-      if (text.length > 524288) text = text.slice(0, 524288);
-      // JSON 里的斜杠常被转义成 \/，先还原再匹配
+      if (text.length > MAX_BODY) text = text.slice(0, MAX_BODY);
       if (text.indexOf('\\/') >= 0) text = text.replace(/\\\//g, '/');
       var m = text.match(MEDIA_IN_TEXT);
       if (!m) return;
-      // 能从响应体里拿到地址，说明发起这次请求的 token 对它大概率也有效，
-      // 一并把请求头带过去，避免「抓到了地址但播放 403」
-      for (var i = 0; i < m.length && i < 8; i++) report(m[i], from || 'body', hdrs);
+      for (var i = 0; i < m.length && i < MAX_BODY_URLS; i++) {
+        var u = absolute(m[i]);
+        if (!/^https?:/i.test(u)) continue;
+        if (noHash(u) === noHash(record.requestUrl)) continue;
+        if (record._bodySeen[u]) continue;
+        record._bodySeen[u] = 1;
+        var hdrRows = [];
+        for (var name in record.headers) {
+          try { hdrRows.push([name, record.headers[name]]); } catch (e) {}
+        }
+        var safeHeaders = sameOrigin(u, record.headerOrigin) ? hdrRows : [];
+        var derived = createRecord(u, from || 'body', safeHeaders, {
+          headerOrigin: record.headerOrigin,
+          page: record.page,
+          title: record.title,
+          status: record.status,
+          startedAt: record._startedAt,
+          noBind: true
+        });
+        if (!derived) continue;
+        derived._takeover = record._takeover;
+        derived._passive = record._passive;
+        notifyRecord(derived, '');
+      }
     } catch (e) {}
   }
 
-  function bodyAllowed(res) {
+  function completeFetch(record, res) {
     try {
-      if (!res || !res.ok) return false;
-      var h = res.headers;
-      if (!h || !h.get) return false;
-      var ct = String(h.get('content-type') || '');
-      if (!/json|text|xml|javascript/i.test(ct)) return false;
-      var cl = parseInt(String(h.get('content-length') || '0'), 10);
-      if (cl > 524288) return false;
-      return typeof res.clone === 'function';
-    } catch (e) { return false; }
+      if (!record || record._notified) return;
+      var effective = res && typeof res.url === 'string' && /^https?:/i.test(res.url)
+        ? res.url : record.requestUrl;
+      record.effectiveUrl = effective;
+      record.crossOriginRedirect =
+        originOf(effective) !== originOf(record.requestUrl);
+      record.status = res && typeof res.status === 'number' ? res.status : 0;
+      try {
+        record.contentType =
+          String(res.headers.get('content-type') || '');
+      } catch (e) { record.contentType = ''; }
+      if (textLike(record.contentType) && (!res || res.ok !== false)) {
+        readBodyPrefix(res).then(function (text) {
+          notifyRecord(record, text);
+        }).catch(function () { notifyRecord(record, ''); });
+      } else {
+        notifyRecord(record, '');
+      }
+    } catch (e) { notifyRecord(record, ''); }
   }
 
-  // 1. fetch
+  window.__ssSnifferRecords = function () {
+    return records.map(function (r) {
+      return {
+        requestId: r.requestId,
+        requestUrl: r.requestUrl,
+        effectiveUrl: r.effectiveUrl,
+        headerOrigin: r.headerOrigin,
+        headers: r.headers,
+        contentType: r.contentType,
+        manifest: r.manifest,
+        manifestKind: r.manifestKind,
+        crossOriginRedirect: r.crossOriginRedirect,
+        page: r.page,
+        title: r.title,
+        from: r.from,
+        status: r.status
+      };
+    });
+  };
+
+  window.__ssSnifferGet = function (requestId) {
+    return byId[requestId] || null;
+  };
+
+  window.__ssSnifferFindByUrl = function (raw) {
+    var u = noHash(absolute(raw));
+    if (!u) return null;
+    for (var i = records.length - 1; i >= 0; i--) {
+      var r = records[i];
+      if (noHash(r.effectiveUrl) === u || noHash(r.requestUrl) === u) return r;
+    }
+    return null;
+  };
+
+  window.__ssSnifferOnRequest = function (fn) {
+    if (typeof fn !== 'function') return null;
+    hooks.push(fn);
+    return fn;
+  };
+
+  window.__ssFetchRecord = function (promise) {
+    try { return promise ? fetchRecords.get(promise) || null : null; } catch (e) {
+      return null;
+    }
+  };
+
+  window.__ssXhrRecord = function (xhr) {
+    try { return xhr ? xhrRecords.get(xhr) || null : null; } catch (e) {
+      return null;
+    }
+  };
+
+  function reportPassive(raw, from, hdrs) {
+    try {
+      if (!raw || typeof raw !== 'string') return null;
+      if (raw.indexOf('blob:') === 0 || raw.indexOf('data:') === 0) return null;
+      var u = absolute(raw);
+      if (!/^https?:/i.test(u)) return null;
+      var k = kindOf(u);
+      if (!k) return null;
+      var key = noHash(u);
+      if (seen[key]) return null;
+      if (k === 'segment') {
+        if (segCount >= MAX_PASSIVE_SEG) return null;
+        segCount++;
+      }
+      seen[key] = 1;
+      seenHdr[key] = 1;
+      var rec = createRecord(u, from, hdrs, {
+        passive: true,
+        startedAt: Date.now()
+      });
+      if (!rec) return null;
+      if (k === 'playlist') {
+        var d = dirOf(u);
+        if (d && !playlists[d]) playlists[d] = u;
+      }
+      notifyRecord(rec, '');
+      return rec;
+    } catch (e) { return null; }
+  }
+
+  window.__ssReport = reportPassive;
+
+  // ---- fetch：统一建立请求记录，响应体只读文本前 4KB ----
   try {
     var origFetch = window.fetch;
     if (origFetch) {
       window.fetch = function (input, init) {
+        var urls = (typeof input === 'string') ? input : (input && input.url);
+        var hs = [];
+        var rec = null;
         try {
-          var u = (typeof input === 'string') ? input : (input && input.url);
-          // init.headers 会覆盖 Request 自带的头，所以先取后者、再取前者
-          var hs = [];
           headersToList(init && init.headers, hs);
           if (!hs.length && input && typeof input === 'object') {
             headersToList(input.headers, hs);
           }
-          report(u, 'fetch', hs);
-        } catch (e) {}
-        var p = origFetch.apply(this, arguments);
+          rec = createRecord(urls, 'fetch', hs);
+          if (rec) seen[noHash(rec.requestUrl)] = 1;
+        } catch (e) { rec = null; }
+        var p;
         try {
-          if (p && typeof p.then === 'function') {
+          p = origFetch.apply(this, arguments);
+        } catch (err) {
+          try { failRecord(rec); } catch (e) {}
+          throw err;
+        }
+        try {
+          if (rec && p && (typeof p === 'object' || typeof p === 'function')) {
+            fetchRecords.set(p, rec);
+          }
+        } catch (e) {}
+        try {
+          if (rec && p && typeof p.then === 'function') {
             p.then(function (res) {
-              try {
-                if (!bodyAllowed(res)) return;
-                res.clone().text().then(function (t) {
-                  scanBody(t, 'body', hs);
-                }).catch(function () {});
-              } catch (e) {}
-            }).catch(function () {});
+              try { completeFetch(rec, res); } catch (e) { failRecord(rec); }
+            }, function () {
+              try { failRecord(rec); } catch (e) {}
+            });
+          } else if (rec) {
+            failRecord(rec);
           }
         } catch (e) {}
         return p;
@@ -223,7 +528,7 @@ const String kSniffJs = r'''
     }
   } catch (e) {}
 
-  // 1b. XHR
+  // ---- XHR：send 时归并 open 与 setRequestHeader 的结果 ----
   try {
     var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
     XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
@@ -238,10 +543,61 @@ const String kSniffJs = r'''
   try {
     var origSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.send = function () {
+      var rec = null;
       try {
-        if (this.__ssUrl) report(this.__ssUrl, 'xhr', this.__ssH);
+        rec = createRecord(this.__ssUrl, 'xhr', this.__ssH || []);
+        if (rec) {
+          xhrRecords.set(this, rec);
+          seen[noHash(rec.requestUrl)] = 1;
+        }
+        if (rec && !this.__ssMetaBound) {
+          this.__ssMetaBound = 1;
+          this.addEventListener('load', function () {
+            try {
+              var current = xhrRecords.get(this);
+              if (!current || current._notified) return;
+              var responseUrl = '';
+              try {
+                responseUrl = /^https?:/i.test(String(this.responseURL || ''))
+                  ? String(this.responseURL) : '';
+              } catch (e) {}
+              var effective = responseUrl || current.requestUrl;
+              current.effectiveUrl = effective;
+              current.crossOriginRedirect =
+                originOf(effective) !== originOf(current.requestUrl);
+              current.status = typeof this.status === 'number' ? this.status : 0;
+              try {
+                current.contentType =
+                  String(this.getResponseHeader('content-type') || '');
+              } catch (e) { current.contentType = ''; }
+              var rt = String(this.responseType || '');
+              if ((rt === '' || rt === 'text' || rt === 'json') &&
+                  textLike(current.contentType) && current.status >= 200 &&
+                  current.status < 400) {
+                var body = '';
+                try {
+                  body = rt === 'json'
+                    ? JSON.stringify(this.response)
+                    : String(this.responseText || '');
+                } catch (e) { body = ''; }
+                notifyRecord(current, String(body || '').slice(0, MAX_BODY));
+              } else {
+                notifyRecord(current, '');
+              }
+            } catch (e) { failRecord(xhrRecords.get(this)); }
+          });
+          var fail = function () { failRecord(xhrRecords.get(this)); };
+          this.addEventListener('error', fail);
+          this.addEventListener('abort', fail);
+          this.addEventListener('timeout', fail);
+        }
       } catch (e) {}
-      return origSend.apply(this, arguments);
+      try {
+        return origSend.apply(this, arguments);
+      } catch (err) {
+        try { failRecord(rec); } catch (e) {}
+        throw err;
+      }
     };
   } catch (e) {}
 
@@ -249,29 +605,15 @@ const String kSniffJs = r'''
     var origOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) {
       try {
-        // setRequestHeader 只能在上报之后调用，所以这里先清空、记录地址，
-        // 等 send 时再把攒到的头一起报上去
         this.__ssH = [];
-        this.__ssUrl = absolute(String(url));
-        report(url, 'xhr');
-      } catch (e) {}
-      try {
-        var self = this;
-        self.addEventListener('load', function () {
-          try {
-            if (self.status < 200 || self.status >= 300) return;
-            var rt = self.responseType;
-            if (rt && rt !== 'text' && rt !== 'json') return;
-            var t = rt === 'json' ? JSON.stringify(self.response) : self.responseText;
-            scanBody(t, 'body', self.__ssH);
-          } catch (e) {}
-        });
+        this.__ssUrl = absolute(url);
+        this.__ssMetaBound = 0;
       } catch (e) {}
       return origOpen.apply(this, arguments);
     };
   } catch (e) {}
 
-  // 1c. 给元素设 src 的场景
+  // ---- media src：只记被动清单，不读取任何媒体正文 ----
   try {
     var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
     if (desc && desc.set) {
@@ -280,32 +622,31 @@ const String kSniffJs = r'''
         enumerable: desc.enumerable,
         get: desc.get,
         set: function (v) {
-          try { report(String(v), 'media'); } catch (e) {}
+          try { reportPassive(String(v), 'media', null); } catch (e) {}
           return desc.set.call(this, v);
         }
       });
     }
   } catch (e) {}
 
-  // 2 + 3. 定期扫描
+  // ---- 周期扫描只更新列表，不开启点击会话 ----
   window.__ssScan = function () {
-    try { report(location.href, 'page'); } catch (e) {}
+    try { reportPassive(location.href, 'page', null); } catch (e) {}
     try {
       var entries = performance.getEntriesByType('resource');
       for (var i = 0; i < entries.length; i++) {
-        report(entries[i].name, 'perf');
+        reportPassive(entries[i].name, 'perf', null);
       }
     } catch (e) {}
     try {
       var nodes = document.querySelectorAll('video, source');
       for (var j = 0; j < nodes.length; j++) {
         var s = nodes[j].currentSrc || nodes[j].src;
-        if (s) report(s, 'dom');
+        if (s) reportPassive(s, 'dom', null);
       }
     } catch (e) {}
   };
 
-  // 手动嗅探：重置去重表，重新扫描页面，并补充扫描标签与正文里的 m3u8 链接
   window.__ssRescan = function () {
     seen = {};
     seenHdr = {};
@@ -315,8 +656,8 @@ const String kSniffJs = r'''
     try {
       var nodes = document.querySelectorAll('a[href], source[src], video[src], iframe[src]');
       for (var i = 0; i < nodes.length; i++) {
-        var n = nodes[i];
-        report(n.getAttribute('href') || n.getAttribute('src'), 'manual');
+        reportPassive(nodes[i].getAttribute('href') ||
+                      nodes[i].getAttribute('src'), 'manual', null);
       }
     } catch (e) {}
     try {
@@ -324,7 +665,7 @@ const String kSniffJs = r'''
       var re = /https?:[^\s"'<>]+\.m3u8[^\s"'<>]*/gi;
       var m, c = 0;
       while ((m = re.exec(html)) !== null && c < 40) {
-        report(m[0], 'manual');
+        reportPassive(m[0], 'manual', null);
         c++;
       }
     } catch (e) {}
@@ -341,7 +682,7 @@ const String kSniffJs = r'''
 ''';
 
 /// 手动嗅探：由地址栏右上角入口触发，对当前页面主动重新扫描并上报。
-/// 与自动嗅探共用同一套上报与聚合逻辑，因此不会产生重复资源项。
+/// 与自动嗅探共用同一套请求记录，因此不会产生两条重复资源。
 const String kManualSniffJs = r'''
 (function () {
   try { window.__ssRescan && window.__ssRescan(); } catch (e) {}

@@ -28,12 +28,40 @@ import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+
+private class NativeHttpStreamJob(
+    val id: Int,
+    val url: String,
+    val method: String,
+    val headers: Map<String, String>,
+    val range: String?,
+    val connectTimeoutMs: Int,
+    val readTimeoutMs: Int,
+) {
+    val cancelled = AtomicBoolean(false)
+
+    @Volatile
+    var connection: HttpURLConnection? = null
+
+    fun cancel() {
+        cancelled.set(true)
+        try {
+            connection?.disconnect()
+        } catch (_: Exception) {
+        }
+    }
+}
 
 class MainActivity : FlutterActivity() {
 
@@ -49,6 +77,7 @@ class MainActivity : FlutterActivity() {
         private const val MEDIA_CHANNEL = "com.nerelict/media"
         private const val WEBPROBE_CHANNEL = "com.nerelict/webprobe"
         private const val NATIVE_HTTP_CHANNEL = "com.nerelict/nativehttp"
+        private const val NATIVE_HTTP_STREAM_CHANNEL = "com.nerelict/nativehttp_stream"
         private const val NOTIFY_CHANNEL = "com.nerelict/notify"
         private const val NATIVE_HTTP_MAX_REDIRECTS = 8
         private const val REQ_PICK_DIR = 1001
@@ -60,6 +89,9 @@ class MainActivity : FlutterActivity() {
     private var playerPlatform: PlayerPlatform? = null
     private var downloadNotifier: DownloadNotifier? = null
     private var notifyChannel: MethodChannel? = null
+    private val nativeHttpStreams = ConcurrentHashMap<Int, NativeHttpStreamJob>()
+    private val pendingNativeHttpStreams = ConcurrentLinkedQueue<NativeHttpStreamJob>()
+    private var nativeHttpSink: EventChannel.EventSink? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -247,9 +279,89 @@ class MainActivity : FlutterActivity() {
                         }.start()
                     }
 
+                    "startStream" -> {
+                        val url = call.argument<String>("url")
+                        val id = call.argument<Int>("id")
+                        val method = call.argument<String>("method")?.uppercase() ?: "GET"
+                        if (id == null || url.isNullOrEmpty() ||
+                            (method != "GET" && method != "HEAD")
+                        ) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val headers = call.argument<Map<String, String>>("headers")
+                            ?: emptyMap()
+                        val range = call.argument<String>("range")
+                        val connectTimeoutMs =
+                            (call.argument<Int>("connectTimeoutMs") ?: 20_000)
+                                .coerceIn(100, 120_000)
+                        val readTimeoutMs =
+                            (call.argument<Int>("readTimeoutMs") ?: 40_000)
+                                .coerceIn(100, 120_000)
+                        val job = NativeHttpStreamJob(
+                            id = id,
+                            url = url,
+                            method = method,
+                            headers = HashMap(headers),
+                            range = range,
+                            connectTimeoutMs = connectTimeoutMs,
+                            readTimeoutMs = readTimeoutMs,
+                        )
+                        if (nativeHttpStreams.putIfAbsent(id, job) != null) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val sink = nativeHttpSink
+                        if (sink == null) {
+                            pendingNativeHttpStreams.add(job)
+                        } else {
+                            startNativeHttpStream(job, sink)
+                        }
+                        result.success(true)
+                    }
+
+                    "cancelStream" -> {
+                        val id = call.argument<Int>("id")
+                        val job = if (id == null) null else nativeHttpStreams.remove(id)
+                        if (job != null) pendingNativeHttpStreams.remove(job)
+                        job?.cancel()
+                        result.success(job != null)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, NATIVE_HTTP_STREAM_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(args: Any?, sink: EventChannel.EventSink) {
+                    nativeHttpSink = sink
+                    while (true) {
+                        val job = pendingNativeHttpStreams.poll() ?: break
+                        if (nativeHttpStreams[job.id] === job && !job.cancelled.get()) {
+                            startNativeHttpStream(job, sink)
+                        }
+                    }
+                }
+
+                override fun onCancel(ignored: Any?) {
+                    nativeHttpSink = null
+                    pendingNativeHttpStreams.clear()
+                    val active = nativeHttpStreams.values.toList()
+                    nativeHttpStreams.clear()
+                    active.forEach { it.cancel() }
+                }
+            })
+    }
+
+    private fun startNativeHttpStream(
+        job: NativeHttpStreamJob,
+        sink: EventChannel.EventSink,
+    ) {
+        Thread(
+            { streamNativeHttp(job, sink) },
+            "nerelict-http-${job.id}",
+        ).start()
     }
 
     /**
@@ -311,6 +423,106 @@ class MainActivity : FlutterActivity() {
                     conn.disconnect()
                 } catch (_: Exception) {
                 }
+            }
+        }
+    }
+
+    /**
+     * 单次原生回源：先发响应头，再边读边发正文。
+     *
+     * 不跟随重定向；跳转由 Dart 侧逐跳解析后重新构造请求头，确保跨源时不会把
+     * Cookie / Authorization / X-* 带到新站点。每次请求只建一条连接，不复用
+     * 另一次“先取头再取体”的连接。
+     */
+    private fun streamNativeHttp(
+        job: NativeHttpStreamJob,
+        sink: EventChannel.EventSink,
+    ) {
+        var failed = false
+        try {
+            if (job.cancelled.get()) return
+            val currentUrl = URL(job.url)
+            val protocol = currentUrl.protocol.lowercase()
+            if (protocol != "http" && protocol != "https") {
+                throw IOException("unsupported protocol")
+            }
+            val conn = (currentUrl.openConnection() as HttpURLConnection).apply {
+                connectTimeout = job.connectTimeoutMs
+                readTimeout = job.readTimeoutMs
+                instanceFollowRedirects = false
+                requestMethod = job.method
+                useCaches = false
+                job.headers.forEach { (key, value) ->
+                    setRequestProperty(key, value)
+                }
+                if (!job.range.isNullOrEmpty()) setRequestProperty("Range", job.range)
+            }
+            job.connection = conn
+            if (job.cancelled.get()) {
+                conn.disconnect()
+                return
+            }
+
+            val code = conn.responseCode
+            if (job.cancelled.get()) return
+            val responseHeaders = HashMap<String, String>()
+            for (entry in conn.headerFields.entries) {
+                val name = entry.key ?: continue
+                val values = entry.value
+                if (values != null && values.isNotEmpty()) {
+                    responseHeaders[name.lowercase()] = values.joinToString(", ")
+                }
+            }
+            sink.success(
+                hashMapOf(
+                    "id" to job.id,
+                    "type" to "headers",
+                    "status" to code,
+                    "url" to job.url,
+                    "headers" to responseHeaders,
+                ),
+            )
+            if (job.method == "HEAD") return
+
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            if (stream == null) return
+            stream.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (!job.cancelled.get()) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    sink.success(
+                        hashMapOf(
+                            "id" to job.id,
+                            "type" to "data",
+                            "bytes" to buffer.copyOf(read),
+                        ),
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            if (!job.cancelled.get()) {
+                failed = true
+                val code = if (e is SocketTimeoutException) "timeout" else "io"
+                sink.success(
+                    hashMapOf(
+                        "id" to job.id,
+                        "type" to "error",
+                        "code" to code,
+                        "message" to e.javaClass.simpleName,
+                    ),
+                )
+            }
+        } finally {
+            try {
+                job.connection?.disconnect()
+            } catch (_: Exception) {
+            }
+            job.connection = null
+            nativeHttpStreams.remove(job.id, job)
+            if (!job.cancelled.get() && !failed) {
+                sink.success(hashMapOf("id" to job.id, "type" to "end"))
             }
         }
     }

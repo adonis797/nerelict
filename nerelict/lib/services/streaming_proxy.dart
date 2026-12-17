@@ -10,6 +10,7 @@ import 'app_log.dart';
 import 'app_paths.dart';
 import 'cookie_store.dart';
 import 'header_policy.dart';
+import 'native_http.dart';
 import 'playlist_rewriter.dart';
 import 'proxy_diagnostics.dart';
 
@@ -27,10 +28,123 @@ class _UpstreamResponse {
     required this.cookieSent,
   });
 
-  final HttpClientResponse response;
+  final _NativeResponse response;
   final Uri finalUri;
   final String? cookieSent;
 }
+
+/// 回源响应的统一读接口：dart:io 的 HttpClientResponse 与原生栈响应都实现它。
+///
+/// 代理只需要状态码、Content-Type、Content-Range、Accept-Ranges、压缩状态与
+/// 字节流，不需要暴露各自客户端的全部 API。
+abstract class _NativeResponse {
+  int get statusCode;
+  String? get contentType;
+  String? get contentRange;
+  String? get acceptRanges;
+  int get contentLength;
+  bool get contentLengthTrusted;
+  Stream<List<int>> get body;
+  Future<void> drain();
+  Future<void> discard();
+}
+
+/// 原生栈（HttpURLConnection）回源响应。
+class _NativeUpstreamResponse implements _NativeResponse {
+  _NativeUpstreamResponse({
+    required this.statusCode,
+    required this.finalUri,
+    required this.contentType,
+    required this.contentRange,
+    required this.acceptRanges,
+    required this.contentLength,
+    required this.contentLengthTrusted,
+    required this.body,
+  });
+
+  @override
+  final int statusCode;
+  final Uri finalUri;
+  @override
+  final String? contentType;
+  @override
+  final String? contentRange;
+  @override
+  final String? acceptRanges;
+  @override
+  final int contentLength;
+  @override
+  final bool contentLengthTrusted;
+  @override
+  final Stream<List<int>> body;
+
+  @override
+  Future<void> drain() async {
+    await body.drain<void>();
+  }
+
+  @override
+  Future<void> discard() async {
+    final subscription = body.listen((_) {}, onError: (_) {});
+    await subscription.cancel();
+  }
+}
+
+/// dart:io 回源响应的统一读接口适配。
+class _DartIoUpstreamResponse implements _NativeResponse {
+  _DartIoUpstreamResponse(this._response);
+
+  final HttpClientResponse _response;
+
+  @override
+  int get statusCode => _response.statusCode;
+
+  @override
+  String? get contentType => _response.headers.contentType?.value;
+
+  @override
+  String? get contentRange =>
+      _response.headers.value(HttpHeaders.contentRangeHeader);
+
+  @override
+  String? get acceptRanges => _response.headers.value('accept-ranges');
+
+  @override
+  int get contentLength => _response.contentLength;
+
+  @override
+  bool get contentLengthTrusted =>
+      _response.compressionState !=
+      HttpClientResponseCompressionState.decompressed;
+
+  @override
+  Stream<List<int>> get body => _response;
+
+  @override
+  Future<void> drain() => _response.drain<void>();
+
+  @override
+  Future<void> discard() async {
+    await _response.listen((_) {}, onError: (_) {}).cancel();
+  }
+}
+
+/// 原生回源函数：给地址与请求头，返回流式响应或 null（响应头前不可用 / 失败）。
+/// 正文开始后的错误由返回的流向上抛出。
+typedef NativeFetcher = Future<
+        ({
+          int status,
+          String url,
+          Map<String, String> headers,
+          Stream<List<int>> body
+        })?>
+    Function(
+  String url,
+  Map<String, String> headers, {
+  String method,
+  String? range,
+  Duration timeout,
+});
 
 class _PrefixProbe {
   const _PrefixProbe({required this.chunks, required this.looksHtml});
@@ -99,6 +213,14 @@ class StreamingProxy {
     ..connectionTimeout = const Duration(seconds: 8)
     ..idleTimeout = const Duration(seconds: 20)
     ..autoUncompress = true;
+
+  /// 原生回源注入点（0.9.8）。
+  ///
+  /// 上游有些 nginx 按「客户端栈指纹」拒绝 `dart:io`（TLS / HTTP 栈不同），
+  /// 而 ExoPlayer / `HttpURLConnection` 同栈能过——这就是「网页里 JW 能播、
+  /// 代理回源 403」的根因。真机播放页把 [NativeHttp.fetchStream] 接进来，
+  /// 代理回源改走原生栈；主机端测试保持 null（走 dart:io）。
+  NativeFetcher? nativeFetcher;
 
   String? errorForSession(String sessionId) => _sessionErrors[sessionId];
 
@@ -455,7 +577,7 @@ class StreamingProxy {
 
       final response = upstream.response;
       final status = response.statusCode;
-      final type = response.headers.contentType?.value;
+      final type = response.contentType;
       if (status == HttpStatus.unauthorized || status == HttpStatus.forbidden) {
         await _dropResponse(response);
         final refresh = await _refreshCookieForRetry(
@@ -632,7 +754,7 @@ class StreamingProxy {
 
       final response = upstream.response;
       final status = response.statusCode;
-      final type = response.headers.contentType?.value;
+      final type = response.contentType;
       if (status == HttpStatus.unauthorized || status == HttpStatus.forbidden) {
         await _dropResponse(response);
         final refresh = await _refreshCookieForRetry(
@@ -685,7 +807,7 @@ class StreamingProxy {
       }
       if (method == 'HEAD') {
         try {
-          await response.drain<void>().timeout(const Duration(seconds: 20));
+          await response.drain().timeout(const Duration(seconds: 20));
         } catch (error) {
           _noteFailure(
             sessionId,
@@ -707,7 +829,7 @@ class StreamingProxy {
       _PrefixProbe probe;
       try {
         iterator = StreamIterator<List<int>>(
-          response.timeout(const Duration(seconds: 20)),
+          response.body.timeout(const Duration(seconds: 20)),
         );
         probe = await _probeResponsePrefix(iterator);
       } catch (error) {
@@ -833,11 +955,12 @@ class StreamingProxy {
   }
 
   Future<Uint8List> _readBoundedBytes(
-    HttpClientResponse response, {
+    _NativeResponse response, {
     int maxBytes = 4 * 1024 * 1024,
   }) async {
     final builder = BytesBuilder(copy: false);
-    await for (final chunk in response.timeout(const Duration(seconds: 20))) {
+    await for (final chunk
+        in response.body.timeout(const Duration(seconds: 20))) {
       if (builder.length + chunk.length > maxBytes) {
         throw FormatException(
           '响应超过 ${maxBytes ~/ (1024 * 1024)}MB',
@@ -921,6 +1044,38 @@ class StreamingProxy {
     required Duration timeout,
     Map<String, String?> cookieOverrides = const <String, String?>{},
   }) async {
+    // 0.9.8：有原生回源注入点时优先走原生栈（HttpURLConnection，与 ExoPlayer
+    // 同层 TLS）。上游按客户端栈指纹拒绝 dart:io 时，这条才能过。
+    final native = await _nativeOpen(
+      initial,
+      method,
+      referer: referer,
+      headerToken: headerToken,
+      range: range,
+      timeout: timeout,
+      cookieOverrides: cookieOverrides,
+    );
+    if (native != null) return native;
+    return _openUpstreamDartIo(
+      initial,
+      method,
+      referer: referer,
+      headerToken: headerToken,
+      range: range,
+      timeout: timeout,
+      cookieOverrides: cookieOverrides,
+    );
+  }
+
+  Future<_UpstreamResponse> _openUpstreamDartIo(
+    Uri initial,
+    String method, {
+    required String? referer,
+    required String headerToken,
+    String? range,
+    required Duration timeout,
+    Map<String, String?> cookieOverrides = const <String, String?>{},
+  }) async {
     var current = initial;
     var hops = 0;
     while (true) {
@@ -944,17 +1099,112 @@ class StreamingProxy {
       final response = await request.close().timeout(timeout);
       if (!_isRedirectStatus(response.statusCode)) {
         return _UpstreamResponse(
-          response: response,
+          response: _DartIoUpstreamResponse(response),
           finalUri: current,
           cookieSent: cookie,
+        );
+      }
+      if (hops >= _kMaxRedirects) {
+        await _dropResponse(_DartIoUpstreamResponse(response));
+        throw const HttpException('重定向次数超过上限');
+      }
+      final rawLocation =
+          response.headers.value(HttpHeaders.locationHeader)?.trim();
+      if (rawLocation == null || rawLocation.isEmpty) {
+        await _dropResponse(_DartIoUpstreamResponse(response));
+        throw const FormatException('重定向缺少 Location');
+      }
+      Uri next;
+      try {
+        next = current.resolve(rawLocation);
+      } catch (_) {
+        await _dropResponse(_DartIoUpstreamResponse(response));
+        rethrow;
+      }
+      await _dropResponse(_DartIoUpstreamResponse(response));
+      if (!_isHttpUri(next)) {
+        throw const FormatException('重定向地址仅支持 http(s)');
+      }
+      current = next;
+      hops++;
+    }
+  }
+
+  /// 走原生栈逐跳回源（0.9.8）。返回 null 表示不可用或响应头前失败，调用方回退
+  /// `dart:io`。
+  ///
+  /// 原生侧一次只发一跳，不自行跟随重定向；这里按与 `_openUpstreamDartIo`
+  /// 相同的规则逐跳解析 Location、重新构造身份头，确保跨源时不携带页面鉴权头、
+  /// Cookie 按目标域重取，且每一跳都受超时约束。
+  Future<_UpstreamResponse?> _nativeOpen(
+    Uri initial,
+    String method, {
+    required String? referer,
+    required String headerToken,
+    String? range,
+    required Duration timeout,
+    Map<String, String?> cookieOverrides = const <String, String?>{},
+  }) async {
+    final fetcher = nativeFetcher;
+    if (fetcher == null) return null;
+    var current = initial;
+    var hops = 0;
+    while (true) {
+      if (!_isHttpUri(current)) {
+        throw const FormatException('回源地址仅支持 http(s)');
+      }
+      final headers = await _nativeHeaders(
+        referer,
+        current,
+        initial,
+        headerToken,
+        cookieOverrides,
+      );
+      final result = await fetcher(
+        current.toString(),
+        headers,
+        method: method,
+        range: range,
+        timeout: timeout,
+      );
+      if (result == null) return null;
+
+      final reportedUrl = result.url.trim();
+      final parsedFinal =
+          reportedUrl.isEmpty ? null : Uri.tryParse(reportedUrl);
+      final finalUri = parsedFinal ?? current;
+      final response = _NativeUpstreamResponse(
+        statusCode: result.status,
+        finalUri: finalUri,
+        contentType:
+            _nativeHeaderValue(result.headers, HttpHeaders.contentTypeHeader),
+        contentRange:
+            _nativeHeaderValue(result.headers, HttpHeaders.contentRangeHeader),
+        acceptRanges: _nativeHeaderValue(result.headers, 'accept-ranges'),
+        contentLength: int.tryParse(
+              _nativeHeaderValue(
+                      result.headers, HttpHeaders.contentLengthHeader) ??
+                  '',
+            ) ??
+            -1,
+        contentLengthTrusted: true,
+        body: result.body,
+      );
+      if (!_isRedirectStatus(result.status)) {
+        return _UpstreamResponse(
+          response: response,
+          finalUri: finalUri,
+          cookieSent: headers[HttpHeaders.cookieHeader],
         );
       }
       if (hops >= _kMaxRedirects) {
         await _dropResponse(response);
         throw const HttpException('重定向次数超过上限');
       }
-      final rawLocation =
-          response.headers.value(HttpHeaders.locationHeader)?.trim();
+      final rawLocation = _nativeHeaderValue(
+        result.headers,
+        HttpHeaders.locationHeader,
+      )?.trim();
       if (rawLocation == null || rawLocation.isEmpty) {
         await _dropResponse(response);
         throw const FormatException('重定向缺少 Location');
@@ -973,6 +1223,14 @@ class StreamingProxy {
       current = next;
       hops++;
     }
+  }
+
+  String? _nativeHeaderValue(Map<String, String> headers, String name) {
+    final wanted = name.toLowerCase();
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == wanted) return entry.value;
+    }
+    return null;
   }
 
   Future<_CookieRefresh?> _refreshCookieForRetry(
@@ -998,22 +1256,21 @@ class StreamingProxy {
 
   void _copyUpstreamHeaders(
     HttpHeaders target,
-    HttpClientResponse source,
+    _NativeResponse source,
   ) {
-    final type = source.headers.contentType?.value;
+    final type = source.contentType;
     if (type != null) {
       target.set(HttpHeaders.contentTypeHeader, type);
     }
-    final contentRange = source.headers.value(HttpHeaders.contentRangeHeader);
+    final contentRange = source.contentRange;
     if (contentRange != null) {
       target.set(HttpHeaders.contentRangeHeader, contentRange);
     }
-    final acceptRanges = source.headers.value('accept-ranges');
+    final acceptRanges = source.acceptRanges;
     if (acceptRanges != null) {
       target.set('accept-ranges', acceptRanges);
     }
-    if (source.compressionState !=
-        HttpClientResponseCompressionState.decompressed) {
+    if (source.contentLengthTrusted) {
       final length = source.contentLength;
       if (length >= 0) {
         target.set(HttpHeaders.contentLengthHeader, length);
@@ -1046,9 +1303,9 @@ class StreamingProxy {
     }
   }
 
-  Future<void> _dropResponse(HttpClientResponse response) async {
+  Future<void> _dropResponse(_NativeResponse response) async {
     try {
-      await response.listen((_) {}, onError: (_) {}).cancel();
+      await response.discard();
     } catch (_) {}
   }
 
@@ -1064,19 +1321,19 @@ class StreamingProxy {
 
   Future<void> _replyUpstreamStatus(
     HttpRequest request,
-    HttpClientResponse upstream,
+    _NativeResponse upstream,
   ) async {
     request.response.statusCode = upstream.statusCode;
-    final type = upstream.headers.contentType?.value;
+    final type = upstream.contentType;
     if (type != null) {
       request.response.headers.set(HttpHeaders.contentTypeHeader, type);
     }
-    final contentRange = upstream.headers.value(HttpHeaders.contentRangeHeader);
+    final contentRange = upstream.contentRange;
     if (contentRange != null) {
       request.response.headers
           .set(HttpHeaders.contentRangeHeader, contentRange);
     }
-    final acceptRanges = upstream.headers.value('accept-ranges');
+    final acceptRanges = upstream.acceptRanges;
     if (acceptRanges != null) {
       request.response.headers.set('accept-ranges', acceptRanges);
     }
@@ -1124,6 +1381,37 @@ class StreamingProxy {
       // 平台通道不可用时按匿名请求继续，不让播放整条链路因此失败
     }
     return null;
+  }
+
+  /// 为原生回源构造与 [_applyHeaders] 相同的最小身份头。
+  Future<Map<String, String>> _nativeHeaders(
+    String? referer,
+    Uri current,
+    Uri trustedOrigin, [
+    String headerToken = '',
+    Map<String, String?> cookieOverrides = const <String, String?>{},
+  ]) async {
+    final headers = <String, String>{'User-Agent': MediaSource.userAgent};
+    if (referer != null && referer.startsWith('http')) {
+      headers['Referer'] = referer;
+    }
+    final extra = headerToken.isEmpty ? null : _headersByToken[headerToken];
+    if (extra != null && _sameOrigin(current, trustedOrigin)) {
+      headers.addAll(extra);
+    }
+    final host = current.host.toLowerCase();
+    if (cookieOverrides.containsKey(host)) {
+      final cookie = cookieOverrides[host];
+      if (cookie != null) headers[HttpHeaders.cookieHeader] = cookie;
+      return headers;
+    }
+    try {
+      final cookie = _normalizeCookie(await cookieResolver(current.toString()));
+      if (cookie != null) headers[HttpHeaders.cookieHeader] = cookie;
+    } catch (_) {
+      // 平台通道不可用时按匿名请求继续
+    }
+    return headers;
   }
 
   /// 当前缓存占用字节数（供设置页展示）；顺带清理换名前的旧目录。

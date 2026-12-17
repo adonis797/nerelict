@@ -275,6 +275,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       referer: record.referer,
       local: record.local,
       headers: record.customHeaders,
+      formatHint: record.formatHint,
     );
   }
 

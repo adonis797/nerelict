@@ -192,12 +192,12 @@ function check(ok, label, detail) {
 
 function tapOn(el) {
   fire(listeners.document, 'pointerdown', {
-    target: el, clientX: 10, clientY: 10, preventDefault() {},
+    target: el, clientX: 10, clientY: 10, isTrusted: true, preventDefault() {},
   });
 }
 function clickOn(el, extra = {}) {
   const ev = Object.assign({
-    target: el, preventDefault() { this.defaultPrevented = true; },
+    target: el, isTrusted: true, preventDefault() { this.defaultPrevented = true; },
     stopImmediatePropagation() { this.stopped = true; },
   }, extra);
   fire(listeners.document, 'click', ev);

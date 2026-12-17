@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nerelict/models/media_format_hint.dart';
+import 'package:nerelict/services/media_source.dart';
 import 'package:nerelict/services/playback_identity.dart';
 import 'package:nerelict/services/playback_memory.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -199,5 +201,90 @@ void main() {
 
     final records = await PlaybackMemory().all();
     expect(records.single.customHeaders, <String, String>{'X-Auth': 'ok'});
+  });
+
+  test('格式提示兼容旧记录，自动采集头不写进进度记录', () {
+    final record = PlaybackRecord.fromJson(<String, dynamic>{
+      'key': 'https://cdn.example.com:443/noext',
+      'url': 'https://cdn.example.com/noext',
+      'title': '无后缀 HLS',
+      'positionMs': 7000,
+      'durationMs': 60000,
+      'speed': 1,
+      'updatedAt': 2,
+      'local': false,
+      'formatHint': 'hls',
+    });
+    expect(record?.formatHint, MediaFormatHint.hls);
+    expect(record?.toJson()['formatHint'], 'hls');
+
+    final legacy = PlaybackRecord.fromJson(<String, dynamic>{
+      'key': 'https://cdn.example.com:443/a.mp4',
+      'url': 'https://cdn.example.com/a.mp4',
+      'title': '旧记录',
+      'positionMs': 5000,
+      'durationMs': 60000,
+      'speed': 1,
+      'updatedAt': 1,
+      'local': false,
+    });
+    expect(legacy?.formatHint, isNull);
+    expect(legacy?.toJson().containsKey('formatHint'), isFalse);
+
+    final unknown = PlaybackRecord.fromJson(<String, dynamic>{
+      'key': 'https://cdn.example.com:443/noext',
+      'url': 'https://cdn.example.com/noext',
+      'title': '未知格式',
+      'positionMs': 5000,
+      'durationMs': 60000,
+      'speed': 1,
+      'updatedAt': 1,
+      'local': false,
+      'format': 'future-container',
+    });
+    expect(unknown?.formatHint, MediaFormatHint.unknown);
+
+    expect(
+      PlaybackRecord.headersForStorage(
+        headers: const <String, String>{
+          'X-Token': 'temporary',
+          'Cookie': 'never',
+        },
+        ephemeral: true,
+      ),
+      isEmpty,
+    );
+    expect(
+      PlaybackRecord.headersForStorage(
+        headers: const <String, String>{
+          'X-Token': 'manual',
+          'Cookie': 'never',
+        },
+        ephemeral: false,
+      ),
+      const <String, String>{'X-Token': 'manual'},
+    );
+  });
+
+  test('显式格式提示优先于后缀，旧记录缺提示才回退后缀', () {
+    final explicit = MediaSource.parse(
+      url: 'https://cdn.example.com/noext',
+      formatHint: MediaFormatHint.hls,
+    );
+    expect(explicit.kind, MediaKind.hls);
+    expect(explicit.formatHint, MediaFormatHint.hls);
+
+    final explicitlyUnknown = MediaSource.parse(
+      url: 'https://cdn.example.com/looks.m3u8',
+      formatHint: MediaFormatHint.unknown,
+    );
+    expect(explicitlyUnknown.kind, MediaKind.unknown);
+    expect(explicitlyUnknown.formatHint, MediaFormatHint.unknown);
+
+    final legacy = MediaSource.parse(
+      url: 'https://cdn.example.com/legacy.mp4',
+    );
+    expect(legacy.kind, MediaKind.progressive);
+    expect(legacy.formatHint, MediaFormatHint.progressive);
   });
 }

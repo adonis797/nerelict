@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:video_player/video_player.dart';
 
+import '../models/media_format_hint.dart';
 import '../models/player_request.dart';
 import '../services/favorites.dart';
 import '../services/hls_downloader.dart' show isDirectMediaUrl;
 import '../services/hls_parser.dart' show HlsVariant;
 import '../services/media_source.dart';
+import '../services/native_http.dart';
 import '../services/playback_memory.dart';
 import '../services/app_log.dart';
 import '../services/download_notify.dart';
@@ -156,6 +158,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       referer: widget.request.referer,
       local: widget.request.local,
       headers: widget.request.headers,
+      formatHint: widget.request.formatHint,
+      ephemeralHeaders: widget.request.ephemeralHeaders,
     );
     _speed = _settings.playerSpeed;
     _init();
@@ -352,10 +356,12 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       // 同一地址的探测结果有短缓存，重复打开时几乎零成本。
       final cached = cachedProbe(_source);
       if (cached != null) _probe = cached;
-      final probeFuture =
-          (cached == null && _source.kind == MediaKind.hls && !_source.local)
-              ? probePlaylist(_source)
-              : Future<MediaProbe>.value(_probe);
+      final probeFuture = (cached == null &&
+              _source.kind == MediaKind.hls &&
+              !_source.local &&
+              !(_source.ephemeralHeaders && _source.customHeaders.isNotEmpty))
+          ? probePlaylist(_source)
+          : Future<MediaProbe>.value(_probe);
 
       Duration? resumeAt;
       if (_settings.playerAutoResume) {
@@ -389,6 +395,16 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       // 并保留 Range / HEAD 语义；DASH 暂不经过这层。
       final canProxy = _source.kind == MediaKind.hls ||
           _source.kind == MediaKind.progressive;
+      final requiresProxy =
+          _source.ephemeralHeaders && _source.customHeaders.isNotEmpty;
+      if (requiresProxy &&
+          (_source.local ||
+              !canProxy ||
+              alreadyLocal ||
+              !_fallback.canUseProxy)) {
+        _fail('自动采集的鉴权请求只能经本地代理播放');
+        return;
+      }
       if (!_source.local &&
           !alreadyLocal &&
           _fallback.canUseProxy &&
@@ -396,6 +412,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         try {
           StreamingProxy.instance.cacheSegments =
               _settings.playerStreamingCache;
+          // 0.9.8：回源优先走原生栈（HttpURLConnection，与 ExoPlayer 同层 TLS）。
+          // 上游按客户端栈指纹拒绝 dart:io 时，这条才能过；不可用时自动回退 dart:io。
+          StreamingProxy.instance.nativeFetcher = NativeHttp.fetchStream;
           final playback = await StreamingProxy.instance.playbackUrl(_source);
           if (!_initStillActive(run)) {
             StreamingProxy.instance.closeSession(playback.sessionId);
@@ -408,6 +427,10 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
           if (!_initStillActive(run)) return;
           _fallback.markProxyStartFailure(error);
           logD('Player', 'proxy start failed, retry direct: $error');
+          if (requiresProxy) {
+            _fail('自动采集的鉴权请求无法通过本地代理播放');
+            return;
+          }
           playbackUrl = null;
         }
       }
@@ -651,7 +674,11 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         updatedAt: now.millisecondsSinceEpoch,
         local: _source.local,
         referer: _source.referer,
-        customHeaders: _source.customHeaders,
+        customHeaders: PlaybackRecord.headersForStorage(
+          headers: _source.customHeaders,
+          ephemeral: _source.ephemeralHeaders,
+        ),
+        formatHint: _source.formatHint,
       ),
     );
   }
@@ -1129,6 +1156,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
           title: widget.request.title,
           referer: widget.request.referer,
           headers: widget.request.headers,
+          formatHint: MediaFormatHint.hls,
+          ephemeralHeaders: _source.ephemeralHeaders,
         );
     _toast('已切换到所选码率');
   }
@@ -1320,6 +1349,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
           local: _source.local,
           referer: _source.referer,
           headers: _source.customHeaders,
+          formatHint: _source.formatHint,
         ));
         _favorite = await _favorites.contains(_source.url);
         if (mounted) setState(() {});
@@ -1476,6 +1506,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                       referer: item.referer,
                       local: item.local,
                       headers: item.headers,
+                      formatHint: item.formatHint,
                     );
               },
             ),

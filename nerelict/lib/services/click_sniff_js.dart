@@ -1,20 +1,16 @@
-/// 页面侧「点击归因」嗅探脚本。
+import 'dart:convert' show jsonEncode;
+
+/// 页面侧点击接管、浮层评分、原声暂停与既有安全护栏。
 ///
-/// 解决的问题：大量站点的视频要等用户点一下封面 / 剧集卡片才创建播放器并加载
-/// 播放列表，「点开后在浮层弹窗里直接浮起播放窗口」是其中最常见的一种。
-/// 这类资源在点击之前根本不存在，被动嗅探（fetch / performance / DOM 扫描）
-/// 只能扫到页面里其它无关视频，或者一个都扫不到。
+/// 0.9.9 的真实点击规则：
+/// - `pointerdown` 只建暂定会话并缓存候选，不直接打开；
+/// - 700ms 内且位移不超过 12px 的 `pointerup`，或可信 `click` 才确认；
+/// - 确认后先发 `confirm`，再冲刷确认前缓存的命中；
+/// - 定时扫描、预加载与自动播放本身只进入列表，不产生已确认会话。
 ///
-/// 这套脚本只做三件事，且**不拦截、不改写**页面交互：
-/// 1. 在捕获阶段记录点击（pointerdown / click），开一个 8 秒的归因窗口；
-/// 2. 把窗口内新出现的播放列表 / 分片请求、新插入的 `<video>`、`play()` 调用
-///    都算到这次点击头上，连同点击目标的描述一起上报；
-/// 3. 给播放器容器打「浮层」评分（fixed/absolute + 高 z-index + 覆盖面积 +
-///    弹窗类名），达到阈值才标记成浮层播放，避免把普通内联播放器误判。
-///
-/// 与 kSniffJs / kPlayerProbeJs 完全独立：不碰它们的去重表，也不改它们的
-/// fetch/XHR 包装，只是在外层再包一次并在窗口内旁路上报。
-/// 结果通过 JavaScriptChannel `ClickChannel` 回传。
+/// 请求证据统一来自 `SnifferJs` 的 `t:'request'` 记录；本脚本只消费记录、
+/// 维护会话与停声，不另发探测请求。原有遮挡层、附件、`window.open` 与
+/// `target=_blank` 出口继续保留，脚本 `.click()` 不会伪造接管会话。
 const String kClickSniffJs = r'''
 (function () {
   if (window.__ssClickInjected) {
@@ -23,59 +19,89 @@ const String kClickSniffJs = r'''
   }
   window.__ssClickInjected = true;
 
-  // 归因窗口：点击后 8 秒内到达的媒体请求都算这次点击
-  var ATTR_MS = 8000;
-  // 主动扫描的时间点：覆盖「点击 -> 动画 -> 创建播放器 -> 取流」的常见耗时
-  var SWEEPS = [0, 300, 800, 1500, 2600, 4200];
+  var GEN = window.__ssGen || 0;
+  var ATTR_MS = 16000;
+  var DOWN_WINDOW_MS = 700;
+  var MOVE_LIMIT = 12;
+  var SWEEPS = [0, 300, 800, 1500, 2600, 4200, 7200, 10200, 13200];
   var MAX_SESSIONS = 6;
   var MAX_HITS = 24;
+  var MAX_CACHE = 32;
   var MAX_SEEN = 400;
   // 浮层判定阈值，与 Dart 侧 kOverlayThreshold 保持一致
   var OVERLAY_MIN = 50;
 
   var seq = 0;
-  var sessions = [];
+  var active = null;
+  var lastCancelled = null;
   var seen = {};
   var seenCount = 0;
+  var pageHidden = false;
+  var targetMap = window.__ssTargetMap = window.__ssTargetMap || {};
+  var targetOrder = window.__ssTargetOrder = window.__ssTargetOrder || [];
+  var targetSeq = window.__ssTargetSeq || 0;
+  var hooks = window.__ssSnifferHooks = window.__ssSnifferHooks || [];
 
   var HLS = /\.m3u8(\?|#|$)/i;
   var DASH = /\.mpd(\?|#|$)/i;
   var TS = /\.(ts|m4s)(\?|#|$)/i;
   var PROG = /\.(mp4|m4v|mov|webm|mkv|flv|3gp|m2ts)(\?|#|$)/i;
-  // 弹窗 / 播放器常见的类名、id、role 片段
+  var MIME_PROG = /^video\/(mp4|webm|quicktime|matroska|x-matroska|3gpp|mpeg|mp2t)/i;
   var HINT = /(modal|popup|pop-up|overlay|dialog|mask|lightbox|layer|player|float|fullscreen|sheet|drawer)/i;
 
   function abs(u) {
-    try { return new URL(u, location.href).href; } catch (e) { return ''; }
+    try { return new URL(String(u), location.href).href; } catch (e) { return ''; }
   }
 
-  // 附件扩展名：与 Dart 侧 `kAttachmentExtensions` 保持一致，改一处要改两处。
-  var SS_ATTACH_RE = /\.(zip|rar|7z|pdf|apk|docx?|xlsx?|pptx?)(?:$|[?#])/i;
-  function isAttachment(u) {
-    try { return SS_ATTACH_RE.test(String(u)); } catch (e) { return false; }
+  function noHash(u) {
+    try { return String(u).split('#')[0]; } catch (e) { return ''; }
+  }
+
+  function originOf(u) {
+    try {
+      var x = new URL(u);
+      if (x.origin && x.origin !== 'null') return x.origin;
+      return x.protocol + '//' + x.host;
+    } catch (e) { return ''; }
+  }
+
+  function sameOrigin(a, b) {
+    var oa = originOf(a);
+    var ob = originOf(b);
+    return !!oa && oa === ob;
+  }
+
+  function sameTarget(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    try {
+      return !!(a.contains && a.contains(b)) ||
+        !!(b.contains && b.contains(a));
+    } catch (e) { return false; }
+  }
+
+  function docTitle() {
+    try { return String(document.title || '').slice(0, 120); } catch (e) { return ''; }
+  }
+
+  function referencePage() {
+    if (active && !active.cancelled && !active.expired) return active.originalPage;
+    return location.href;
   }
 
   function post(obj) {
     try {
-      obj.page = location.href;
-      obj.title = (document.title || '').slice(0, 120);
+      if (obj.gen === undefined) obj.gen = GEN;
+      if (obj.page === undefined) obj.page = referencePage();
+      if (obj.title === undefined) obj.title = docTitle();
       ClickChannel.postMessage(JSON.stringify(obj));
     } catch (e) {}
   }
 
-  function kindOf(u) {
-    if (HLS.test(u) || DASH.test(u)) return 'playlist';
-    if (TS.test(u)) return 'segment';
-    if (PROG.test(u)) return 'progressive';
-    return '';
-  }
-
-  function live() {
-    var now = Date.now();
-    for (var i = sessions.length - 1; i >= 0; i--) {
-      if (now - sessions[i].t0 <= ATTR_MS) return sessions[i];
-    }
-    return null;
+  // 附件扩展名：与 Dart 侧 kAttachmentExtensions 保持同一份清单。
+  var SS_ATTACH_RE = /\.(zip|rar|7z|pdf|apk|docx?|xlsx?|pptx?)(?:$|[?#])/i;
+  function isAttachment(u) {
+    try { return SS_ATTACH_RE.test(String(u)); } catch (e) { return false; }
   }
 
   function labelOf(el) {
@@ -106,9 +132,617 @@ const String kClickSniffJs = r'''
     } catch (e) { return { x: 0, y: 0, w: 0, h: 0 }; }
   }
 
+  function registerTarget(el) {
+    if (!el) return '';
+    try {
+      if (el.__ssTargetKey) {
+        targetMap[el.__ssTargetKey] = el;
+        return el.__ssTargetKey;
+      }
+      targetSeq++;
+      var key = 'ss-t-' + targetSeq;
+      el.__ssTargetKey = key;
+      targetMap[key] = el;
+      targetOrder.push(key);
+      while (targetOrder.length > 80) {
+        var old = targetOrder.shift();
+        delete targetMap[old];
+      }
+      window.__ssTargetSeq = targetSeq;
+      return key;
+    } catch (e) { return ''; }
+  }
+  window.__ssRegisterTarget = registerTarget;
+
+  function targetElement(key) {
+    try {
+      if (key && targetMap[key]) return targetMap[key];
+    } catch (e) {}
+    return null;
+  }
+
+  function mediaUrlOf(el) {
+    if (!el) return '';
+    try {
+      var u = el.currentSrc || el.src || '';
+      if (u) return u;
+      var ss = el.querySelectorAll ? el.querySelectorAll('source') : [];
+      for (var i = 0; i < ss.length; i++) {
+        if (ss[i] && ss[i].src) return ss[i].src;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function isMedia(el) {
+    try {
+      var tag = String(el && el.tagName || '').toUpperCase();
+      return tag === 'VIDEO' || tag === 'AUDIO';
+    } catch (e) { return false; }
+  }
+
+  function findMediaInside(el) {
+    if (!el) return null;
+    if (isMedia(el)) return el;
+    try {
+      return el.querySelector ? el.querySelector('video,audio') : null;
+    } catch (e) { return null; }
+  }
+
+  function resolvePlayerTarget(el) {
+    if (!el) return null;
+    var own = findMediaInside(el);
+    if (own) return own;
+    var node = el, guard = 0;
+    while (node && node !== document.body && guard++ < 5) {
+      if (isMedia(node)) return node;
+      try {
+        var v = node.querySelector && node.querySelector('video,audio');
+        if (v) return v;
+      } catch (e) {}
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function isVisible(el) {
+    if (!el) return false;
+    try {
+      if (el.hidden) return false;
+      var r = el.getBoundingClientRect();
+      var vw = window.innerWidth || 360;
+      var vh = window.innerHeight || 640;
+      if (!r || r.width <= 0 || r.height <= 0) return false;
+      if (r.right <= 0 || r.bottom <= 0 || r.left >= vw || r.top >= vh) return false;
+      var node = el;
+      for (var i = 0; node && i < 6; i++) {
+        if (node.hidden || node.getAttribute && node.getAttribute('aria-hidden') === 'true') {
+          return false;
+        }
+        var st = null;
+        try { st = getComputedStyle(node); } catch (e) { st = null; }
+        if (st) {
+          if (st.display === 'none' || st.visibility === 'hidden') return false;
+          var op = parseFloat(st.opacity);
+          if (!isNaN(op) && op <= 0) return false;
+        }
+        node = node.parentElement;
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function formatOfUrl(u) {
+    var raw = String(u || '');
+    var clean = raw.split('?')[0].split('#')[0];
+    if (HLS.test(raw)) return 'hls';
+    if (DASH.test(raw)) return 'dash';
+    if (TS.test(clean)) return 'segment';
+    if (PROG.test(clean)) return 'progressive';
+    return 'unknown';
+  }
+
+  function formatFromRecord(record, evidence) {
+    if (!record) return 'unknown';
+    var ct = String(record.contentType || '').toLowerCase();
+    if (record.manifest) {
+      var kind = String(record.manifestKind || '').toLowerCase();
+      if (/dash|mpd/.test(ct) || /dash|mpd/.test(kind) ||
+          /<MPD/i.test(record.manifestKind || '')) {
+        return 'dash';
+      }
+      if (kind === 'master' || kind === 'media' || /mpegurl/.test(ct)) {
+        return 'hls';
+      }
+      return 'unknown';
+    }
+    if (/mpegurl/.test(ct)) return 'hls';
+    if (/dash\+xml/.test(ct)) return 'dash';
+    var byUrl = formatOfUrl(record.effectiveUrl || record.requestUrl);
+    if (byUrl !== 'unknown') return byUrl;
+    if (MIME_PROG.test(ct) &&
+        (evidence === 'video-start' || evidence === 'video-play' || evidence === 'dom')) {
+      return 'progressive';
+    }
+    return 'unknown';
+  }
+
+  function findRecordByUrl(raw) {
+    try {
+      if (typeof window.__ssSnifferFindByUrl === 'function') {
+        return window.__ssSnifferFindByUrl(raw);
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function headersForCandidate(record, effectiveUrl) {
+    if (!record || !record.headers || record.crossOriginRedirect) return null;
+    if (!sameOrigin(effectiveUrl, record.headerOrigin)) return null;
+    var out = {};
+    var n = 0;
+    for (var k in record.headers) {
+      if (Object.prototype.hasOwnProperty.call(record.headers, k)) {
+        out[k] = record.headers[k];
+        n++;
+      }
+    }
+    return n ? out : null;
+  }
+
+  function forEachAccessibleMedia(visitor) {
+    var seenEls = [];
+    var seenDocs = [];
+    function addMedia(el) {
+      if (!el || seenEls.indexOf(el) >= 0) return;
+      seenEls.push(el);
+      try { visitor(el); } catch (e) {}
+    }
+    function walk(root, depth) {
+      if (!root || depth > 3 || seenDocs.indexOf(root) >= 0) return;
+      seenDocs.push(root);
+      try {
+        var ms = root.querySelectorAll('video,audio');
+        for (var i = 0; i < ms.length; i++) addMedia(ms[i]);
+      } catch (e) {}
+      try {
+        var frames = root.querySelectorAll('iframe');
+        for (var j = 0; j < frames.length; j++) {
+          var f = frames[j];
+          var src = '';
+          try { src = f.src || f.getAttribute('src') || ''; } catch (e) {}
+          if (src && /^https?:/i.test(src) && originOf(src) !== originOf(location.href)) {
+            continue;
+          }
+          var doc = null;
+          try { doc = f.contentDocument; } catch (e) { doc = null; }
+          if (doc) walk(doc, depth + 1);
+        }
+      } catch (e) {}
+    }
+    walk(document, 0);
+  }
+
+  function matchingMedia(raw) {
+    var u = noHash(abs(raw));
+    if (!u) return null;
+    var found = null;
+    forEachAccessibleMedia(function (el) {
+      if (found) return;
+      var src = noHash(abs(mediaUrlOf(el)));
+      if (src && src === u) found = el;
+    });
+    return found;
+  }
+
+  function candidateVisible(s, match) {
+    if (match) return isVisible(match);
+    if (s && s.mediaTarget) return isVisible(s.mediaTarget);
+    if (s && s.target) return isVisible(s.target);
+    return true;
+  }
+
+  function snapshotSession(s, target) {
+    try { s.preMedia = new WeakSet(); } catch (e) { s.preMedia = null; }
+    try { s.prePlaying = new WeakSet(); } catch (e) { s.prePlaying = null; }
+    try { s.preSrc = new WeakMap(); } catch (e) { s.preSrc = null; }
+    forEachAccessibleMedia(function (el) {
+      if (s.preMedia) s.preMedia.add(el);
+      var playing = false;
+      try { playing = !el.paused && !el.ended; } catch (e) {}
+      if (playing && s.prePlaying) s.prePlaying.add(el);
+      if (s.preSrc) {
+        try { s.preSrc.set(el, noHash(abs(mediaUrlOf(el)))); } catch (e) {}
+      }
+      bindMedia(el);
+    });
+    var media = resolvePlayerTarget(target);
+    if (media && isVisible(media)) {
+      s.mediaTarget = media;
+      s.targetKey = registerTarget(media);
+    }
+  }
+
+  function createSession(target, e, fromClick) {
+    var now = Date.now();
+    var media = resolvePlayerTarget(target);
+    var s = {
+      id: ++seq,
+      pending: true,
+      confirmed: false,
+      confirmedAt: 0,
+      downAt: now,
+      originalPage: location.href,
+      title: docTitle(),
+      target: target,
+      mediaTarget: media || null,
+      targetKey: registerTarget(media || target),
+      label: labelOf(target),
+      downX: e && typeof e.clientX === 'number' ? e.clientX : 0,
+      downY: e && typeof e.clientY === 'number' ? e.clientY : 0,
+      maxDist: 0,
+      pointerId: e && e.pointerId !== undefined ? e.pointerId : null,
+      via: '',
+      cancelled: false,
+      expired: false,
+      timer: null,
+      expireTimer: null,
+      timers: [],
+      cache: [],
+      cacheKeys: {},
+      emitted: [],
+      hitSeen: {},
+      hitCount: 0,
+      score: 0,
+      reported: 0,
+      newPlayer: false,
+      overlayTag: '',
+      overlayPosted: false,
+      mse: '',
+      msePosted: false,
+      framesSeen: {},
+      frameHints: {},
+      perfBase: 0,
+      flushed: false,
+      preMedia: null,
+      prePlaying: null,
+      preSrc: null
+    };
+    snapshotSession(s, target);
+    try { s.perfBase = performance.getEntriesByType('resource').length; } catch (e) {}
+    if (s.mediaTarget) {
+      try { s.score = scoreOf(s.mediaTarget, false); } catch (e) { s.score = 0; }
+    } else if (target) {
+      try { s.score = scoreOf(target, false); } catch (e) { s.score = 0; }
+    }
+    return s;
+  }
+
+  function scheduleLongPress(s) {
+    if (!s) return;
+    s.timer = setTimeout(function () {
+      if (!s || active !== s || !s.pending || s.cancelled) return;
+      lastCancelled = { el: s.target, at: Date.now(), reason: 'long-press' };
+      cancelActive('long-press', true);
+    }, DOWN_WINDOW_MS);
+    s.timers.push(s.timer);
+    s.expireTimer = setTimeout(function () {
+      if (s && !s.cancelled) {
+        s.expired = true;
+        if (active === s && !s.confirmed) cancelSession(s, 'expired', true);
+      }
+    }, ATTR_MS + DOWN_WINDOW_MS);
+    s.timers.push(s.expireTimer);
+  }
+
+  function beginPending(target, e) {
+    if (!target) return null;
+    if (active && !active.cancelled) cancelActive('new-click', true);
+    var s = createSession(target, e, false);
+    active = s;
+    scheduleLongPress(s);
+    var rect = rectOf(target);
+    post({
+      t: 'down',
+      id: s.id,
+      targetKey: s.targetKey,
+      label: s.label,
+      x: rect.x,
+      y: rect.y,
+      page: s.originalPage,
+      title: s.title
+    });
+    return s;
+  }
+
+  function clearSessionTimers(s) {
+    if (!s) return;
+    var ts = s.timers || [];
+    for (var i = 0; i < ts.length; i++) {
+      try { clearTimeout(ts[i]); } catch (e) {}
+    }
+    s.timers = [];
+  }
+
+  function cancelSession(s, reason, sendCancel) {
+    if (!s || s.cancelled) return;
+    if (!sendCancel) s.cancelled = true;
+    clearSessionTimers(s);
+    s.pending = false;
+    s.cancelled = true;
+    s.expired = true;
+    s.cache = [];
+    s.cacheKeys = {};
+    if (active === s) active = null;
+    if (sendCancel) {
+      post({
+        t: 'cancel',
+        id: s.id,
+        reason: reason || 'cancelled',
+        targetKey: s.targetKey,
+        page: s.originalPage,
+        title: s.title
+      });
+    }
+  }
+
+  function cancelActive(reason, sendCancel) {
+    if (active) cancelSession(active, reason, sendCancel);
+  }
+
+  function evidenceRank(e) {
+    switch (e) {
+      case 'video-start': return 6;
+      case 'video-play': return 5;
+      case 'manifest': return 4;
+      case 'playlist': return 3;
+      case 'dom': return 2;
+      case 'url': return 1;
+      default: return 0;
+    }
+  }
+
+  function isFreshMedia(s, el, rawUrl) {
+    if (!s || !el) return false;
+    var u = noHash(abs(rawUrl || mediaUrlOf(el)));
+    if (!u) return false;
+    if (!s.preMedia || !s.preMedia.has(el)) return true;
+    if (!s.preSrc) return false;
+    var old = '';
+    try { old = s.preSrc.get(el) || ''; } catch (e) {}
+    return old !== u;
+  }
+
+  function transitionEvidence(s, el, rawUrl, hint) {
+    if (!s || !el) return '';
+    var u = noHash(abs(rawUrl || mediaUrlOf(el)));
+    if (!u) return '';
+    var wasPre = !!(s.preMedia && s.preMedia.has(el));
+    var wasPlaying = !!(s.prePlaying && s.prePlaying.has(el));
+    var changed = wasPre && isFreshMedia(s, el, u);
+    var playing = false;
+    try { playing = !el.paused && !el.ended; } catch (e) {}
+    if (!wasPre) {
+      if (hint === 'video-play' || hint === 'play') return 'video-play';
+      return 'video-start';
+    }
+    if (changed) return 'video-start';
+    if (wasPlaying) return '';
+    if (hint === 'play' || hint === 'video-play' || playing) return 'video-play';
+    return '';
+  }
+
+  function updateMediaTarget(s, el, evidence) {
+    if (!s || !el || !isVisible(el)) return;
+    if (!evidence || evidence === 'video-start' || evidence === 'video-play' ||
+        evidence === 'dom') {
+      s.mediaTarget = el;
+      s.targetKey = registerTarget(el);
+    }
+  }
+
+  function candidateKey(c) {
+    return [noHash(c.effectiveUrl || c.url), c.evidence || '',
+            c.requestId == null ? '' : c.requestId,
+            c.targetKey || ''].join('|');
+  }
+
+  function emitHit(s, c, now) {
+    if (!s || s.cancelled || s.expired) return false;
+    var elapsed = now - s.downAt;
+    if (elapsed < 0 || elapsed > ATTR_MS) return false;
+    if (s.hitCount >= MAX_HITS) return false;
+    var key = candidateKey(c);
+    if (s.hitSeen[key]) return false;
+    s.hitSeen[key] = 1;
+    s.hitCount++;
+    var hit = {};
+    for (var k in c) {
+      if (Object.prototype.hasOwnProperty.call(c, k) && k !== 't' && k.charAt(0) !== '_') {
+        hit[k] = c[k];
+      }
+    }
+    hit.t = 'hit';
+    hit.id = s.id;
+    hit.label = s.label;
+    hit.score = Math.max(hit.score || 0, s.score || 0);
+    hit.delay = elapsed;
+    hit.page = s.originalPage;
+    hit.title = s.title;
+    if (!hit.targetKey) hit.targetKey = s.targetKey;
+    if (!hit.kind) {
+      hit.kind = hit.format === 'progressive' ? 'progressive' : 'playlist';
+    }
+    s.emitted.push(hit);
+    if (s.emitted.length > MAX_HITS) s.emitted.shift();
+    post(hit);
+    return true;
+  }
+
+  function cacheCandidate(s, c) {
+    var key = candidateKey(c);
+    if (s.cacheKeys[key]) {
+      var old = s.cacheKeys[key];
+      if (evidenceRank(c.evidence) > evidenceRank(old.evidence)) {
+        for (var k in c) {
+          if (Object.prototype.hasOwnProperty.call(c, k)) old[k] = c[k];
+        }
+      }
+      return;
+    }
+    c._observedAt = Date.now();
+    c._fromClick = true;
+    s.cache.push(c);
+    s.cacheKeys[key] = c;
+    while (s.cache.length > MAX_CACHE) {
+      var removed = s.cache.shift();
+      var rk = candidateKey(removed);
+      delete s.cacheKeys[rk];
+    }
+  }
+
+  function observeCandidate(s, raw) {
+    if (!s || !raw || s.cancelled || s.expired) return;
+    var now = Date.now();
+    if (s.confirmed && now - s.confirmedAt > ATTR_MS) return;
+    if (s.pending && now - s.downAt > DOWN_WINDOW_MS) return;
+
+    var c = {};
+    for (var k in raw) {
+      if (Object.prototype.hasOwnProperty.call(raw, k) && k.charAt(0) !== '_') {
+        c[k] = raw[k];
+      }
+    }
+    var effective = abs(c.effectiveUrl || c.url);
+    if (!/^https?:/i.test(effective)) return;
+    c.url = effective;
+    c.effectiveUrl = effective;
+    c.requestUrl = abs(c.requestUrl || effective) || effective;
+    c.headerOrigin = c.headerOrigin || originOf(c.requestUrl);
+    c.page = s.originalPage;
+    c.title = s.title;
+    c.id = s.id;
+    c.label = s.label;
+    c.delay = Math.max(0, now - s.downAt);
+
+    var el = raw._el || targetElement(c.targetKey);
+    if (el && !isMedia(el)) {
+      el = findMediaInside(el);
+      if (el) c.targetKey = registerTarget(el);
+    }
+    if (el) {
+      c.targetKey = registerTarget(el);
+      c.visible = isVisible(el);
+      if (isFreshMedia(s, el, effective)) s.newPlayer = true;
+      var transition = transitionEvidence(s, el, effective, c.evidence);
+      if (!transition) return;
+      c.evidence = transition;
+      updateMediaTarget(s, el, transition);
+    } else if (!c.requestId && !raw._fromRecord && c.evidence !== 'manifest' &&
+               c.evidence !== 'playlist' && c.evidence !== 'url') {
+      return;
+    }
+
+    var format = c.format || formatOfUrl(effective);
+    if (!format || format === 'unknown') {
+      var rec = findRecordByUrl(effective);
+      format = formatFromRecord(rec, c.evidence);
+      if (rec && MIME_PROG.test(String(rec.contentType || '').toLowerCase())) {
+        if (!el) return;
+        format = 'progressive';
+      }
+    }
+    if (format === 'segment' || format === 'unknown') return;
+    c.format = format;
+    c.kind = format === 'progressive' ? 'progressive' : 'playlist';
+    c.newPlayer = !!(raw.newPlayer || s.newPlayer);
+
+    if (c.headers && (c.crossOriginRedirect || !sameOrigin(effective, c.headerOrigin))) {
+      delete c.headers;
+    }
+    c.score = Math.max(c.score || 0, s.score || 0);
+    c.targetKey = c.targetKey || s.targetKey;
+
+    if (s.pending) cacheCandidate(s, c);
+    else emitHit(s, c, now);
+  }
+
+  function scanVideoState(s, el, hint) {
+    if (!s || !el) return;
+    bindMedia(el);
+    var u = mediaUrlOf(el);
+    if (!u) return;
+    var raw = String(u);
+    if (raw.indexOf('blob:') === 0 || raw.indexOf('data:') === 0) {
+      if (raw.indexOf('blob:') === 0) noteMse(s, 'mediasource');
+      return;
+    }
+    var evidence = transitionEvidence(s, el, u, hint || '');
+    if (!evidence) return;
+    var rec = findRecordByUrl(u);
+    var format = formatFromRecord(rec, evidence);
+    var byUrl = formatOfUrl(u);
+    if (format === 'unknown' && byUrl !== 'segment') format = byUrl;
+    if (format === 'unknown') return;
+    if (format === 'segment' || TS.test(String(u).split('?')[0])) return;
+    if (isFreshMedia(s, el, u)) s.newPlayer = true;
+    var key = registerTarget(el);
+    var cand = {
+      url: abs(u),
+      kind: format === 'progressive' ? 'progressive' : 'playlist',
+      format: format,
+      from: hint === 'play' || hint === 'video-play' ? 'play' :
+        (hint === 'perf' ? 'perf' : 'video'),
+      evidence: evidence,
+      visible: isVisible(el),
+      targetKey: key,
+      requestId: rec ? rec.requestId : null,
+      requestUrl: rec ? rec.requestUrl : abs(u),
+      effectiveUrl: rec ? rec.effectiveUrl : abs(u),
+      headerOrigin: rec ? rec.headerOrigin : originOf(u),
+      contentType: rec ? rec.contentType : '',
+      manifest: !!(rec && rec.manifest),
+      manifestKind: rec ? (rec.manifestKind || '') : '',
+      crossOriginRedirect: !!(rec && rec.crossOriginRedirect),
+      status: rec ? (rec.status || 0) : 0,
+      newPlayer: !!s.newPlayer,
+      _el: el
+    };
+    var headers = headersForCandidate(rec, cand.effectiveUrl);
+    if (headers) cand.headers = headers;
+    observeCandidate(s, cand);
+  }
+
+  function inspectMediaNode(s, el, hint) {
+    if (!s || !el) return;
+    bindMedia(el);
+    scanVideoState(s, el, hint || '');
+    try {
+      var isNew = !(s.preMedia && s.preMedia.has(el));
+      noteOverlay(s, el, scoreOf(el, isNew));
+    } catch (e) {}
+  }
+
+  function bindMedia(el) {
+    if (!el || el.__ssClickBound) return;
+    try { el.__ssClickBound = 1; } catch (e) { return; }
+    try {
+      if (typeof el.addEventListener === 'function') {
+        var handler = function () {
+          var s = active;
+          if (s && !s.cancelled && !s.expired) {
+            inspectMediaNode(s, el, 'video-play');
+          }
+        };
+        el.addEventListener('play', handler);
+        el.addEventListener('playing', handler);
+      }
+    } catch (e) {}
+  }
+
   /// 浮层评分：0~100。视频本身就 30 分，固定定位 +25，铺满屏幕 +20，
   /// 有半透明遮罩 +10，类名像弹窗 +15，点击后新插入 +15。
-  /// 只有达到 50 才认为「点击后浮层播放」，普通内联播放器一般停在 30~45。
+  /// 只有达到 50 才认为“点击后浮层播放”，普通内联播放器一般停在 30~45。
   function scoreOf(el, isNew) {
     if (!el || !el.tagName) return 0;
     var vw = window.innerWidth || 360;
@@ -130,8 +764,6 @@ const String kClickSniffJs = r'''
         if (st.position === 'absolute') absPos = 1;
         var zz = parseInt(st.zIndex, 10);
         if (!isNaN(zz) && zz > z) z = zz;
-        // 只把「定位过的深色铺满层」当遮罩：整页深色背景不算，
-        // 否则任何深色主题页面上的内联播放器都会白捡 10 分
         var positioned = st.position === 'fixed' || st.position === 'absolute';
         if (!dim && positioned && st.backgroundColor) {
           var m = /rgba?\(([^)]+)\)/.exec(st.backgroundColor);
@@ -167,280 +799,525 @@ const String kClickSniffJs = r'''
   }
 
   function noteOverlay(s, el, score) {
-    if (!s || s.cancelled || !el || score < OVERLAY_MIN) return;
-    // 同一会话只在首次越线、或分数明显提高时再报，避免动画过程中刷屏
+    if (!s || s.cancelled || !el) return;
+    if (score > s.score) {
+      s.score = score;
+      s.overlayTag = String(el.tagName || '').toLowerCase();
+      if (s.mediaTarget === el || isMedia(el)) {
+        s.mediaTarget = el;
+        s.targetKey = registerTarget(el);
+      }
+    }
+    if (!s.confirmed || s.pending) return;
+    if (score < OVERLAY_MIN) return;
     if (s.reported && score < s.reported + 15) return;
-    s.score = score;
     s.reported = score;
     s.overlayTag = String(el.tagName || '').toLowerCase();
+    s.overlayPosted = true;
     var rect = rectOf(el);
     post({
       t: 'overlay', id: s.id, score: score, tag: s.overlayTag,
       cls: (function () {
         try { return String(el.className || '').slice(0, 40); } catch (e) { return ''; }
       })(),
-      w: rect.w, h: rect.h
+      w: rect.w, h: rect.h, page: s.originalPage, title: s.title
     });
-    // 命中可能早于浮层判定：把本会话已捕获的地址按新分数补报一遍，
-    // Dart 侧按会话去重，不会重复计入捕获次数
-    for (var i = 0; i < s.order.length; i++) {
-      var u = s.order[i];
-      post({
-        t: 'hit', id: s.id, url: u, kind: kindOf(u), from: 'overlay',
-        delay: Date.now() - s.t0, score: s.score,
-        overlay: s.overlayTag, label: s.label
-      });
-    }
   }
 
   function noteMse(s, from) {
     if (!s || s.mse) return;
-    s.mse = 1;
-    post({ t: 'mse', id: s.id, from: from });
+    s.mse = from || 'mediasource';
+    if (!s.pending && s.confirmed && !s.cancelled) postMse(s);
   }
 
-  function hit(s, raw, from) {
-    if (!s || s.cancelled) return;
-    if (!raw || typeof raw !== 'string') return;
-    if (raw.indexOf('blob:') === 0 || raw.indexOf('data:') === 0) {
-      noteMse(s, from);
-      return;
-    }
-    var u = abs(raw);
-    if (!u || u.indexOf('http') !== 0) return;
-    var k = kindOf(u);
-    if (!k) return;
-    if (s.urls[u]) return;
-    if (s.count >= MAX_HITS) return;
-    s.urls[u] = 1;
-    s.order.push(u);
-    s.count++;
-
-    if (!seen[u] && seenCount < MAX_SEEN) {
-      seen[u] = 1;
-      seenCount++;
-    } else if (seenCount >= MAX_SEEN) {
-      seen = {};
-      seenCount = 0;
-      seen[u] = 1;
-      seenCount = 1;
-    }
-
+  function postMse(s) {
+    if (!s || !s.mse || s.msePosted || s.cancelled) return;
+    s.msePosted = true;
     post({
-      t: 'hit', id: s.id, url: u, kind: k, from: from,
-      delay: Date.now() - s.t0, score: s.score,
-      overlay: s.overlayTag, label: s.label
+      t: 'mse', id: s.id, from: s.mse,
+      page: s.originalPage, title: s.title
     });
   }
 
-  function inspectNode(s, n) {
-    if (!s || !n || n.nodeType !== 1) return;
-    if (n.tagName === 'VIDEO') {
-      var u = '';
-      try { u = n.currentSrc || n.src || ''; } catch (e) {}
-      if (!u) {
-        try {
-          var ss = n.querySelectorAll('source');
-          for (var i = 0; i < ss.length; i++) {
-            if (ss[i].src) { u = ss[i].src; break; }
-          }
-        } catch (e) {}
-      }
-      if (u) hit(s, u, 'dom');
-      noteOverlay(s, n, scoreOf(n, !(s.pre && s.pre.has && s.pre.has(n))));
-      return;
-    }
-    if (n.tagName === 'IFRAME') {
-      inspectFrame(s, n, true);
-      return;
-    }
-    var v = null;
-    try { v = n.querySelector && n.querySelector('video'); } catch (e) {}
-    if (!v) return;
-    s.cand = v;
-    var byParent = scoreOf(v.parentElement || n, true);
-    var bySelf = scoreOf(n, true);
-    if (bySelf >= byParent) noteOverlay(s, n, bySelf);
-    else noteOverlay(s, v, byParent);
-  }
-
   function inspectFrame(s, f, isNew) {
+    if (!s || !f) return;
     var src = '';
-    try { src = f.src || ''; } catch (e) {}
+    try { src = f.src || f.getAttribute('src') || ''; } catch (e) {}
     var doc = null;
     try { doc = f.contentDocument; } catch (e) { doc = null; }
     if (doc) {
       try {
-        var vs = doc.querySelectorAll('video');
-        for (var i = 0; i < vs.length; i++) {
-          var u = vs[i].currentSrc || vs[i].src || '';
-          if (u) hit(s, u, 'iframe');
-        }
+        var ms = doc.querySelectorAll('video,audio');
+        for (var i = 0; i < ms.length; i++) inspectMediaNode(s, ms[i], 'iframes');
         var fs = doc.querySelectorAll('iframe');
         for (var j = 0; j < fs.length; j++) inspectFrame(s, fs[j], true);
       } catch (e) {}
-    } else if (src && src.indexOf('http') === 0) {
-      // 跨域播放器读不到内容：把地址交回 Dart，作为「打开该播放器继续嗅探」的入口
-      if (!s.frames[src]) {
-        s.frames[src] = 1;
-        post({ t: 'iframe', id: s.id, url: src });
+    } else if (src && /^http/i.test(src)) {
+      if (!s.frameHints[src]) s.frameHints[src] = 1;
+      if (s.confirmed && !s.frameHints['posted|' + src]) {
+        s.frameHints['posted|' + src] = 1;
+        post({ t: 'iframe', id: s.id, url: src, page: s.originalPage, title: s.title });
       }
     }
-    noteOverlay(s, f, scoreOf(f, isNew));
+    if (isNew) {
+      try { noteOverlay(s, f, scoreOf(f, true)); } catch (e) {}
+    }
   }
 
-  function sweep(s) {
-    if (!s || s.cancelled || s.stale) return;
-    if (Date.now() - s.t0 > ATTR_MS) return;
-
-    // 1. 新增 / 刚开始播放的 <video>
-    var vids = [];
-    try { vids = document.querySelectorAll('video'); } catch (e) {}
-    for (var i = 0; i < vids.length; i++) {
-      var v = vids[i];
-      var isNew = !(s.pre && s.pre.has && s.pre.has(v));
-      var playing = false;
-      try { playing = !v.paused && v.currentTime > 0; } catch (e) {}
-      // 点击前就存在、点击前也没在播的播放器与这次点击无关，
-      // 否则页面上每个预加载了 src 的播放器都会被算进来
-      var started = playing && !(s.prePlaying && s.prePlaying.has && s.prePlaying.has(v));
-      if (!isNew && !started) continue;
-      var src = '';
-      try { src = v.currentSrc || v.src || ''; } catch (e) {}
-      if (!src) {
-        try {
-          var ss = v.querySelectorAll('source');
-          for (var k = 0; k < ss.length; k++) {
-            if (ss[k].src) { src = ss[k].src; break; }
-          }
-        } catch (e) {}
-      }
-      if (src) hit(s, src, 'video');
-      s.cand = v;
-      noteOverlay(s, v, scoreOf(v, isNew));
+  function inspectNode(s, n, hint) {
+    if (!s || !n || n.nodeType !== 1) return;
+    var tag = String(n.tagName || '').toUpperCase();
+    var containsMedia = false;
+    try {
+      containsMedia = !!(n.querySelector && n.querySelector('video,audio'));
+    } catch (e) {}
+    if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'IFRAME' || containsMedia) {
+      s.newPlayer = true;
     }
-
-    // 2. iframe 播放器（同源读内容，跨域只报地址）
-    var frames = [];
-    try { frames = document.querySelectorAll('iframe'); } catch (e) {}
-    for (var f = 0; f < frames.length; f++) {
-      var frameNew = !(s.preFrames && s.preFrames.has && s.preFrames.has(frames[f]));
-      inspectFrame(s, frames[f], frameNew);
+    if (tag === 'VIDEO' || tag === 'AUDIO') {
+      inspectMediaNode(s, n, hint || '');
+      return;
     }
+    if (tag === 'IFRAME') {
+      inspectFrame(s, n, true);
+      return;
+    }
+    var v = null;
+    try { v = n.querySelector && n.querySelector('video,audio'); } catch (e) {}
+    if (!v) return;
+    inspectMediaNode(s, v, hint || '');
+    var byParent = scoreOf(n, true);
+    var bySelf = scoreOf(v, true);
+    noteOverlay(s, byParent >= bySelf ? n : v, Math.max(byParent, bySelf));
+  }
 
-    // 3. performance 新增条目：兜住 Worker 内发起、或包装之前就发出的请求
+  function sweep(s, quiet) {
+    if (!s || s.cancelled || s.expired) return;
+    if (Date.now() - s.downAt > ATTR_MS) return;
+    try {
+      var vids = document.querySelectorAll('video,audio');
+      for (var i = 0; i < vids.length; i++) scanVideoState(s, vids[i], '');
+    } catch (e) {}
+    try {
+      var frames = document.querySelectorAll('iframe');
+      for (var j = 0; j < frames.length; j++) inspectFrame(s, frames[j], false);
+    } catch (e) {}
     try {
       var entries = performance.getEntriesByType('resource');
       for (var e = s.perfBase; e < entries.length; e++) {
-        hit(s, entries[e].name, 'perf');
+        var url = entries[e].name;
+        if (!url || !/^https?:/i.test(url)) continue;
+        var rec = findRecordByUrl(url);
+        if (!rec || !rec._takeover || rec._takeover.id !== s.id) continue;
+        var fmt = formatOfUrl(url);
+        if (fmt === 'segment' || fmt === 'unknown') continue;
+        var matched = matchingMedia(url);
+        var ev = fmt === 'progressive' ? 'url' : 'playlist';
+        var c = {
+          url: abs(url),
+          kind: fmt === 'progressive' ? 'progressive' : 'playlist',
+          format: fmt,
+          from: 'perf',
+          evidence: ev,
+          visible: matched ? isVisible(matched) : candidateVisible(s, null),
+          targetKey: matched ? registerTarget(matched) : s.targetKey,
+          requestId: rec ? rec.requestId : null,
+          requestUrl: rec ? rec.requestUrl : abs(url),
+          effectiveUrl: rec ? rec.effectiveUrl : abs(url),
+          headerOrigin: rec ? rec.headerOrigin : originOf(url),
+          contentType: rec ? rec.contentType : '',
+          manifest: !!(rec && rec.manifest),
+          manifestKind: rec ? (rec.manifestKind || '') : '',
+          crossOriginRedirect: !!(rec && rec.crossOriginRedirect),
+          status: rec ? (rec.status || 0) : 0
+        };
+        var headers = headersForCandidate(rec, c.effectiveUrl);
+        if (headers) c.headers = headers;
+        observeCandidate(s, c);
       }
       if (entries.length > s.perfBase) s.perfBase = entries.length;
     } catch (e) {}
+  }
 
-    // 4. 上一轮记录的候选容器可能还在展开动画里，重新评一次分
+  function scheduleSweeps(s) {
+    for (var i = 0; i < SWEEPS.length; i++) {
+      (function (delay) {
+        if (delay === 0) return;
+        var timer = setTimeout(function () {
+          if (s && !s.cancelled && !s.expired && s.confirmed) sweep(s, true);
+        }, delay);
+        s.timers.push(timer);
+      })(SWEEPS[i]);
+    }
+  }
+
+  function flushCached(s) {
+    if (!s || !s.confirmed || s.cancelled) return;
+    var now = Date.now();
+    var items = s.cache.slice();
+    s.cache = [];
+    s.cacheKeys = {};
+    for (var i = 0; i < items.length; i++) {
+      items[i].score = Math.max(items[i].score || 0, s.score || 0);
+      emitHit(s, items[i], now);
+    }
+    s.flushed = true;
+  }
+
+  function confirmSession(s, via) {
+    if (!s || s.cancelled || s.confirmed || !s.pending) return;
+    var now = Date.now();
+    if (now - s.downAt > DOWN_WINDOW_MS) {
+      cancelSession(s, 'expired', true);
+      return;
+    }
+    if (s.timer) {
+      try { clearTimeout(s.timer); } catch (e) {}
+      s.timer = null;
+    }
+    // 先保持 pending 完成补扫，确保这些候选项在 confirm 之后才冲刷。
+    sweep(s, true);
     try {
-      if (s.cand && document.contains(s.cand) && s.score < 100) {
-        noteOverlay(s, s.cand, scoreOf(s.cand, true));
+      var t = s.mediaTarget || s.target;
+      if (t) noteOverlay(s, t, scoreOf(t, false));
+    } catch (e) {}
+    s.pending = false;
+    s.confirmed = true;
+    s.confirmedAt = now;
+    s.via = via || 'pointerup';
+    var rect = rectOf(s.target);
+    post({
+      t: 'confirm',
+      id: s.id,
+      via: s.via,
+      targetKey: s.targetKey,
+      label: s.label,
+      score: s.score,
+      x: rect.x,
+      y: rect.y,
+      page: s.originalPage,
+      title: s.title
+    });
+    if (s.mse) postMse(s);
+    try {
+      var scored = s.mediaTarget || s.target;
+      if (scored) noteOverlay(s, scored, scoreOf(scored, false));
+    } catch (e) {}
+    try {
+      var frames = document.querySelectorAll('iframe');
+      for (var f = 0; f < frames.length; f++) inspectFrame(s, frames[f], false);
+    } catch (e) {}
+    flushCached(s);
+    scheduleSweeps(s);
+  }
+
+  function onPointerDown(e) {
+    if (!e || e.isTrusted !== true) return;
+    var now = Date.now();
+    lastDown = now;
+    shell.tapAt = lastDown;
+    shell.tapEl = e.target;
+    var shielded = false;
+    // 点在广告遮挡层上：先把这层的指针事件关掉，用户再点一次就落到播放器
+    try { shielded = shieldAt(e.target); } catch (err) {}
+    if (!shielded) beginPending(e.target, e);
+  }
+
+  function onPointerMove(e) {
+    if (!e || e.isTrusted !== true) return;
+    var s = active;
+    if (!s || !s.pending || s.cancelled) return;
+    if (s.pointerId !== null && e.pointerId !== undefined &&
+        e.pointerId !== s.pointerId) return;
+    var dx = (e.clientX || 0) - s.downX;
+    var dy = (e.clientY || 0) - s.downY;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist > s.maxDist) s.maxDist = dist;
+  }
+
+  function onPointerUp(e) {
+    if (!e || e.isTrusted !== true) return;
+    var s = active;
+    if (!s || !s.pending || s.cancelled) return;
+    if (s.pointerId !== null && e.pointerId !== undefined &&
+        e.pointerId !== s.pointerId) return;
+    var dx = (e.clientX || 0) - s.downX;
+    var dy = (e.clientY || 0) - s.downY;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist > s.maxDist) s.maxDist = dist;
+    var elapsed = Date.now() - s.downAt;
+    var accepted = elapsed <= DOWN_WINDOW_MS && s.maxDist <= MOVE_LIMIT;
+    post({
+      t: 'up',
+      id: s.id,
+      accepted: accepted,
+      elapsed: elapsed,
+      distance: Math.round(s.maxDist * 10) / 10,
+      targetKey: s.targetKey,
+      page: s.originalPage,
+      title: s.title
+    });
+    if (accepted) {
+      confirmSession(s, 'pointerup');
+    } else {
+      var reason = s.maxDist > MOVE_LIMIT ? 'drag' : 'timeout';
+      lastCancelled = { el: s.target, at: Date.now(), reason: reason };
+      cancelSession(s, reason, true);
+    }
+  }
+
+  function onPointerCancel(e) {
+    if (!e || e.isTrusted !== true) return;
+    var s = active;
+    if (!s || !s.pending || s.cancelled) return;
+    if (s.pointerId !== null && e && e.pointerId !== undefined &&
+        e.pointerId !== s.pointerId) return;
+    lastCancelled = { el: s.target, at: Date.now(), reason: 'pointercancel' };
+    cancelSession(s, 'pointercancel', true);
+  }
+
+  function onTrustedClick(e) {
+    if (!e || e.isTrusted !== true) return;
+    var now = Date.now();
+    var s = active;
+    if (s && s.pending && !s.cancelled) {
+      if (s.pointerId !== null && e.pointerId !== undefined &&
+          e.pointerId !== s.pointerId) return;
+      var elapsed = now - s.downAt;
+      var accepted = elapsed <= DOWN_WINDOW_MS && s.maxDist <= MOVE_LIMIT;
+      if (!accepted) {
+        lastCancelled = { el: s.target, at: now, reason: 'drag' };
+        cancelSession(s, 'drag', true);
+        return;
       }
+      confirmSession(s, 'click');
+      return;
+    }
+    if (s && s.confirmed && !s.cancelled &&
+        now - s.confirmedAt <= 1200 && s.via === 'pointerup' &&
+        (s.target === e.target || (s.target && s.target.contains &&
+          s.target.contains(e.target)))) {
+      return;
+    }
+    if (lastCancelled && sameTarget(lastCancelled.el, e.target) &&
+        now - lastCancelled.at <= 1500) {
+      return;
+    }
+    if (s && !s.cancelled) cancelActive('new-click', true);
+    var ns = createSession(e.target, e, true);
+    active = ns;
+    confirmSession(ns, 'click');
+  }
+
+  function postNav(kind) {
+    var s = active && !active.cancelled ? active : null;
+    var page = s ? s.originalPage : location.href;
+    post({
+      t: 'nav',
+      kind: kind,
+      id: s ? s.id : null,
+      url: location.href,
+      originalPage: page,
+      page: page,
+      title: s ? s.title : docTitle()
+    });
+  }
+
+  function wrapHistory(name, kind) {
+    try {
+      var orig = window.history && window.history[name];
+      if (typeof orig !== 'function' || orig.__ssWrapped) return;
+      var wrapped = function () {
+        var ret = orig.apply(this, arguments);
+        try { postNav(kind); } catch (e) {}
+        return ret;
+      };
+      wrapped.__ssWrapped = 1;
+      window.history[name] = wrapped;
     } catch (e) {}
   }
 
-  function begin(target) {
-    var now = Date.now();
-    while (sessions.length && now - sessions[0].t0 > ATTR_MS * 2) sessions.shift();
-    if (sessions.length >= MAX_SESSIONS) {
-      var old = sessions.shift();
-      if (old && old.timers) {
-        for (var i = 0; i < old.timers.length; i++) clearTimeout(old.timers[i]);
-      }
-    }
-
-    var s = {
-      id: ++seq,
-      t0: now,
-      label: labelOf(target),
-      urls: {},
-      order: [],
-      frames: {},
-      count: 0,
-      score: 0,
-      reported: 0,
-      overlayTag: '',
-      mse: 0,
-      cand: null,
-      cancelled: 0,
-      stale: 0,
-      pre: null,
-      prePlaying: null,
-      preFrames: null,
-      perfBase: 0,
-      timers: []
-    };
-    // 点击前的快照：新插入判定、以及「本来就在播」的排除都靠它
-    try {
-      s.pre = new WeakSet();
-      s.prePlaying = new WeakSet();
-      var vids = document.querySelectorAll('video');
-      for (var i = 0; i < vids.length; i++) {
-        s.pre.add(vids[i]);
-        try {
-          if (!vids[i].paused && vids[i].currentTime > 0) s.prePlaying.add(vids[i]);
-        } catch (e) {}
-      }
-    } catch (e) { s.pre = null; s.prePlaying = null; }
-    try {
-      s.preFrames = new WeakSet();
-      var fs0 = document.querySelectorAll('iframe');
-      for (var m = 0; m < fs0.length; m++) s.preFrames.add(fs0[m]);
-    } catch (e) { s.preFrames = null; }
-    try { s.perfBase = performance.getEntriesByType('resource').length; } catch (e) {}
-
-    // 新的点击接管观察权：旧会话不再扫描，媒体归给最新一次点击
-    for (var k = 0; k < sessions.length; k++) sessions[k].stale = 1;
-    sessions.push(s);
-
-    var rect = target ? rectOf(target) : { x: 0, y: 0, w: 0, h: 0 };
+  function onPopState() {
+    var s = active && !active.cancelled ? active : null;
+    var page = s ? s.originalPage : location.href;
+    if (s) cancelSession(s, 'popstate', false);
     post({
-      t: 'click', id: s.id, label: s.label,
-      tag: target && target.tagName ? target.tagName.toLowerCase() : '',
-      x: rect.x, y: rect.y
+      t: 'nav',
+      kind: 'pop',
+      id: s ? s.id : null,
+      url: location.href,
+      originalPage: page,
+      page: page,
+      title: s ? s.title : docTitle()
     });
-
-    for (var j = 0; j < SWEEPS.length; j++) {
-      (function (delay) {
-        var timer = setTimeout(function () { sweep(s); }, delay);
-        s.timers.push(timer);
-      })(SWEEPS[j]);
-    }
-    return s;
   }
 
-  function clearTimers() {
-    for (var i = 0; i < sessions.length; i++) {
-      var t = sessions[i].timers || [];
-      for (var j = 0; j < t.length; j++) clearTimeout(t[j]);
-      sessions[i].timers = [];
-    }
+  function onPageHide() {
+    if (pageHidden) return;
+    pageHidden = true;
+    var s = active && !active.cancelled ? active : null;
+    if (s) cancelSession(s, 'pagehide', false);
+    post({
+      t: 'pagehide',
+      id: s ? s.id : null,
+      targetKey: s ? s.targetKey : '',
+      page: s ? s.originalPage : location.href,
+      title: s ? s.title : docTitle()
+    });
   }
 
-  // ---- 广告遮挡层 / 点击跳广告 的通用防护 ----
-  //
-  // 站点两种常见套路，都在「网页原生播放器」上：
-  //  1. 播放器上盖一层全屏透明 div，点「播放」其实点在广告上，直接跳走；
-  //  2. 播放按钮自己绑了 window.open，点了先弹一个广告窗口。
-  //
-  // 处理方式刻意保守：
-  //  - 只把「fixed/absolute + z-index≥20 + 覆盖 ≥45% 视口 + 背景近乎透明 +
-  //    里面没有 video/iframe」的层判为广告层（不透明的正常遮罩、真正的播放器容器都不动）；
-  //  - 命中后只把这一层的 `pointer-events` 关掉，不删节点、不改样式外观
-  //    ——下一次点击就能落到播放器上，页面看起来没有任何变化；
-  //  - 点击后 1.5 秒内拒绝 window.open。正常人点链接开新窗口不会只隔一瞬，
-  //    而广告弹窗几乎都发生在点击的同一帧。
+  function addSeen(u) {
+    if (!u || seen[u]) return false;
+    if (seenCount >= MAX_SEEN) {
+      seen = {};
+      seenCount = 0;
+    }
+    seen[u] = 1;
+    seenCount++;
+    return true;
+  }
+
+  function onRequestRecord(record) {
+    try {
+      if (!record || !record._takeover) return;
+      var s = active;
+      var bind = record._takeover;
+      if (!s || s.cancelled || s.expired || s.id !== bind.id) return;
+      if (record.status && (record.status < 200 || record.status >= 400)) return;
+      if (record.from === 'fetch' || record.from === 'xhr') {
+        if (record.status === 0) return;
+      }
+      var eff = abs(record.effectiveUrl || record.requestUrl);
+      if (!/^https?:/i.test(eff)) return;
+      var byUrl = formatOfUrl(eff);
+      if (byUrl === 'segment') return;
+      var ct = String(record.contentType || '').toLowerCase();
+      var format = '';
+      var evidence = '';
+      if (record.manifest) {
+        format = formatFromRecord(record, 'manifest');
+        evidence = 'manifest';
+      } else if (/mpegurl/.test(ct)) {
+        format = 'hls';
+        evidence = 'playlist';
+      } else if (/dash\+xml/.test(ct)) {
+        format = 'dash';
+        evidence = 'playlist';
+      } else if (byUrl === 'hls' || byUrl === 'dash') {
+        format = byUrl;
+        evidence = 'playlist';
+      } else if (byUrl === 'progressive') {
+        format = 'progressive';
+        evidence = 'url';
+      } else if (MIME_PROG.test(ct)) {
+        var m = matchingMedia(eff);
+        if (!m) return;
+        var tr = transitionEvidence(s, m, eff, '');
+        if (!tr) return;
+        format = 'progressive';
+        evidence = tr;
+      } else {
+        return;
+      }
+      var match = matchingMedia(eff) || s.mediaTarget || null;
+      var visible = candidateVisible(s, match);
+      var key = match ? registerTarget(match) : s.targetKey;
+      var c = {
+        url: eff,
+        kind: format === 'progressive' ? 'progressive' : 'playlist',
+        format: format,
+        from: record.from || 'fetch',
+        page: s.originalPage,
+        title: s.title,
+        requestId: record.requestId,
+        requestUrl: record.requestUrl,
+        effectiveUrl: eff,
+        headerOrigin: record.headerOrigin,
+        contentType: record.contentType || '',
+        manifest: !!record.manifest,
+        manifestKind: record.manifestKind || '',
+        crossOriginRedirect: !!record.crossOriginRedirect,
+        status: record.status || 0,
+        evidence: evidence,
+        visible: visible,
+        targetKey: key,
+        _fromRecord: true
+      };
+      var headers = headersForCandidate(record, eff);
+      if (headers) c.headers = headers;
+      if (match && (evidence === 'video-start' || evidence === 'video-play' ||
+          evidence === 'dom')) {
+        updateMediaTarget(s, match, evidence);
+      }
+      observeCandidate(s, c);
+    } catch (e) {}
+  }
+
+  window.__ssTakeoverObserve = function (cand) {
+    var s = active;
+    if (!s || s.cancelled || s.expired || !cand) return;
+    try {
+      if (!cand.format || cand.format === 'unknown') {
+        var rec = findRecordByUrl(cand.effectiveUrl || cand.url);
+        cand.format = formatFromRecord(rec, cand.evidence);
+      }
+      if (cand.format && cand.format !== 'unknown') {
+        observeCandidate(s, cand);
+      }
+    } catch (e) {}
+  };
+
+  window.__ssTakeoverRequestStarted = function (record) {
+    var s = active;
+    if (!s || s.cancelled || s.expired || !record) return null;
+    var started = record._startedAt || Date.now();
+    if (started + 1 < s.downAt) return null;
+    if (s.confirmed && started > s.confirmedAt + ATTR_MS) return null;
+    if (!s.confirmed && Date.now() - s.downAt > DOWN_WINDOW_MS) return null;
+    return {
+      id: s.id,
+      page: s.originalPage,
+      targetKey: s.targetKey,
+      label: s.label,
+      downAt: s.downAt
+    };
+  };
+
+  window.__ssTakeoverReferencePage = function () {
+    if (active && !active.cancelled && !active.expired) return active.originalPage;
+    return '';
+  };
+
+  window.__ssTakeoverContext = function () {
+    var s = active;
+    if (!s || s.cancelled || s.expired) return null;
+    return {
+      id: s.id,
+      label: s.label,
+      score: s.score || 0,
+      targetKey: s.targetKey,
+      page: s.originalPage,
+      downAt: s.downAt,
+      confirmedAt: s.confirmedAt,
+      pending: s.pending,
+      confirmed: s.confirmed
+    };
+  };
+
+  window.__ssTakeoverCancel = function (reason) {
+    var why = reason || 'host-cancel';
+    if (active && !active.cancelled) {
+      if (why === 'long-press') {
+        lastCancelled = { el: active.target, at: Date.now(), reason: why };
+      }
+      cancelActive(why, true);
+    }
+  };
+
+  // ---- 广告遮挡层 / 点击跳广告的通用防护 ----
   var shell = { tapAt: 0, popups: 0, layers: 0, blockClickUntil: 0, tapEl: null };
   window.__ssShell = shell;
 
-  // 已经关过指针事件的层。命中过的层不再参与判定，也不允许「继续往上找」——
-  // 否则连点几次会一层层把外壳、乃至整页容器都掐掉，弹窗就彻底点不动了。
   var killedLayers = [];
   function wasKilled(el) {
     for (var i = 0; i < killedLayers.length; i++) {
@@ -465,7 +1342,6 @@ const String kClickSniffJs = r'''
       var vw = window.innerWidth || 360;
       var vh = window.innerHeight || 640;
       if (r.width * r.height < vw * vh * 0.45) return false;
-      // 必须是从视口左上角附近铺开的整屏层
       return r.left <= vw * 0.15 && r.top <= vh * 0.15;
     } catch (e) { return false; }
   }
@@ -482,20 +1358,13 @@ const String kClickSniffJs = r'''
       var z = parseInt(st.zIndex, 10);
       if (isNaN(z) || z < 20) return false;
       if (!bigEnough(el)) return false;
-      // 真正的播放器 / 弹窗容器不能动
       if (el.querySelector && el.querySelector('video,iframe,canvas')) return false;
-      // 登录 / 搜索 / 支付这类「有真实表单控件」的层不是广告遮罩：
-      // 广告层最多有个「关闭」「领取」按钮，不会有 input / textarea / 对话框语义。
-      // 少这一条的话，透明外壳 + 大字少的登录弹窗会被整层掐掉指针事件，
-      // 表现就是「弹窗还在、点登录完全没反应」。
       if (el.querySelector &&
           el.querySelector('form,input,select,textarea,dialog,' +
                            '[role="dialog"],[role="alertdialog"],[aria-modal="true"]')) {
         return false;
       }
-      // 不透明的大色块通常是正常遮罩或背景，不碰
       if (alphaOf(st.backgroundColor) > 0.35) return false;
-      // 有大量文字的层多半是真正的说明/弹窗，避免误伤
       var txt = String(el.innerText || '').trim();
       if (txt.length > 80) return false;
       return true;
@@ -505,10 +1374,7 @@ const String kClickSniffJs = r'''
   function killLayer(el) {
     try {
       el.style.setProperty('pointer-events', 'none', 'important');
-      // 记下来：同一支链再次点击时不再向上找，避免逐层升级
       if (!wasKilled(el) && killedLayers.length < 24) killedLayers.push(el);
-      // 光关指针事件还不够：本次触摸的 click 目标在 pointerdown 时就锁定了，
-      // 不拦一下的话「点广告层」这一下仍会触发它自己的跳转。
       shell.blockClickUntil = Date.now() + 800;
       shell.layers++;
       post({ t: 'shield', kind: 'layer', id: shell.layers,
@@ -516,11 +1382,9 @@ const String kClickSniffJs = r'''
     } catch (e) {}
   }
 
-  /// 顺着点击目标往上找广告层；找不到再扫一遍 body 直接子节点
   function shieldAt(target) {
     var el = target, guard = 0;
     while (el && el !== document.body && guard++ < 6) {
-      // 这一支已经处理过：就此停手，不再向父层扩散
       if (wasKilled(el)) return false;
       if (looksLikeAdLayer(el)) { killLayer(el); return true; }
       el = el.parentElement;
@@ -528,8 +1392,6 @@ const String kClickSniffJs = r'''
     try {
       var kids = document.body.children;
       for (var i = 0; i < kids.length; i++) {
-        // 已经处理过的层跳过：否则每次点击都会把它当成新的遮挡层再关一次，
-        // 顺手把 blockClickUntil 续上，整页点击都会被吞掉。
         if (wasKilled(kids[i])) continue;
         if (looksLikeAdLayer(kids[i])) { killLayer(kids[i]); return true; }
       }
@@ -537,7 +1399,6 @@ const String kClickSniffJs = r'''
     return false;
   }
 
-  // 手动清理：把当前页面上所有符合特征的遮挡层一次性关掉指针事件
   window.__ssClearLayers = function () {
     var n = 0;
     try {
@@ -550,38 +1411,29 @@ const String kClickSniffJs = r'''
     return n;
   };
 
-  // 页面里是否有媒体正在播放：只有这种时候的 window.open 才更像广告弹窗
   function anyPlaying() {
-    try {
-      var ms = document.querySelectorAll('video,audio');
-      for (var i = 0; i < ms.length; i++) {
-        var m = ms[i];
-        if (m && !m.paused && !m.ended && m.currentTime > 0) return true;
-      }
-    } catch (e) {}
-    return false;
+    var playing = false;
+    forEachAccessibleMedia(function (m) {
+      if (playing) return;
+      try {
+        if (m && !m.paused && !m.ended && m.currentTime > 0) playing = true;
+      } catch (e) {}
+    });
+    return playing;
   }
 
-  // 点击目标是否落在视频容器里（含播放器控件：播放键点了才会弹广告）
   function tapInPlayer() {
     var el = shell.tapEl, guard = 0;
     while (el && el !== document.body && guard++ < 5) {
       try {
-        if (String(el.tagName || '').toUpperCase() === 'VIDEO') return true;
-        if (el.querySelector && el.querySelector('video')) return true;
+        if (isMedia(el)) return true;
+        if (el.querySelector && el.querySelector('video,audio')) return true;
       } catch (e) {}
       el = el.parentElement;
     }
     return false;
   }
 
-  // window.open 的两件事，必须分开：
-  //
-  // 1. 拦「点播放弹出广告窗」——只在正在播放、或点击落在视频容器里时才拦。
-  //    以前是「点击后 1.5 秒内一律拒绝」，而登录 / OAuth 弹窗正好都在这个窗口里，
-  //    结果就是「点登录没反应」。
-  // 2. 放行之后也不能真的开新窗口：WebView 侧没有 onCreateWindow，新窗口开不出来，
-  //    同样表现为点了没反应。这里降级成同页跳转，登录流程才走得下去。
   try {
     if (!window.__ssOpenWrapped) {
       window.__ssOpenWrapped = 1;
@@ -596,15 +1448,11 @@ const String kClickSniffJs = r'''
           return null;
         }
         if (isHttp) {
-          // 交给 App 开新窗口（0.6.0）：WebView 里没有 onCreateWindow，
-          // 同页跳转会把原页面顶掉——用户点一个链接，回来的按钮却是「后退」。
           if (isAttachment(target)) {
             post({ t: 'attach', url: target, title: '' });
             return null;
           }
           post({ t: 'blank', url: target, label: 'window.open' });
-          // 返回 window 而不是 null：站点常接着调 w.focus()，
-          // 返回 null 会走到它自己的「弹窗被拦截」分支，反而多一条提示。
           return window;
         }
         return ssOpen.apply(window, arguments);
@@ -612,9 +1460,6 @@ const String kClickSniffJs = r'''
     }
   } catch (e) {}
 
-  // 刚清掉遮挡层的那一次点击：在 document 捕获阶段就掐掉，
-  // 不让它冒泡到广告层自己的 click 处理器，也不让 <a> 默认跳转。
-  // 只有真的识别到广告层时才会走到这里，普通点击完全不受影响。
   try {
     document.addEventListener('click', function (e) {
       if (!shell.blockClickUntil || Date.now() > shell.blockClickUntil) return;
@@ -623,20 +1468,10 @@ const String kClickSniffJs = r'''
         e.preventDefault();
         e.stopImmediatePropagation();
       } catch (err) {}
-      // 单独一种 kind：这次只是「把已经算过的层再拦一下点击」，不重复计数
       post({ t: 'shield', kind: 'blocked', id: shell.layers, label: 'blocked-tap' });
     }, { capture: true });
   } catch (e) {}
 
-  // <a> 的三种出口，统一在这里接管（0.6.0）：
-  //
-  // 1. 附件直链（zip / pdf / apk …）→ post attach，交给下载任务；
-  // 2. target=_blank / _new → post blank，由 App 真的开一个新窗口；
-  // 3. 其余照旧，浏览器与站点自己处理。
-  //
-  // 只处理 http(s)，深链留给 Dart 侧交给系统应用。
-  // 注册顺序有意排在「刚清掉遮挡层就掐掉点击」那条之后：广告层的当次点击会被
-  // stopImmediatePropagation 拦下，不能再顺手把页面跳走。
   try {
     document.addEventListener('click', function (e) {
       var a = null;
@@ -663,83 +1498,66 @@ const String kClickSniffJs = r'''
     }, { capture: true });
   } catch (e) {}
 
-  // 捕获阶段记录点击：pointerdown 比 click 早，能覆盖 mousedown 就换源的站点；
-  // 其余监听全 passive，只有上面两条会阻止默认行为（遮挡层当次点击、target=_blank 接管）。
+  // ---- 真实点击门控 ----
   var lastDown = 0;
-  var downX = 0, downY = 0;
   try {
     document.addEventListener('pointerdown', function (e) {
-      lastDown = Date.now();
-      shell.tapAt = lastDown;
-      shell.tapEl = e.target;
-      downX = e.clientX || 0;
-      downY = e.clientY || 0;
-      // 点在广告遮挡层上：先把这层的指针事件关掉，用户再点一次就落到播放器
-      try { shieldAt(e.target); } catch (err) {}
-      begin(e.target);
+      onPointerDown(e);
     }, { capture: true, passive: true });
   } catch (e) {}
 
-  // 滑动翻页 / 拖拽不算点击：位移超过 12px 就作废这次会话，
-  // 否则滚动时懒加载出来的视频会被算到「点击」头上
+  try {
+    document.addEventListener('pointermove', function (e) {
+      onPointerMove(e);
+    }, { capture: true, passive: true });
+  } catch (e) {}
+
   try {
     document.addEventListener('pointerup', function (e) {
-      var s = live();
-      if (!s) return;
-      var dx = (e.clientX || 0) - downX;
-      var dy = (e.clientY || 0) - downY;
-      if (dx * dx + dy * dy > 144) s.cancelled = 1;
+      onPointerUp(e);
     }, { capture: true, passive: true });
   } catch (e) {}
 
   try {
-    document.addEventListener('pointercancel', function () {
-      var s = live();
-      if (s) s.cancelled = 1;
+    document.addEventListener('pointercancel', function (e) {
+      onPointerCancel(e);
     }, { capture: true, passive: true });
   } catch (e) {}
 
   try {
     document.addEventListener('click', function (e) {
-      // pointerdown 已经开过窗口就不再重复开，避免一次点击算两次
-      if (Date.now() - lastDown < 1200) return;
-      begin(e.target);
+      onTrustedClick(e);
     }, { capture: true, passive: true });
   } catch (e) {}
 
-  // 播放器起播：这是「点了才加载」的强信号
+  // 播放器起播：只作旁路证据；原 Promise / 返回值与异常不变。
   try {
     var origPlay = HTMLMediaElement.prototype.play;
     if (origPlay) {
       HTMLMediaElement.prototype.play = function () {
+        var s = active;
         try {
-          var s = live();
-          if (s) {
-            var u = this.currentSrc || this.src || '';
-            if (u) hit(s, u, 'play');
-            var isNew = !(s.pre && s.pre.has && s.pre.has(this));
-            s.cand = this;
-            noteOverlay(s, this, scoreOf(this, isNew));
-          }
+          if (s && !s.cancelled && !s.expired) inspectMediaNode(s, this, 'video-play');
         } catch (e) {}
         return origPlay.apply(this, arguments);
       };
     }
   } catch (e) {}
 
-  // 包装 fetch / XHR：只在归因窗口内旁路上报，不改变任何返回值
+  // fetch 包装：保留调用栈与返回值；证据由 Sniffer 请求记录统一补全。
   try {
     var origFetch = window.fetch;
     if (origFetch) {
       window.fetch = function (input) {
+        var u = (typeof input === 'string') ? input : (input && input.url);
+        var ret = origFetch.apply(this, arguments);
         try {
-          var s = live();
-          if (s) {
-            var u = (typeof input === 'string') ? input : (input && input.url);
-            hit(s, u, 'fetch');
+          if (window.__ssFetchRecord) {
+            var rec = window.__ssFetchRecord(ret);
+            if (rec) onRequestRecord(rec);
           }
         } catch (e) {}
-        return origFetch.apply(this, arguments);
+        return ret;
       };
     }
   } catch (e) {}
@@ -747,21 +1565,36 @@ const String kClickSniffJs = r'''
   try {
     var origOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url) {
-      try {
-        var s = live();
-        if (s) hit(s, url, 'xhr');
-      } catch (e) {}
+      this.__ssClickUrl = abs(url);
       return origOpen.apply(this, arguments);
     };
   } catch (e) {}
 
-  // MSE：blob 地址意味着真实地址被 MediaSource 吃掉，只能提示走回扫兜底
+  try {
+    var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+    if (desc && desc.set) {
+      Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: desc.get,
+        set: function (v) {
+          var ret = desc.set.call(this, v);
+          try {
+            var s = active;
+            if (s && !s.cancelled && !s.expired) inspectMediaNode(s, this, 'dom');
+          } catch (e) {}
+          return ret;
+        }
+      });
+    }
+  } catch (e) {}
+
   try {
     var origCreate = URL.createObjectURL;
     if (origCreate) {
       URL.createObjectURL = function (obj) {
         try {
-          var s = live();
+          var s = active;
           if (s && window.MediaSource && obj && obj instanceof window.MediaSource) {
             noteMse(s, 'mediasource');
           }
@@ -771,12 +1604,11 @@ const String kClickSniffJs = r'''
     }
   } catch (e) {}
 
-  // 浮层通常是点击后动态插入的：MutationObserver 负责第一时间抓到
   try {
-    if (window.MutationObserver) {
+    if (window.MutationObserver && document.body) {
       var mo = new MutationObserver(function (records) {
-        var s = live();
-        if (!s) return;
+        var s = active;
+        if (!s || s.cancelled || s.expired) return;
         var budget = 40;
         for (var i = 0; i < records.length && budget > 0; i++) {
           var add = records[i].addedNodes;
@@ -784,43 +1616,56 @@ const String kClickSniffJs = r'''
             var n = add[j];
             if (!n || n.nodeType !== 1) continue;
             budget--;
-            inspectNode(s, n);
+            inspectNode(s, n, '');
           }
         }
       });
       var attach = function () {
         try {
-          if (document.body) {
-            mo.observe(document.body, { childList: true, subtree: true });
-          }
+          if (document.body) mo.observe(document.body, { childList: true, subtree: true });
         } catch (e) {}
       };
       if (document.body) attach();
       else document.addEventListener('DOMContentLoaded', attach);
+      window.__ssClickObserver = mo;
     }
   } catch (e) {}
 
-  // 手动嗅探 / 手动「捕获一次」时补扫
+  try { wrapHistory('pushState', 'push'); } catch (e) {}
+  try { wrapHistory('replaceState', 'replace'); } catch (e) {}
+  try { window.addEventListener('popstate', onPopState); } catch (e) {}
+  try { window.addEventListener('pagehide', onPageHide); } catch (e) {}
+  try {
+    window.addEventListener('beforeunload', function () {
+      var s = active && !active.cancelled ? active : null;
+      if (s) cancelSession(s, 'beforeunload', false);
+    });
+  } catch (e) {}
+
+  window.__ssSnifferHooks.push(onRequestRecord);
+
   window.__ssClickScan = function () {
-    var s = live();
-    if (s) sweep(s);
+    var s = active;
+    if (s && !s.cancelled && !s.expired) sweep(s, false);
   };
 
-  // 重置：清空会话与去重表，用于「重新开始捕获」
   window.__ssClickReset = function () {
-    clearTimers();
-    sessions = [];
+    clearSessionTimers(active);
+    var s = active;
+    if (s && !s.cancelled) cancelSession(s, 'reset', false);
+    active = null;
+    lastCancelled = null;
     seen = {};
     seenCount = 0;
+    pageHidden = false;
+    for (var k in targetMap) delete targetMap[k];
+    targetOrder = [];
+    window.__ssTargetOrder = targetOrder;
   };
-
-  // 离开页面时收掉定时器，避免在已卸载的上下文里空转
-  window.addEventListener('pagehide', clearTimers);
-  window.addEventListener('beforeunload', clearTimers);
 })();
 ''';
 
-/// 清空点击会话与去重表，下一次点击从 1 重新计数。
+/// 清空点击会话与去重表，下一次点击重新计数。
 const String kClickSniffResetJs = r'''
 (function () {
   try { window.__ssClickReset && window.__ssClickReset(); } catch (e) {}
@@ -833,3 +1678,136 @@ const String kClickSniffScanJs = r'''
   try { window.__ssClickScan && window.__ssClickScan(); } catch (e) {}
 })();
 ''';
+
+/// 打开内置播放器前的精确停声脚本。
+///
+/// `window.__ssPauseForTakeover(targetKey)` 先定位本次点击对应的播放器，
+/// 找不到时再兜底主文档与可访问同源 iframe 里的 `<video>` / `<audio>`。
+/// 返回值是 JSON 字符串：`{ok, count, target, fallback}`。
+const String kPauseTakeoverMediaJs = r'''
+(function () {
+  if (typeof window.__ssPauseForTakeover === 'function') return;
+
+  function targetOrigin(u) {
+    try {
+      var x = new URL(String(u), location.href);
+      if (x.origin && x.origin !== 'null') return x.origin;
+      return x.protocol + '//' + x.host;
+    } catch (e) { return ''; }
+  }
+
+  function mediaTag(el) {
+    try {
+      var t = String(el && el.tagName || '').toUpperCase();
+      return t === 'VIDEO' || t === 'AUDIO';
+    } catch (e) { return false; }
+  }
+
+  function collectInRoot(root, depth, out, seenDocs, mediaOnlyKey) {
+    if (!root || depth > 3 || seenDocs.indexOf(root) >= 0) return;
+    seenDocs.push(root);
+    try {
+      var nodes = root.querySelectorAll(mediaOnlyKey);
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        if (mediaTag(node)) {
+          if (out.indexOf(node) < 0) out.push(node);
+        } else if (String(node.tagName || '').toUpperCase() === 'IFRAME') {
+          var src = '';
+          try { src = node.src || node.getAttribute('src') || ''; } catch (e) {}
+          if (src && /^https?:/i.test(src) &&
+              targetOrigin(src) !== targetOrigin(location.href)) continue;
+          var doc = null;
+          try { doc = node.contentDocument; } catch (e) { doc = null; }
+          if (doc) collectInRoot(doc, depth + 1, out, seenDocs, mediaOnlyKey);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function collectAll() {
+    var out = [];
+    collectInRoot(document, 0, out, [], 'video,audio,iframe');
+    return out;
+  }
+
+  function findTarget(targetKey) {
+    var map = window.__ssTargetMap || {};
+    var exact = targetKey ? map[targetKey] : null;
+    if (exact) return exact;
+    var all = [];
+    try {
+      var els = document.querySelectorAll('[__ss-target-key]');
+      for (var i = 0; i < els.length; i++) all.push(els[i]);
+    } catch (e) {}
+    for (var j = 0; j < all.length; j++) {
+      if (targetKey && all[j].__ssTargetKey === targetKey) return all[j];
+    }
+    return null;
+  }
+
+  window.__ssPauseForTakeover = function (targetKey) {
+    var ok = true;
+    var count = 0;
+    var exactTarget = findTarget(targetKey);
+    var targetFound = false;
+    var fallback = false;
+    function pauseOne(el) {
+      if (!mediaTag(el)) return;
+      count++;
+      try {
+        el.pause();
+        el.muted = true;
+        if (el.paused === false) ok = false;
+      } catch (e) {
+        ok = false;
+      }
+    }
+
+    if (exactTarget) {
+      var exactList = [];
+      if (mediaTag(exactTarget)) {
+        exactList.push(exactTarget);
+      } else {
+        try {
+          var inside = exactTarget.querySelectorAll('video,audio');
+          for (var i = 0; i < inside.length; i++) exactList.push(inside[i]);
+        } catch (e) {}
+      }
+      if (exactList.length) {
+        targetFound = true;
+        for (var j = 0; j < exactList.length; j++) pauseOne(exactList[j]);
+        return JSON.stringify({
+          ok: ok,
+          count: count,
+          target: targetFound,
+          fallback: false
+        });
+      }
+    }
+
+    fallback = true;
+    var all = collectAll();
+    for (var k = 0; k < all.length; k++) pauseOne(all[k]);
+    return JSON.stringify({
+      ok: ok,
+      count: count,
+      target: targetFound,
+      fallback: fallback
+    });
+  };
+})();
+''';
+
+/// 生成可直接 `runJavaScript` 的停声调用；会幂等补注入停声函数。
+String takeoverPauseInvokeJs(String targetKey) {
+  final key = jsonEncode(targetKey);
+  return '$kPauseTakeoverMediaJs\n'
+      '(function () {\n'
+      '  try {\n'
+      '    return window.__ssPauseForTakeover($key);\n'
+      '  } catch (e) {\n'
+      '    return JSON.stringify({ok:false,count:0,target:false,fallback:false,error:String(e)});\n'
+      '  }\n'
+      '})()';
+}

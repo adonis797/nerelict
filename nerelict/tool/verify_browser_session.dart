@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:nerelict/models/media_format_hint.dart';
 import 'package:nerelict/services/click_sniff.dart';
 import 'package:nerelict/services/session_policy.dart';
 import 'package:nerelict/services/sniff_store.dart';
@@ -172,6 +173,39 @@ void main() {
       '过长标题被截断');
   check(attachmentFileName('https://site.test/a.doc').endsWith('.doc'),
       '没有标题也能落成带后缀的文件名');
+
+  stdout.writeln('=== 11. 未知格式保留但不可播放 ===');
+  final unknownCandidate = SniffStore();
+  check(
+    unknownCandidate.acceptRaw(
+      '{"t":"candidate","url":"https://cdn.test/noext",'
+      '"kind":"playlist","formatHint":"unknown","from":"fetch",'
+      '"page":"https://site.test/watch","title":""}',
+    ),
+    '显式 unknown 候选仍进入列表',
+  );
+  check(unknownCandidate.count == 1, 'unknown 候选不会被提前丢弃');
+  check(
+    unknownCandidate.items.single.formatHint == MediaFormatHint.unknown,
+    'unknown 格式提示原样保留',
+  );
+  check(!unknownCandidate.items.single.isPlayable, 'unknown 条目标记为不可播放');
+  check(unknownCandidate.items.single.kindLabel == '未知', 'unknown 展示为“未知”');
+  final unknownRequest = SniffStore();
+  check(
+    unknownRequest.acceptRaw(
+      '{"t":"request","requestUrl":"https://cdn.test/opaque",'
+      '"effectiveUrl":"https://cdn.test/opaque","kind":"playlist",'
+      '"manifest":true,"manifestKind":"binary","from":"fetch",'
+      '"page":"https://site.test/watch","title":""}',
+    ),
+    '未知 manifestKind 请求仍进入列表',
+  );
+  check(
+    unknownRequest.items.single.formatHint == MediaFormatHint.unknown &&
+        !unknownRequest.items.single.isPlayable,
+    '未知清单不会被猜成 HLS 或可播放资源',
+  );
 
   stdout.writeln('');
   if (_fail == 0) {

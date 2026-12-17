@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/media_format_hint.dart';
 import 'header_policy.dart';
 
 /// 一条播放进度记忆（断点续播 / 下载页「继续观看」入口的数据源）。
@@ -17,6 +18,7 @@ class PlaybackRecord {
     required this.local,
     this.referer,
     this.customHeaders = const <String, String>{},
+    this.formatHint,
   });
 
   final String key;
@@ -29,10 +31,17 @@ class PlaybackRecord {
   final bool local;
   final String? referer;
   final Map<String, String> customHeaders;
+  final MediaFormatHint? formatHint;
 
   bool get resumable =>
-      positionMs > 3000 &&
-      (durationMs <= 0 || positionMs < durationMs * 0.95);
+      positionMs > 3000 && (durationMs <= 0 || positionMs < durationMs * 0.95);
+
+  /// 自动采集的鉴权头只服务当前播放请求，进度记录只保留用户手动入口的头。
+  static Map<String, String> headersForStorage({
+    required Map<String, String> headers,
+    required bool ephemeral,
+  }) =>
+      ephemeral ? const <String, String>{} : HeaderPolicy.sanitize(headers);
 
   String get progressText {
     String two(int n) => n.toString().padLeft(2, '0');
@@ -54,11 +63,14 @@ class PlaybackRecord {
         if (referer != null) 'referer': referer,
         if (customHeaders.isNotEmpty)
           'customHeaders': HeaderPolicy.sanitize(customHeaders),
+        if (formatHint != null) 'formatHint': formatHint!.wireName,
       };
 
   static PlaybackRecord? fromJson(dynamic raw) {
     try {
       final m = Map<String, dynamic>.from(raw as Map);
+      final rawHint =
+          m.containsKey('formatHint') ? m['formatHint'] : m['format'];
       return PlaybackRecord(
         key: m['key'] as String? ?? '',
         url: m['url'] as String? ?? '',
@@ -70,6 +82,7 @@ class PlaybackRecord {
         local: m['local'] as bool? ?? false,
         referer: m['referer'] as String?,
         customHeaders: _decodeHeaders(m['customHeaders']),
+        formatHint: MediaFormatHint.fromWire(rawHint),
       );
     } catch (_) {
       return null;
@@ -210,6 +223,7 @@ class PlaybackMemory {
             local: legacy.local,
             referer: legacy.referer,
             customHeaders: legacy.customHeaders,
+            formatHint: legacy.formatHint,
           );
         } else {
           items.removeAt(legacyIndex);

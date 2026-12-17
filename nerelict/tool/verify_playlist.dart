@@ -5,6 +5,7 @@
 // 单点一条之后队列有没有被清掉。这里逐条钉住。
 import 'dart:io';
 
+import 'package:nerelict/models/media_format_hint.dart';
 import 'package:nerelict/services/playlist.dart';
 
 int passed = 0;
@@ -86,6 +87,18 @@ void main() {
   check(!q6.seekTo(0) && q6.next() == null && q6.prev() == null,
       '空队列上的 seek / next / prev 都返回安全值');
   check(!q6.add(const PlaylistItem(url: '')), '空地址不会被加进队列');
+
+  stdout.writeln('=== 8. 格式提示与临时头随队列透传 ===');
+  final hinted = PlaylistItem(
+    url: 'https://cdn.test/noext',
+    formatHint: MediaFormatHint.hls,
+    headers: const <String, String>{'X-Token': 'temp'},
+    ephemeralHeaders: true,
+  );
+  final q7 = Playlist()..replaceAll(<PlaylistItem>[hinted]);
+  check(q7.current?.formatHint == MediaFormatHint.hls,
+      '无后缀队列项保留显式 HLS 提示');
+  check(q7.current?.ephemeralHeaders == true, '队列项保留自动头临时标记');
 
   stdout.writeln('');
   if (failures.isEmpty) {
