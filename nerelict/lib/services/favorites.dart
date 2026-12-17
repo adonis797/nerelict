@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/media_format_hint.dart';
 import 'header_policy.dart';
 
 /// 播放器内「收藏」的一条记录。
@@ -13,6 +14,7 @@ class FavoriteItem {
     required this.local,
     this.referer,
     this.headers = const <String, String>{},
+    this.formatHint,
   });
 
   final String url;
@@ -24,6 +26,7 @@ class FavoriteItem {
   /// 收藏时该地址带的鉴权头。token 通常几小时就过期，过期后重播仍会失败，
   /// 但没过期时能省掉一次「重新嗅探」，所以跟着收藏一起存。
   final Map<String, String> headers;
+  final MediaFormatHint? formatHint;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'url': url,
@@ -32,6 +35,7 @@ class FavoriteItem {
         'local': local,
         if (referer != null) 'referer': referer,
         if (headers.isNotEmpty) 'headers': headers,
+        if (formatHint != null) 'formatHint': formatHint!.wireName,
       };
 
   static FavoriteItem? fromJson(dynamic raw) {
@@ -53,6 +57,7 @@ class FavoriteItem {
         local: m['local'] as bool? ?? false,
         referer: m['referer'] as String?,
         headers: HeaderPolicy.sanitize(headers),
+        formatHint: MediaFormatHint.fromWire(m['formatHint']),
       );
     } catch (_) {
       return null;
@@ -130,6 +135,7 @@ class FavoritesStore {
           local: items[i].local,
           referer: items[i].referer,
           headers: items[i].headers,
+          formatHint: items[i].formatHint,
         );
         changed = true;
       }

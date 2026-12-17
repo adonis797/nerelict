@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.7+68'), 'pubspec 基础版本为 0.9.7 / code 68');
+  check(pubspec.contains('version: 0.9.9+70'), 'pubspec 基础版本为 0.9.9 / code 70');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.7'"), '设置页版本为 0.9.7');
+  check(settingsFile.contains("appVersion = '0.9.9'"), '设置页版本为 0.9.9');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 67;
+  const int publishedVersionCode = 69;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.7', '当前展示版本为 0.9.7');
+  check(semver == '0.9.9', '当前展示版本为 0.9.9');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -753,8 +753,10 @@ void main() {
       '遮挡层 / 附件 / target=_blank 三处接管才阻止默认行为');
   check(
       clickJsText.contains('MutationObserver') &&
-          clickJsText.contains('ATTR_MS = 8000'),
-      '点击后新插入的播放器在 8 秒归因窗口内被抓到');
+          clickJsText.contains('ATTR_MS = 16000') &&
+          clickJsText.contains('7200') &&
+          clickJsText.contains('13200'),
+      '点击后新插入的播放器在 16 秒归因窗口内被抓到（慢起播兜底）');
   check(
       clickJsText.contains('OVERLAY_MIN = 50') &&
           clickModelText.contains('kOverlayThreshold = 50'),
@@ -804,9 +806,9 @@ void main() {
       '嗅探列表使用统一排序（在每窗口的 SniffStore 里）');
 
   check(
-      read('lib/ui/sniff_sheet.dart').contains('AdFilter') ||
-          browserText.contains('AdFilter.isAdUrl'),
-      '自动接管跳过广告媒体并提示一次');
+      read('lib/services/takeover_arbiter.dart').contains('AdFilter.isAdUrl') &&
+          browserText.contains('_onTakeoverUnresolved'),
+      '自动接管跳过广告媒体，不确定时保留列表并提示');
   check(
       browserText.contains('_handleAdNavigation') &&
           browserText.contains('goBack()'),
@@ -1953,8 +1955,11 @@ void main() {
       windowsUi.contains('_showSniffSheet') &&
           windowsUi.contains('showSniffedSheet'),
       '标签页用完整的嗅探面板（不再能力残缺）');
-  check(windowsUi.contains('_openPlayer(event.url, event.title)'),
-      '多窗口里点视频直接浮层播放');
+  check(
+      windowsUi.contains('onOpenPlayer: _onTakeoverOpen') &&
+          windowsUi.contains('void _onTakeoverOpen(OpenPlayerEffect effect)') &&
+          windowsUi.contains('ephemeralHeaders: decision.ephemeralHeaders'),
+      '多窗口按仲裁落定结果打开播放器并透传完整身份');
   check(
       !windowsUi.contains('_EdgeSwipeArea') &&
           !windowsUi.contains('onEdgeSwitch'),
@@ -1965,7 +1970,11 @@ void main() {
       !windowsUi.contains('_switchWindow') &&
           !windowsUi.contains('onLongPress: () =>'),
       '长按切上一个已随底栏删除（切换走标签数按钮）');
-  check(windowsUi.contains('_store.resetPage()'), '换页只清本窗口的资源');
+  check(
+      windowsUi.contains('_session.beginDocument(url)') &&
+          read('lib/services/browser_session.dart')
+              .contains('store.resetPage();'),
+      '换页通过会话推进代次，只清本窗口的资源');
 
   check(
       clickJs.contains("post({ t: 'blank'") &&
@@ -2562,7 +2571,7 @@ void main() {
       '切换器不再是页面内状态（0.8.4 改成独立路由）');
   check(
       !tabs078.contains('PageBack.closeGrid') &&
-          tabs078.contains('Navigator.of(context).push(_gridRoute())') &&
+          tabs078.contains('_pushCovered<void>(_gridRoute())') &&
           !tabs078.contains('widget.onExit'),
       '切换器是独立路由：返回由 Navigator pop，不进判定表');
   // 0.9.2：新建后不再收起切换器，直接转发 `_newWindow`
@@ -3030,7 +3039,7 @@ void main() {
   // 总览：先开再截图
   final openGrid082 = bodyOf(tabs082, 'Future<void> _openGrid()', 900);
   final capIdx082 = openGrid082.indexOf('unawaited(_captureThumbnail(id))');
-  final pushIdx082 = openGrid082.indexOf('push(_gridRoute())');
+  final pushIdx082 = openGrid082.indexOf('_pushCovered<void>(_gridRoute())');
   check(capIdx082 > 0 && pushIdx082 > 0, '截图与 push 都在 _openGrid 里');
   check(!openGrid082.contains('await _captureThumbnail'),
       '截图不 await，不挡着打开切换器（重页面上不再像没反应）');
@@ -3175,7 +3184,7 @@ void main() {
           gridRoute084.contains('ScaleTransition('),
       '转场是淡入 + 轻微缩放，不再硬切');
   final open084 = bodyOf(tabs084, 'Future<void> _openGrid()', 900);
-  check(open084.contains('Navigator.of(context).push(_gridRoute())'),
+  check(open084.contains('_pushCovered<void>(_gridRoute())'),
       '_openGrid 真的 push 了切换器路由');
   check(open084.contains('if (!mounted || _gridOpen) return;'),
       '重复点按钮不会叠出两条切换器路由');
@@ -3287,21 +3296,28 @@ void main() {
   check(!app086.contains('void notifySniffUpdated'),
       'notifySniffUpdated 已删除（没有调用点，接上会把每条嗅探变成整树重建）');
 
-  // 播放器抑制按地址
-  check(app086.contains('String? playerClosedUrl;'), 'AppState 记下「关掉的是哪个视频」');
+  // 0.9.9：删除按 URL / 10 秒屏蔽的旧状态，改由仲裁器一次性消费。
+  check(
+      !app086.contains('playerClosedUrl') && !app086.contains('playerClosedAt'),
+      '不再保留按 URL 与 10 秒窗口抑制自动接管的旧状态');
   final closeP086 = bodyOf(app086, 'void closePlayer()', 700);
-  check(closeP086.contains('playerClosedUrl = _player?.url;'),
-      'closePlayer 同时记地址与时间');
+  check(
+      !closeP086.contains('playerClosedUrl') &&
+          closeP086.contains('_playlist.clear()'),
+      '关闭播放器只收状态与队列，不留下抑制下一次点击的残影');
   final reset086 = bodyOf(app086, 'void _resetPageData(', 500);
   check(
-      reset086.contains('playerClosedUrl = null;') &&
-          reset086.contains('playerClosedAt = null;'),
-      '换页时地址与时间一起清');
-  final msg086 =
-      bodyOf(tabs086, 'Future<void> _onPlayerMessage(String raw)', 900);
-  final urlIdx = msg086.indexOf("url = (data['url']");
-  final guardIdx = msg086.indexOf('url == _app.playerClosedUrl');
-  check(urlIdx > 0 && guardIdx > urlIdx, '先解析出地址，再按「同址」判断抑制（不会误伤别的视频）');
+      !reset086.contains('playerClosedUrl') &&
+          !reset086.contains('playerClosedAt'),
+      '换页也不再清理由 URL 屏蔽留下的状态');
+  final openTakeover086 =
+      bodyOf(tabs086, 'void _onTakeoverOpen(OpenPlayerEffect effect)', 1200);
+  check(
+      !tabs086.contains('void _onPlayerMessage') &&
+          !tabs086.contains('_openPlayer(event.url') &&
+          openTakeover086.contains('decision.ephemeralHeaders') &&
+          openTakeover086.contains('_app.openPlayer('),
+      '只有仲裁落定并停声成功后才打开，旧消息与命中不再直开');
 
   // 探针表上限
   check(
@@ -3459,7 +3475,9 @@ void main() {
       '聚焦地址栏自动全选（不再把新地址拼在原地址后面）');
   check(tabs090.contains('_urlFocus.hasFocus ? p.accent : p.border'),
       '聚焦态描边换成强调色');
-  check(tabs090.contains('if (!isErrorPage) await _recordHistory(url, title);'),
+  check(
+      tabs090.contains('if (!isErrorPage) {') &&
+          tabs090.contains('_recordHistory(url, title);'),
       '失败页不写浏览历史');
 
   // P1：本地地址不再被强升 HTTPS
@@ -3658,10 +3676,8 @@ void main() {
       'UI 需要的三个状态位齐全');
   final openP093 = bodyOf(app093, 'void openPlayer({', 1500);
   check(openP093.contains('_playlist.clear()'), '单点一条播放会清空队列');
-  check(
-      app093.contains('_playlist.clear();') &&
-          app093.contains('playerClosedUrl = _player?.url;'),
-      '关闭播放器同样清队列');
+  final closeP093 = bodyOf(app093, 'void closePlayer()', 700);
+  check(closeP093.contains('_playlist.clear()'), '关闭播放器同样清队列');
 
   // 播放器：自动连播 + 控制条
   final onValue093 = bodyOf(page093, 'void _onValue()', 2000);
@@ -3863,9 +3879,14 @@ void main() {
       '渐进式代理保留 HEAD / Range 响应头');
   check(
       player097.contains('_source.kind == MediaKind.progressive') &&
-          player097.contains('customHeaders: _source.customHeaders') &&
+          player097.contains('PlaybackRecord.headersForStorage(') &&
+          player097.contains('ephemeral: _source.ephemeralHeaders') &&
+          memory097.contains('headersForStorage('),
+      'MP4 走代理，自动采集的鉴权头只用于本次播放、不写入续播记录');
+  check(
+      player097.contains('customHeaders: PlaybackRecord.headersForStorage(') &&
           player097.contains('legacyMemoryKey'),
-      'MP4 走代理，续播保存鉴权头并兼容旧键');
+      '手动入口续播仍保存鉴权头并兼容旧键');
   check(
       memory097.contains('migrateLegacy(') &&
           read('lib/services/media_source.dart')
@@ -3884,9 +3905,94 @@ void main() {
           projectFile('test/playback_memory_test.dart').existsSync(),
       '提供加载、下载恢复与续播数据层行为测试');
   check(
-      read('README.md').contains('v0.9.7') &&
-          read('README.md').contains('逐跳'),
+      read('README.md').contains('v0.9.7') && read('README.md').contains('逐跳'),
       'README 版本历史写清 0.9.7 更新要点');
+
+  stdout.writeln('=== 70. 0.9.8 播放代理原生回源 ===');
+  final proxy098 = read('lib/services/streaming_proxy.dart');
+  final native098 = read('lib/services/native_http.dart');
+  final player098 = read('lib/ui/player_page.dart');
+  final activity098 =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
+  final test098 = read('test/streaming_proxy_test.dart');
+
+  check(proxy098.contains('NativeFetcher? nativeFetcher'), '播放代理暴露原生回源注入点');
+  check(
+      proxy098.contains('_nativeOpen(') &&
+          proxy098.contains('_openUpstreamDartIo(') &&
+          proxy098.contains('if (native != null) return native'),
+      '回源优先原生栈，返回 null 时回退 dart:io');
+  check(
+      proxy098.contains('_DartIoUpstreamResponse') &&
+          proxy098.contains('_NativeUpstreamResponse') &&
+          proxy098.contains('abstract class _NativeResponse'),
+      '两种回源栈统一成同一读接口');
+  check(native098.contains('fetchStream'), '原生 HTTP 提供流式回源');
+  check(native098.contains('EventChannel(\'com.nerelict/nativehttp_stream\')'),
+      '流式响应经 EventChannel 边读边发');
+  check(
+      activity098.contains('"startStream" ->') &&
+          activity098.contains('"cancelStream" ->'),
+      'Kotlin 侧实现流式启动与单请求取消');
+  check(
+      activity098.contains('streamNativeHttp(') &&
+          activity098.contains('NATIVE_HTTP_STREAM_CHANNEL'),
+      'Kotlin 侧经多路复用 EventChannel 流式读体');
+  check(
+      player098.contains(
+          'StreamingProxy.instance.nativeFetcher = NativeHttp.fetchStream'),
+      '真机播放页把原生回源接进代理');
+  check(
+      test098.contains('原生回源可用时走原生栈') &&
+          test098.contains('原生回源返回 null 时回退 dart:io'),
+      '集成测试覆盖原生命中与 dart:io 回退两条路径');
+  check(
+      read('README.md').contains('v0.9.8') &&
+          read('README.md').contains('客户端栈指纹'),
+      'README 版本历史写清 0.9.8 原生回源要点');
+
+  stdout.writeln('=== 71. 0.9.9 点击接管先判主视频 ===');
+  final hint099 = read('lib/models/media_format_hint.dart');
+  final arbiter099 = read('lib/services/takeover_arbiter.dart');
+  final session099 = read('lib/services/browser_session.dart');
+  final clickJs099 = read('lib/services/click_sniff_js.dart');
+  final store099 = read('lib/services/sniff_store.dart');
+  check(hint099.contains('enum MediaFormatHint') &&
+      hint099.contains('unknown'),
+      '格式提示枚举独立于 Flutter，含 unknown 禁止再靠后缀猜');
+  check(arbiter099.contains('class TakeoverArbiter') &&
+      arbiter099.contains('pressLimit') &&
+      arbiter099.contains('moveLimitPx') &&
+      arbiter099.contains('observationWindow') &&
+      arbiter099.contains('clickDeadline') &&
+      arbiter099.contains('stopSoundDeadline'),
+      '纯 Dart 仲裁器持有确认、观察窗、deadline 与停声时限');
+  check(arbiter099.contains('Duration(milliseconds: 700)') &&
+      arbiter099.contains('Duration(milliseconds: 12') &&
+      arbiter099.contains('Duration(milliseconds: 500)') &&
+      arbiter099.contains('Duration(seconds: 16)') &&
+      arbiter099.contains('Duration(milliseconds: 300)'),
+      '700ms / 12px / 500ms / 16s / 300ms 边界与规格一致');
+  check(arbiter099.contains('AdFilter.isAdUrl'),
+      '仲裁器跳过广告媒体，不确定时保留列表');
+  check(session099.contains('TakeoverArbiter(') &&
+      session099.contains('_stopSound'),
+      '会话只归 BrowserSession：独占仲裁器并执行停声');
+  check(clickJs099.contains('isTrusted') &&
+      clickJs099.contains('pointerdown') &&
+      clickJs099.contains('pointerup'),
+      '点击脚本按下建暂定会话，可信 click 才确认');
+  check(store099.contains('headerOrigin') && store099.contains('_sameOrigin'),
+      '鉴权头按来源绑定，跨源候选与重定向剥离');
+  check(read('lib/services/playback_memory.dart').contains('formatHint') &&
+      read('lib/services/playback_memory.dart').contains('fromWire'),
+      '续播记录带显式格式提示，旧数据回退兼容');
+  check(read('lib/state/settings_state.dart').contains('auto_takeover') &&
+      read('lib/state/settings_state.dart').contains('click_capture'),
+      '自动接管与点击捕获双开关仍在设置里');
+  check(read('README.md').contains('v0.9.9') &&
+      read('README.md').contains('主视频'),
+      'README 版本历史写清 0.9.9 点击接管要点');
 
   stdout.writeln();
   if (failures.isEmpty) {

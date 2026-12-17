@@ -3,23 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/media_format_hint.dart';
 import 'hls_parser.dart';
 import 'header_policy.dart';
 import 'playback_identity.dart';
 import 'user_agent.dart';
-
-/// 播放器能交给系统解码器直接播放的封装格式。
-/// 覆盖范围按 ExoPlayer 常见能力扩展：常见容器、音视频单轨、老式封装都算在内，
-/// 具体能否解码仍由设备的硬件/软件解码器决定。
-const List<String> _progressiveExtensions = <String>[
-  // 视频容器
-  '.mp4', '.m4v', '.mov', '.webm', '.mkv', '.ts', '.flv', '.avi',
-  '.3gp', '.3g2', '.m2ts', '.mts', '.m2v', '.mpg', '.mpeg', '.vob',
-  '.ogv', '.wmv', '.asf', '.rm', '.rmvb', '.f4v', '.m4s',
-  // 音频
-  '.m4a', '.mp3', '.aac', '.flac', '.wav', '.ogg', '.oga', '.opus',
-  '.amr', '.ape', '.mka', '.wma',
-];
 
 /// 播放器支持的媒体封装类型。
 enum MediaKind { hls, dash, progressive, unknown }
@@ -47,7 +35,9 @@ class MediaSource {
     required this.local,
     required this.kind,
     required this.unsupportedReason,
+    this.formatHint,
     this.customHeaders = const <String, String>{},
+    this.ephemeralHeaders = false,
   });
 
   /// 原始地址。本地文件可能是纯路径而非合法 URI，播放与截图都用它。
@@ -60,9 +50,15 @@ class MediaSource {
   final MediaKind kind;
   final String? unsupportedReason;
 
+  /// 自动嗅探 / 请求里保留的显式格式；旧数据没有提示时才回退后缀。
+  final MediaFormatHint? formatHint;
+
   /// 页面侧带来的鉴权头（已过 HeaderPolicy 白名单）。
   /// 直连时交给 ExoPlayer，走代理时由代理回源注入。
   final Map<String, String> customHeaders;
+
+  /// 自动采集的头只用于本次内存请求，保存续播进度时必须丢弃。
+  final bool ephemeralHeaders;
 
   String get url => uri.toString();
   bool get supported => unsupportedReason == null;
@@ -70,8 +66,7 @@ class MediaSource {
   /// 传给 ExoPlayer 的请求头。带签名参数的站点常校验 Referer / UA。
   Map<String, String> get headers => <String, String>{
         'User-Agent': userAgent,
-        if (referer != null && referer!.startsWith('http'))
-          'Referer': referer!,
+        if (referer != null && referer!.startsWith('http')) 'Referer': referer!,
         ...customHeaders,
       };
 
@@ -113,6 +108,8 @@ class MediaSource {
     String? referer,
     bool local = false,
     Map<String, String> headers = const <String, String>{},
+    MediaFormatHint? formatHint,
+    bool ephemeralHeaders = false,
   }) {
     final raw = url.trim();
     final uri = Uri.tryParse(raw);
@@ -125,7 +122,9 @@ class MediaSource {
         local: local,
         kind: MediaKind.unknown,
         unsupportedReason: '地址格式不正确',
+        formatHint: formatHint,
         customHeaders: HeaderPolicy.sanitize(headers),
+        ephemeralHeaders: ephemeralHeaders,
       );
     }
 
@@ -137,29 +136,40 @@ class MediaSource {
       reason = '仅支持 http/https 或本地文件';
     }
 
-    final path = uri.path.toLowerCase();
-    MediaKind kind = MediaKind.unknown;
-    if (path.endsWith('.m3u8') || path.contains('.m3u8?') || path.endsWith('.m3u')) {
-      kind = MediaKind.hls;
-    } else if (path.endsWith('.mpd') || path.contains('.mpd?')) {
-      kind = MediaKind.dash;
-    } else if (_progressiveExtensions.any(path.endsWith)) {
-      kind = MediaKind.progressive;
+    final inferred = formatHint ?? MediaFormatHint.inferFromUrl(raw);
+    final MediaKind kind;
+    final MediaFormatHint? effectiveHint;
+    if (inferred != null) {
+      effectiveHint = inferred;
+      kind = switch (inferred) {
+        MediaFormatHint.hls => MediaKind.hls,
+        MediaFormatHint.dash => MediaKind.dash,
+        MediaFormatHint.progressive => MediaKind.progressive,
+        MediaFormatHint.unknown => MediaKind.unknown,
+      };
     } else if (local) {
+      effectiveHint = MediaFormatHint.progressive;
       kind = MediaKind.progressive;
     } else if (referer != null && referer.contains('.m3u8')) {
+      effectiveHint = MediaFormatHint.hls;
       kind = MediaKind.hls;
+    } else {
+      effectiveHint = null;
+      kind = MediaKind.unknown;
     }
 
     return MediaSource(
       raw: raw,
       uri: uri,
       title: title,
-      referer: (referer == null || referer.trim().isEmpty) ? null : referer.trim(),
+      referer:
+          (referer == null || referer.trim().isEmpty) ? null : referer.trim(),
       local: local,
       kind: kind,
       unsupportedReason: reason,
+      formatHint: effectiveHint,
       customHeaders: HeaderPolicy.sanitize(headers),
+      ephemeralHeaders: ephemeralHeaders,
     );
   }
 }
@@ -184,7 +194,8 @@ class MediaProbe {
 /// 读取 m3u8 文本，识别 master 变体与 DRM 标记。
 /// 失败时返回空探测结果，播放器继续按原地址交给系统解码器。
 /// 结果短暂缓存，重复打开同一视频不再重复请求。
-Future<MediaProbe> probePlaylist(MediaSource source, {bool refresh = false}) async {
+Future<MediaProbe> probePlaylist(MediaSource source,
+    {bool refresh = false}) async {
   if (source.local || source.kind != MediaKind.hls || !source.supported) {
     return const MediaProbe(isMaster: false, hasDrm: false);
   }

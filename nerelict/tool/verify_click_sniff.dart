@@ -251,7 +251,9 @@ void main() {
   check(kClickSniffJs.contains('MutationObserver'), '用 MutationObserver 抓动态插入');
   check(kClickSniffJs.contains("getEntriesByType('resource')"),
       '用 performance 条目兜住 Worker / 早发请求');
-  check(kClickSniffJs.contains('ATTR_MS = 8000'), '归因窗口 8 秒');
+  check(kClickSniffJs.contains('ATTR_MS = 16000'), '归因窗口 16 秒');
+  check(kClickSniffJs.contains('7200') && kClickSniffJs.contains('13200'),
+      '慢起播补扫到 15 秒');
   check(kClickSniffJs.contains('OVERLAY_MIN = 50'), '脚本阈值 50');
   check(kOverlayThreshold == 50, 'Dart 阈值与脚本一致');
   check(kClickSniffJs.contains('MediaSource'), '识别 MSE / blob 播放');

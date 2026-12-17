@@ -1,3 +1,4 @@
+import '../models/media_format_hint.dart';
 import '../models/sniffed_media.dart';
 import 'ad_filter.dart';
 
@@ -43,19 +44,38 @@ class ResourceAggregator {
     required String title,
     String? parent,
     Map<String, String>? headers,
+    String? headerUrl,
+    int? requestId,
+    MediaFormatHint? formatHint,
     ClickAttribution? attribution,
   }) {
     if (!url.startsWith('http')) return const SniffAcceptResult.ignored();
     final result = kind == 'segment'
         ? _acceptSegment(url, page, source, title, parent)
-        : _acceptPlaylist(url, page, source, title);
+        : _acceptMedia(
+            url,
+            page,
+            source,
+            title,
+            kind: kind == 'progressive'
+                ? MediaKind.progressive
+                : MediaKind.playlist,
+            formatHint: formatHint,
+          );
 
     final item = result.item;
     if (item == null) return result;
     var changed = result.changed;
     // 后到的鉴权头补进已存在的资源项：首屏播放器常常先被 performance
     // 扫描发现（只有地址），之后才被 fetch/XHR 命中（带 Authorization）
-    if (item.mergeHeaders(headers)) changed = true;
+    if (item.mergeHeaders(
+      headers,
+      url: headerUrl ?? url,
+      requestId: requestId,
+    )) {
+      changed = true;
+    }
+    if (item.noteFormatHint(formatHint)) changed = true;
     // 广告标记与归因互不影响：广告照样记进列表（可手动查看），
     // 只是不参与自动接管、默认折叠在「疑似广告」里
     final verdict = AdFilter.inspect(url);
@@ -66,12 +86,14 @@ class ResourceAggregator {
     return SniffAcceptResult(changed, item);
   }
 
-  SniffAcceptResult _acceptPlaylist(
+  SniffAcceptResult _acceptMedia(
     String url,
     String page,
     String source,
-    String title,
-  ) {
+    String title, {
+    required MediaKind kind,
+    MediaFormatHint? formatHint,
+  }) {
     final key = canonicalMediaKey(url);
     for (final item in _items) {
       if (item.canonicalKey == key) {
@@ -85,7 +107,7 @@ class ResourceAggregator {
     SniffedMedia? orphanGroup;
     for (final item in _items) {
       if (item.groupKey != group) continue;
-      if (item.kind == MediaKind.playlist && _sameVideo(item.url, url)) {
+      if (item.kind == kind && _sameVideo(item.url, url)) {
         sibling ??= item;
       } else if (item.kind == MediaKind.segmentGroup) {
         orphanGroup ??= item;
@@ -102,7 +124,8 @@ class ResourceAggregator {
       pageUrl: page,
       source: source,
       pageTitle: title,
-      kind: MediaKind.playlist,
+      kind: kind,
+      formatHint: formatHint,
       canonicalKey: key,
       groupKey: group,
       segments: orphanGroup?.segmentUrls,
@@ -126,7 +149,7 @@ class ResourceAggregator {
     if (parent != null && parent.isNotEmpty) {
       final parentKey = canonicalMediaKey(parent);
       for (final item in _items) {
-        if (item.kind == MediaKind.playlist &&
+        if (item.kind != MediaKind.segmentGroup &&
             item.canonicalKey == parentKey) {
           target = item;
           break;
@@ -135,7 +158,7 @@ class ResourceAggregator {
     }
     for (final item in _items) {
       if (target != null) break;
-      if (item.groupKey == group && item.kind == MediaKind.playlist) {
+      if (item.groupKey == group && item.kind != MediaKind.segmentGroup) {
         target = item;
       }
     }

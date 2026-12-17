@@ -71,7 +71,7 @@ void downloadFromMedia(
 /// 底部横幅已移除，这里展示全部聚合结果；面板默认占 82% 并上拖到 95%，
 /// 点条目可查看完整地址，播放/下载入口保持原样。
 /// [onOpenPage] 用于打开跨域 iframe 播放器地址，继续在那一页里嗅探。
-void showSniffedSheet(
+Future<void> showSniffedSheet(
   BuildContext pageContext,
   AppState state,
   SniffStore store,
@@ -88,7 +88,7 @@ void showSniffedSheet(
   final hasPlayer = state.player != null;
   if (hasPlayer) state.setPlayerMode(PlayerMode.mini);
 
-  showModalBottomSheet<void>(
+  return showModalBottomSheet<void>(
     context: pageContext,
     backgroundColor: p.surface,
     showDragHandle: false,
@@ -310,8 +310,8 @@ class SniffSheetState extends State<SniffSheet> {
                                                 strokeWidth: 2),
                                           )
                                         : const Icon(Icons.refresh, size: 16),
-                                    label: Text(
-                                        _resniffing ? '正在重新嗅探' : '重新嗅探'),
+                                    label:
+                                        Text(_resniffing ? '正在重新嗅探' : '重新嗅探'),
                                   ),
                                 ],
                               ),

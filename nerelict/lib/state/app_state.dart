@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/download_task.dart';
+import '../models/media_format_hint.dart';
 import '../models/player_request.dart' show PlayerMode, PlayerRequest;
 import '../models/sniffed_media.dart';
 import '../services/app_log.dart';
@@ -673,6 +674,7 @@ class AppState extends ChangeNotifier {
           local: true,
           referer: record.referer,
           customHeaders: record.customHeaders,
+          formatHint: record.formatHint,
         ));
       }
     }
@@ -696,8 +698,6 @@ class AppState extends ChangeNotifier {
       // 正在播放的文件已被改名/删除，关闭浮层避免指向失效地址
       _player = null;
       _playerMode = PlayerMode.panel;
-      playerClosedUrl = current.url;
-      playerClosedAt = DateTime.now();
     }
   }
 
@@ -750,15 +750,6 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 上次关闭浮层的时间，避免返回网页后被同一个视频反复接管
-  DateTime? playerClosedAt;
-
-  /// 上次关闭浮层时那个视频的地址（0.8.6）。
-  ///
-  /// 只靠时间戳会把「同一个视频」误做成「任何视频」：关掉播放器后 10 秒内
-  /// 点列表里另一个视频也不会接管。抑制必须同时比对地址。
-  String? playerClosedUrl;
-
   /// 播放列表（0.9.3）：只存本次会话的临时队列，不落盘。
   final Playlist _playlist = Playlist();
   Playlist get playlist => _playlist;
@@ -787,6 +778,8 @@ class AppState extends ChangeNotifier {
         title: item.title,
         referer: item.referer,
         headers: item.headers,
+        formatHint: item.formatHint,
+        ephemeralHeaders: item.ephemeralHeaders,
       );
 
   /// 用一批条目开一个播放列表，从 [startAt] 开始放（0.9.3）。
@@ -822,6 +815,8 @@ class AppState extends ChangeNotifier {
     String? referer,
     bool local = false,
     Map<String, String> headers = const <String, String>{},
+    MediaFormatHint? formatHint,
+    bool ephemeralHeaders = false,
   }) {
     // 单点一条就把队列丢掉：留着它会让人以为「下一集」还能用，
     // 而用户此刻的意图明显只是看这一条。
@@ -832,6 +827,8 @@ class AppState extends ChangeNotifier {
       referer: referer,
       local: local,
       headers: headers,
+      formatHint: formatHint,
+      ephemeralHeaders: ephemeralHeaders,
     );
     _playerMode = PlayerMode.panel;
     notifyListeners();
@@ -844,6 +841,8 @@ class AppState extends ChangeNotifier {
     String? referer,
     bool local = false,
     Map<String, String> headers = const <String, String>{},
+    MediaFormatHint? formatHint,
+    bool ephemeralHeaders = false,
   }) =>
       openPlayer(
         url: url,
@@ -851,19 +850,18 @@ class AppState extends ChangeNotifier {
         referer: referer,
         local: local,
         headers: headers,
+        formatHint: formatHint,
+        ephemeralHeaders: ephemeralHeaders,
       );
 
   void closePlayer() {
     if (_player == null && _playerMode == PlayerMode.panel) return;
     logD('Player', 'close (mode=${_playerMode.name})');
-    // 记下**是哪个视频**被关掉的：自动接管的抑制只该针对它，不该误伤别的视频（0.8.6）
-    playerClosedUrl = _player?.url;
     _player = null;
     _playerMode = PlayerMode.panel;
     _playlist.clear();
     // 关掉播放后画中画没有意义：不重置这个标记，整个界面会一直是「只剩视频」。
     _pipActive = false;
-    playerClosedAt = DateTime.now();
     notifyListeners();
   }
 
@@ -936,8 +934,6 @@ class AppState extends ChangeNotifier {
     _player = null;
     _playerMode = PlayerMode.panel;
     _playlist.clear();
-    playerClosedAt = null;
-    playerClosedUrl = null;
   }
 
   // 0.8.6：原 `notifySniffUpdated()` 已删除。

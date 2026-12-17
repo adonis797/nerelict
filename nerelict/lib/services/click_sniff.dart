@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../models/media_format_hint.dart';
 import '../models/sniffed_media.dart' show kOverlayThreshold;
 
 /// 点击捕获上报的事件类型。
@@ -10,7 +11,13 @@ import '../models/sniffed_media.dart' show kOverlayThreshold;
 /// - [mse]：播放器走 MediaSource（blob 地址），真实地址在 JS 侧不可见；
 /// - [iframe]：跨域 iframe 播放器，只能拿到播放器所在地址。
 enum ClickEventType {
+  down,
+  up,
   click,
+  confirm,
+  cancel,
+  nav,
+  pagehide,
   hit,
   overlay,
   mse,
@@ -46,6 +53,24 @@ class ClickSniffEvent {
     this.label = '',
     this.page = '',
     this.title = '',
+    this.via = '',
+    this.reason = '',
+    this.accepted = true,
+    this.elapsedMs = 0,
+    this.distance = 0,
+    this.x,
+    this.y,
+    this.originalPage = '',
+    this.targetKeyRaw = '',
+    this.formatHint,
+    this.requestId,
+    this.evidence = '',
+    this.visible = true,
+    this.targetKey,
+    this.generation,
+    this.activePlayback = false,
+    this.playbackEvidence = false,
+    this.newPlayer = false,
   });
 
   final ClickEventType type;
@@ -76,6 +101,32 @@ class ClickSniffEvent {
 
   final String page;
   final String title;
+  final String via;
+  final String reason;
+  final bool accepted;
+  final int elapsedMs;
+  final double distance;
+  final double? x;
+  final double? y;
+  final String originalPage;
+
+  /// JS 侧元素句柄原值（如 `ss-t-3`）；仲裁器内部使用整数映射。
+  final String targetKeyRaw;
+
+  /// 无后缀候选由请求元数据补全后的显式格式提示（缺失时旧后缀回退）。
+  final MediaFormatHint? formatHint;
+
+  /// 与 `SnifferJs` 请求元数据表绑定的请求序号。
+  final int? requestId;
+
+  /// video-start / video-play / playlist / manifest / dom / url。
+  final String evidence;
+  final bool visible;
+  final int? targetKey;
+  final int? generation;
+  final bool activePlayback;
+  final bool playbackEvidence;
+  final bool newPlayer;
 
   bool get isOverlay => overlayScore >= kOverlayThreshold;
   bool get isMse => type == ClickEventType.mse;
@@ -83,8 +134,20 @@ class ClickSniffEvent {
   /// 适合放进提示语的一行描述
   String get summary {
     switch (type) {
+      case ClickEventType.down:
+        return '按下事件 #$sessionId';
+      case ClickEventType.up:
+        return accepted ? '抬起确认 #$sessionId' : '抬起取消 #$sessionId';
       case ClickEventType.click:
         return '已记录点击 #$sessionId${label.isEmpty ? '' : ' · $label'}';
+      case ClickEventType.confirm:
+        return '已确认点击 #$sessionId${label.isEmpty ? '' : ' · $label'}';
+      case ClickEventType.cancel:
+        return '点击取消 #$sessionId${reason.isEmpty ? '' : ' · $reason'}';
+      case ClickEventType.nav:
+        return '页面内导航${kind.isEmpty ? '' : ' · $kind'}';
+      case ClickEventType.pagehide:
+        return '页面隐藏 #$sessionId';
       case ClickEventType.hit:
         return '#$sessionId 捕获${isOverlay ? '浮层' : ''}视频（${delayMs}ms）';
       case ClickEventType.overlay:
@@ -114,7 +177,13 @@ class ClickSniffEvent {
     if (decoded is! Map) return null;
 
     final type = switch (_str(decoded['t'])) {
+      'down' => ClickEventType.down,
+      'up' => ClickEventType.up,
       'click' => ClickEventType.click,
+      'confirm' => ClickEventType.confirm,
+      'cancel' => ClickEventType.cancel,
+      'nav' => ClickEventType.nav,
+      'pagehide' => ClickEventType.pagehide,
       'hit' => ClickEventType.hit,
       'overlay' => ClickEventType.overlay,
       'mse' => ClickEventType.mse,
@@ -149,6 +218,30 @@ class ClickSniffEvent {
       label: _str(decoded['label']),
       page: _str(decoded['page']),
       title: _str(decoded['title']),
+      via: _str(decoded['via']),
+      reason: _str(decoded['reason']),
+      accepted:
+          decoded['accepted'] is bool ? decoded['accepted'] as bool : true,
+      elapsedMs: _int(decoded['elapsed']),
+      distance: _double(decoded['distance']) ?? 0,
+      x: _double(decoded['x']),
+      y: _double(decoded['y']),
+      originalPage: _str(decoded['originalPage']),
+      targetKeyRaw: _str(decoded['targetKey'] ?? decoded['target'] ?? ''),
+      formatHint: MediaFormatHint.fromWire(
+        decoded['formatHint'] ?? decoded['format'],
+      ),
+      requestId: _nullableInt(decoded['requestId'] ?? decoded['rid']),
+      evidence: _str(decoded['evidence']),
+      visible: decoded['visible'] is bool ? decoded['visible'] as bool : true,
+      targetKey: _nullableInt(decoded['targetKey'] ?? decoded['target']),
+      generation: _nullableInt(decoded['gen'] ?? decoded['generation']),
+      activePlayback: decoded['activePlayback'] is bool &&
+          decoded['activePlayback'] as bool,
+      playbackEvidence: decoded['playbackEvidence'] is bool
+          ? decoded['playbackEvidence'] as bool
+          : false,
+      newPlayer: decoded['newPlayer'] is bool && decoded['newPlayer'] as bool,
     );
   }
 
@@ -159,5 +252,19 @@ class ClickSniffEvent {
     if (v is double) return v.round();
     if (v is String) return int.tryParse(v) ?? 0;
     return 0;
+  }
+
+  static int? _nullableInt(Object? v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is double) return v.round();
+    if (v is String) return int.tryParse(v);
+    return null;
+  }
+
+  static double? _double(Object? v) {
+    if (v is num) return v.toDouble();
+    if (v is String) return double.tryParse(v);
+    return null;
   }
 }

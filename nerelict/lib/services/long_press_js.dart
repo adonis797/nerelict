@@ -85,7 +85,14 @@ const String kLongPressJs = r'''
       var h = target;
       timer = null;
       target = null;
-      if (h) report(h);
+      if (h) {
+        try {
+          if (typeof window.__ssTakeoverCancel === 'function') {
+            window.__ssTakeoverCancel('long-press');
+          }
+        } catch (e) {}
+        report(h);
+      }
     }, HOLD_MS);
   }, true);
 

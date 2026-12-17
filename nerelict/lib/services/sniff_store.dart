@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../models/media_format_hint.dart';
 import '../models/sniffed_media.dart';
 import 'click_sniff.dart';
 import 'resource_aggregator.dart';
@@ -43,16 +44,39 @@ class SniffStore {
   bool acceptRaw(String raw) {
     try {
       final Map<String, dynamic> data = jsonDecode(raw) as Map<String, dynamic>;
-      final url = (data['url'] as String?)?.trim();
-      if (url == null || url.isEmpty) return false;
+      final type = data['t'];
+      if (type == 'pagehide') return false;
+      if (type == 'request') return _acceptRequest(data);
+      final url = _str(data['url']).isNotEmpty
+          ? _str(data['url'])
+          : _str(data['effectiveUrl']);
+      if (url.isEmpty) return false;
+      final declaredHint =
+          MediaFormatHint.fromWire(data['formatHint'] ?? data['format']);
+      final inferredHint = MediaFormatHint.inferFromUrl(url);
+      final formatHint = declaredHint ?? inferredHint;
+      final rawKind = _str(data['kind']);
+      final kind = rawKind.isNotEmpty
+          ? rawKind
+          : switch (formatHint) {
+              MediaFormatHint.progressive => 'progressive',
+              MediaFormatHint.hls || MediaFormatHint.dash => 'playlist',
+              _ => 'playlist',
+            };
+      if (type == 'candidate' && formatHint == null) return false;
+      final requestId = _int(data['requestId'] ?? data['rid']);
+      final headers = _headersFor(data, url);
       final result = _aggregator.accept(
         url: url,
-        kind: (data['kind'] as String?) ?? 'playlist',
-        page: (data['page'] as String?) ?? '',
-        source: (data['from'] as String?) ?? 'unknown',
-        title: (data['title'] as String?) ?? '',
+        kind: kind,
+        page: _str(data['page']),
+        source: _str(data['from']).isEmpty ? 'unknown' : _str(data['from']),
+        title: _str(data['title']),
         parent: data['parent'] as String?,
-        headers: readHeaders(data['headers']),
+        headers: headers,
+        headerUrl: url,
+        requestId: requestId,
+        formatHint: formatHint,
       );
       if (!result.changed) return false;
       _sync();
@@ -63,6 +87,107 @@ class SniffStore {
     }
   }
 
+  bool _acceptRequest(Map<String, dynamic> data) {
+    final declared =
+        MediaFormatHint.fromWire(data['formatHint'] ?? data['format']);
+    final requestUrl = _str(data['requestUrl']);
+    final effectiveUrl = _str(data['effectiveUrl']);
+    final url = effectiveUrl.isNotEmpty ? effectiveUrl : requestUrl;
+    if (url.isEmpty || !url.startsWith('http')) return false;
+
+    final formatHint = declared ?? _requestFormatHint(data, url);
+    final kind = _requestKind(data, url, formatHint);
+    if (kind == null) return false;
+    final requestId = _int(data['requestId'] ?? data['rid']);
+    final headers = _headersFor(data, url);
+    final result = _aggregator.accept(
+      url: url,
+      kind: kind,
+      page: _str(data['page']),
+      source: _str(data['from']).isEmpty ? 'unknown' : _str(data['from']),
+      title: _str(data['title']),
+      parent: data['parent'] as String?,
+      headers: headers,
+      headerUrl: url,
+      requestId: requestId,
+      formatHint: kind == 'segment' ? null : formatHint,
+    );
+    if (!result.changed) return false;
+    _sync();
+    return true;
+  }
+
+  static MediaFormatHint? _requestFormatHint(
+    Map<String, dynamic> data,
+    String url,
+  ) {
+    final contentType = _str(data['contentType']).toLowerCase();
+    final manifest = data['manifest'] is bool && data['manifest'] as bool;
+    final manifestKind = _str(data['manifestKind']).toLowerCase();
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    if (manifest || manifestKind.isNotEmpty) {
+      if (contentType.contains('dash') ||
+          contentType.contains('mpd') ||
+          manifestKind == 'dash' ||
+          path.endsWith('.mpd')) {
+        return MediaFormatHint.dash;
+      }
+      if (manifestKind == 'master' ||
+          manifestKind == 'media' ||
+          manifestKind == 'stream-inf' ||
+          manifestKind == 'hls' ||
+          contentType.contains('mpegurl') ||
+          path.endsWith('.m3u8') ||
+          path.endsWith('.m3u') ||
+          (manifest && manifestKind.isEmpty)) {
+        return MediaFormatHint.hls;
+      }
+      return MediaFormatHint.unknown;
+    }
+    final base = contentType.split(';').first.trim();
+    if (base.contains('mpegurl')) return MediaFormatHint.hls;
+    if (base.contains('dash+xml')) return MediaFormatHint.dash;
+    final byUrl = MediaFormatHint.inferFromUrl(url);
+    if (byUrl != null) return byUrl;
+    if (base.startsWith('video/') || base.startsWith('audio/')) {
+      return MediaFormatHint.progressive;
+    }
+    return null;
+  }
+
+  static String? _requestKind(
+    Map<String, dynamic> data,
+    String url,
+    MediaFormatHint? formatHint,
+  ) {
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    if (path.endsWith('.ts') || path.endsWith('.m4s')) return 'segment';
+    final declaredKind = _str(data['kind']);
+    if (declaredKind == 'segment') return 'segment';
+    if (formatHint == null) {
+      return null;
+    }
+    if (declaredKind.isNotEmpty) return declaredKind;
+    if (formatHint == MediaFormatHint.unknown) return 'playlist';
+    return formatHint == MediaFormatHint.progressive
+        ? 'progressive'
+        : 'playlist';
+  }
+
+  static Map<String, String>? _headersFor(
+    Map<String, dynamic> data,
+    String effectiveUrl,
+  ) {
+    final raw = readHeaders(data['headers']);
+    if (raw == null || raw.isEmpty) return null;
+    if (data['crossOriginRedirect'] == true) return null;
+    final headerOrigin = _str(data['headerOrigin']);
+    if (headerOrigin.isNotEmpty && !_sameOrigin(effectiveUrl, headerOrigin)) {
+      return null;
+    }
+    return raw;
+  }
+
   /// 处理一条 `ClickChannel` 消息，返回事件本身供 UI 决定要不要提示 / 弹浮标。
   ///
   /// `blank` / `attach` 不属于媒体事件，由调用方在进来之前分走（见
@@ -71,25 +196,43 @@ class SniffStore {
     final event = ClickSniffEvent.parse(raw);
     if (event == null) return null;
     switch (event.type) {
+      case ClickEventType.down:
+      case ClickEventType.up:
+      case ClickEventType.cancel:
+      case ClickEventType.nav:
+      case ClickEventType.pagehide:
+        return event;
       case ClickEventType.click:
+      case ClickEventType.confirm:
         _lastClick = event;
         break;
       case ClickEventType.hit:
         _lastClick = event;
-        if (event.kind == 'playlist' || event.kind == 'segment') {
+        if (event.kind == 'playlist' ||
+            event.kind == 'segment' ||
+            event.kind == 'progressive') {
+          final kind = event.kind == 'progressive' ||
+                  event.formatHint == MediaFormatHint.progressive
+              ? 'progressive'
+              : event.kind;
           final result = _aggregator.accept(
             url: event.url,
-            kind: event.kind,
+            kind: kind,
             page: event.page,
             source: '点击/${event.from.isEmpty ? 'click' : event.from}',
             title: event.title,
+            headerUrl: event.url,
+            requestId: event.requestId,
+            formatHint: event.formatHint,
             attribution: ClickAttribution(
               sessionId: event.sessionId,
               overlayScore: event.overlayScore,
               label: event.label,
             ),
           );
-          if (result.changed) _sync();
+          if (result.changed) {
+            _sync();
+          }
         }
         break;
       case ClickEventType.overlay:
@@ -164,6 +307,29 @@ class SniffStore {
       if (name is String && value is String) out[name] = value;
     }
     return out.isEmpty ? null : out;
+  }
+
+  static String _str(Object? value) => value is String ? value.trim() : '';
+
+  static int? _int(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
+    return null;
+  }
+
+  static bool _sameOrigin(String a, String b) {
+    final left = Uri.tryParse(a);
+    final right = Uri.tryParse(b);
+    if (left == null ||
+        right == null ||
+        left.host.isEmpty ||
+        right.host.isEmpty) {
+      return false;
+    }
+    return left.scheme.toLowerCase() == right.scheme.toLowerCase() &&
+        left.host.toLowerCase() == right.host.toLowerCase() &&
+        left.port == right.port;
   }
 
   /// 真实条目在前、疑似广告沉底：站点常把广告排在列表顶部。

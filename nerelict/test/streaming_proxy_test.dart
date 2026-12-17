@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nerelict/services/media_source.dart';
+import 'package:nerelict/services/native_http.dart';
 import 'package:nerelict/services/streaming_proxy.dart';
 
 void main() {
@@ -695,6 +697,568 @@ void main() {
       expect(reason, contains('/case/broken-stream/broken.mp4'));
     });
   });
+
+  test('原生流按请求号关联、支持 HEAD、单请求取消与错误收敛', () async {
+    final previousHttpOverrides = HttpOverrides.current;
+    TestWidgetsFlutterBinding.ensureInitialized();
+    addTearDown(() => HttpOverrides.global = previousHttpOverrides);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const methodChannel = MethodChannel('com.nerelict/nativehttp');
+    const eventChannel = EventChannel('com.nerelict/nativehttp_stream');
+    final listenReady = Completer<void>();
+    final starts = <Map<Object?, Object?>>[];
+    final cancelled = <int>[];
+    late MockStreamHandlerEventSink events;
+
+    messenger.setMockStreamHandler(
+      eventChannel,
+      MockStreamHandler.inline(
+        onListen: (_, sink) {
+          events = sink;
+          if (!listenReady.isCompleted) listenReady.complete();
+        },
+      ),
+    );
+    messenger.setMockMethodCallHandler(methodChannel, (call) async {
+      if (call.method == 'startStream') {
+        await listenReady.future;
+        starts.add(
+          (call.arguments as Map<Object?, Object?>),
+        );
+        return true;
+      }
+      if (call.method == 'cancelStream') {
+        final arguments = call.arguments as Map<Object?, Object?>;
+        cancelled.add((arguments['id'] as num).toInt());
+        return true;
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(methodChannel, null);
+      messenger.setMockStreamHandler(eventChannel, null);
+    });
+
+    final firstFuture = NativeHttp.fetchStream(
+      'https://example.test/one',
+      const <String, String>{'X-Token': 'one'},
+      range: 'bytes=0-1',
+      timeout: const Duration(seconds: 7),
+    );
+    await _waitUntil(
+      () => starts.length == 1,
+      reason: '第一个原生流应启动',
+    );
+    final firstId = (starts.first['id'] as num).toInt();
+
+    final secondFuture = NativeHttp.fetchStream(
+      'https://example.test/two',
+      const <String, String>{'X-Token': 'two'},
+      method: 'HEAD',
+      timeout: const Duration(seconds: 9),
+    );
+    await _waitUntil(
+      () => starts.length == 2,
+      reason: '第二个原生流应启动',
+    );
+    final secondId = (starts.last['id'] as num).toInt();
+
+    events.success(<String, Object?>{
+      'id': firstId,
+      'type': 'headers',
+      'status': HttpStatus.ok,
+      'url': 'https://example.test/one',
+      'headers': <String, String>{'Content-Type': 'video/mp4'},
+    });
+    events.success(<String, Object?>{
+      'id': secondId,
+      'type': 'headers',
+      'status': HttpStatus.partialContent,
+      'url': 'https://example.test/two',
+      'headers': <String, String>{
+        'Content-Type': 'video/mp4',
+        'Content-Range': 'bytes 0-11/24',
+      },
+    });
+    events.success(<String, Object?>{
+      'id': secondId,
+      'type': 'end',
+    });
+
+    final second = await secondFuture.timeout(const Duration(seconds: 1));
+    expect(second, isNotNull);
+    expect(second!.status, HttpStatus.partialContent);
+    expect(second.headers['content-range'], 'bytes 0-11/24');
+    expect(await second.body.expand((chunk) => chunk).toList(), isEmpty);
+
+    events.success(<String, Object?>{
+      'id': firstId,
+      'type': 'data',
+      'bytes': Uint8List.fromList(<int>[1, 2]),
+    });
+    events.success(<String, Object?>{
+      'id': firstId,
+      'type': 'data',
+      'bytes': Uint8List.fromList(<int>[3]),
+    });
+    events.success(<String, Object?>{
+      'id': firstId,
+      'type': 'end',
+    });
+    final first = await firstFuture.timeout(const Duration(seconds: 1));
+    expect(first, isNotNull);
+    expect(first!.headers['content-type'], 'video/mp4');
+    expect(
+      await first.body.expand((chunk) => chunk).toList(),
+      <int>[1, 2, 3],
+    );
+
+    expect(starts.first['method'], 'GET');
+    expect(starts.first['range'], 'bytes=0-1');
+    expect(starts.first['connectTimeoutMs'], 7000);
+    expect(starts.first['readTimeoutMs'], 7000);
+    expect(starts.last['method'], 'HEAD');
+    expect(starts.last.containsKey('range'), isFalse);
+    expect(starts.last['connectTimeoutMs'], 9000);
+
+    final stalled = NativeHttp.fetchStream(
+      'https://example.test/stalled',
+      const <String, String>{},
+      timeout: const Duration(milliseconds: 30),
+    );
+    await _waitUntil(
+      () => starts.length == 3,
+      reason: '超时请求也应到达原生侧',
+    );
+    final stalledId = (starts.last['id'] as num).toInt();
+    expect(await stalled, isNull);
+    await _waitUntil(
+      () => cancelled.contains(stalledId),
+      reason: '超时应取消对应的原生请求',
+    );
+    expect(cancelled, <int>[stalledId]);
+
+    final activeFuture = NativeHttp.fetchStream(
+      'https://example.test/active',
+      const <String, String>{},
+      timeout: const Duration(seconds: 5),
+    );
+    await _waitUntil(
+      () => starts.length == 4,
+      reason: '主动取消的流也应启动',
+    );
+    final activeId = (starts.last['id'] as num).toInt();
+    events.success(<String, Object?>{
+      'id': activeId,
+      'type': 'headers',
+      'status': HttpStatus.ok,
+      'url': 'https://example.test/active',
+      'headers': <String, String>{'content-type': 'video/mp4'},
+    });
+    final active = await activeFuture.timeout(const Duration(seconds: 1));
+    expect(active, isNotNull);
+    final subscription = active!.body.listen((_) {});
+    await subscription.cancel();
+    await _waitUntil(
+      () => cancelled.contains(activeId),
+      reason: '取消正文订阅应只停止对应的原生请求',
+    );
+    expect(cancelled, <int>[stalledId, activeId]);
+
+    final failingFuture = NativeHttp.fetchStream(
+      'https://example.test/failing',
+      const <String, String>{},
+      timeout: const Duration(seconds: 5),
+    );
+    await _waitUntil(
+      () => starts.length == 5,
+      reason: '响应头前失败的流也应启动',
+    );
+    final failingId = (starts.last['id'] as num).toInt();
+    events.success(<String, Object?>{
+      'id': failingId,
+      'type': 'error',
+      'code': 'timeout',
+      'message': 'SocketTimeoutException',
+    });
+    expect(
+      await failingFuture.timeout(const Duration(seconds: 1)),
+      isNull,
+      reason: '响应头到达前失败应交给代理回退 dart:io',
+    );
+    expect(cancelled, <int>[stalledId, activeId]);
+
+    final bodyErrorFuture = NativeHttp.fetchStream(
+      'https://example.test/body-error',
+      const <String, String>{},
+      timeout: const Duration(seconds: 5),
+    );
+    await _waitUntil(
+      () => starts.length == 6,
+      reason: '正文报错的流也应启动',
+    );
+    final bodyErrorId = (starts.last['id'] as num).toInt();
+    events.success(<String, Object?>{
+      'id': bodyErrorId,
+      'type': 'headers',
+      'status': HttpStatus.ok,
+      'url': 'https://example.test/body-error',
+      'headers': <String, String>{'Content-Type': 'video/mp4'},
+    });
+    final bodyError = await bodyErrorFuture.timeout(const Duration(seconds: 1));
+    expect(bodyError, isNotNull);
+    final bodyDrain = bodyError!.body.drain<void>();
+    events.success(<String, Object?>{
+      'id': bodyErrorId,
+      'type': 'error',
+      'code': 'io',
+      'message': 'IOException',
+    });
+    await expectLater(bodyDrain, throwsA(isA<NativeHttpException>()));
+
+    events.endOfStream();
+    await Future<void>.delayed(Duration.zero);
+    HttpOverrides.global = previousHttpOverrides;
+  });
+
+  test('原生回源可用时走原生栈并透传方法、超时与响应头', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+      final seen = <_NativeCall>[];
+
+      // 注入一个假的原生栈：返回一个固定分片的响应，并记录被请求的地址。
+      proxy.nativeFetcher = (
+        String url,
+        Map<String, String> headers, {
+        String method = 'GET',
+        String? range,
+        Duration timeout = const Duration(seconds: 40),
+      }) async {
+        seen.add(
+          _NativeCall(
+            url: url,
+            method: method,
+            headers: Map<String, String>.of(headers),
+            range: range,
+            timeout: timeout,
+          ),
+        );
+        return (
+          status: HttpStatus.ok,
+          url: url,
+          headers: <String, String>{
+            'Content-Type': 'video/mp2t',
+            'Content-Length': '${_segmentBytes.length}',
+            'Accept-Ranges': 'bytes',
+          },
+          body: Stream<List<int>>.value(_segmentBytes),
+        );
+      };
+
+      final playback = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/native/seg.ts',
+          referer: 'https://site.example/watch',
+        ),
+      );
+      final reply = await _get(playback.url);
+      expect(seen, hasLength(1));
+      expect(seen.single.url, '${harness.origin}/case/native/seg.ts');
+      expect(seen.single.method, 'GET');
+      expect(seen.single.range, isNull);
+      expect(seen.single.timeout, const Duration(seconds: 20));
+      expect(
+        _headerValue(seen.single.headers, 'referer'),
+        'https://site.example/watch',
+      );
+      expect(
+        _headerValue(seen.single.headers, 'cookie'),
+        'sid=secret',
+      );
+      expect(harness.requests, isEmpty, reason: '原生栈命中时不应再触达 dart:io 源站');
+      expect(reply.statusCode, HttpStatus.ok);
+      expect(reply.bytes, _segmentBytes);
+      expect(reply.contentType, contains('video/mp2t'));
+      expect(reply.acceptRanges, 'bytes');
+      expect(reply.contentLength, _segmentBytes.length);
+    });
+  });
+
+  test('原生回源返回 null 时回退 dart:io 且照常工作', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+      var nativeCalls = 0;
+      proxy.nativeFetcher = (
+        String url,
+        Map<String, String> headers, {
+        String method = 'GET',
+        String? range,
+        Duration timeout = const Duration(seconds: 40),
+      }) async {
+        nativeCalls++;
+        return null;
+      };
+
+      final playback = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/auth/index.m3u8',
+          referer: 'https://site.example/watch',
+        ),
+      );
+      final reply = await _get(playback.url);
+      expect(reply.statusCode, HttpStatus.ok);
+      expect(reply.contentType, contains('mpegurl'));
+      expect(nativeCalls, greaterThan(0), reason: '确实先尝试了原生栈');
+      expect(harness.requests, isNotEmpty, reason: '回退后仍走 dart:io 源站');
+      expect(
+        harness.requests.first.cookie,
+        'sid=secret',
+        reason: '回退后 Cookie 照常携带',
+      );
+    });
+  });
+
+  test('原生回源 HEAD 透传方法、Range、超时与同源鉴权头', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+      final seen = <_NativeCall>[];
+      proxy.nativeFetcher = (
+        String url,
+        Map<String, String> headers, {
+        String method = 'GET',
+        String? range,
+        Duration timeout = const Duration(seconds: 40),
+      }) async {
+        seen.add(
+          _NativeCall(
+            url: url,
+            method: method,
+            headers: Map<String, String>.of(headers),
+            range: range,
+            timeout: timeout,
+          ),
+        );
+        return (
+          status: HttpStatus.partialContent,
+          url: url,
+          headers: <String, String>{
+            'Content-Type': 'video/mp4',
+            'Content-Length': '8',
+            'Content-Range': 'bytes 5-12/${_rawBytes.length}',
+            'Accept-Ranges': 'bytes',
+          },
+          body: Stream<List<int>>.empty(),
+        );
+      };
+
+      final playback = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/native/head.mp4',
+          referer: 'https://site.example/watch',
+          headers: const <String, String>{'X-Playback': 'native-head'},
+        ),
+      );
+      final reply = await _get(
+        playback.url,
+        method: 'HEAD',
+        headers: const <String, String>{'Range': 'bytes=5-12'},
+      );
+
+      expect(seen, hasLength(1));
+      expect(seen.single.method, 'HEAD');
+      expect(seen.single.range, 'bytes=5-12');
+      expect(seen.single.timeout, const Duration(seconds: 20));
+      expect(
+        _headerValue(seen.single.headers, 'referer'),
+        'https://site.example/watch',
+      );
+      expect(_headerValue(seen.single.headers, 'x-playback'), 'native-head');
+      expect(harness.requests, isEmpty);
+      expect(reply.statusCode, HttpStatus.partialContent);
+      expect(reply.bytes, isEmpty);
+      expect(reply.contentType, contains('video/mp4'));
+      expect(reply.contentRange, 'bytes 5-12/${_rawBytes.length}');
+      expect(reply.contentLength, 8);
+      expect(reply.acceptRanges, 'bytes');
+    });
+  });
+
+  test('原生回源逐跳跟随重定向并隔离跨源请求头', () async {
+    final cdn = await _Harness.start();
+    try {
+      await _withHarness((harness) async {
+        final proxy = StreamingProxy.instance;
+        final calls = <_NativeCall>[];
+        final playlist = utf8.encode(
+          '#EXTM3U\n'
+          '#EXT-X-TARGETDURATION:6\n'
+          '#EXTINF:6.0,\n'
+          'seg.ts\n'
+          '#EXT-X-ENDLIST\n',
+        );
+        proxy.cookieResolver = (url) async {
+          final uri = Uri.parse(url);
+          return uri.port == cdn.server.port ? 'cdn-cookie' : 'origin-cookie';
+        };
+        proxy.nativeFetcher = (
+          String url,
+          Map<String, String> headers, {
+          String method = 'GET',
+          String? range,
+          Duration timeout = const Duration(seconds: 40),
+        }) async {
+          calls.add(
+            _NativeCall(
+              url: url,
+              method: method,
+              headers: Map<String, String>.of(headers),
+              range: range,
+              timeout: timeout,
+            ),
+          );
+          final uri = Uri.parse(url);
+          if (uri.path == '/case/redirect-hop/start.m3u8') {
+            return (
+              status: HttpStatus.found,
+              url: url,
+              headers: const <String, String>{
+                'Location': '../hop1/index.m3u8',
+              },
+              body: Stream<List<int>>.empty(),
+            );
+          }
+          if (uri.path == '/case/hop1/index.m3u8') {
+            return (
+              status: HttpStatus.found,
+              url: url,
+              headers: <String, String>{
+                'LOCATION': '${cdn.origin}/case/cdn/final.m3u8',
+              },
+              body: Stream<List<int>>.empty(),
+            );
+          }
+          if (uri.path == '/case/cdn/final.m3u8') {
+            return (
+              status: HttpStatus.ok,
+              url: url,
+              headers: <String, String>{
+                'CONTENT-TYPE': 'application/vnd.apple.mpegurl',
+                'content-length': '${playlist.length}',
+              },
+              body: Stream<List<int>>.value(playlist),
+            );
+          }
+          return null;
+        };
+
+        final redirected = await proxy.playbackUrl(
+          MediaSource.parse(
+            url: '${harness.origin}/case/redirect-hop/start.m3u8'
+                '?token=must-not-leak',
+            referer: 'https://site.example/watch',
+            headers: const <String, String>{
+              'Authorization': 'Bearer local-test',
+              'X-Playback': 'custom-value',
+            },
+          ),
+        );
+        final reply = await _get(redirected.url);
+
+        expect(reply.statusCode, HttpStatus.ok);
+        expect(
+          calls.map((call) => Uri.parse(call.url).path),
+          <String>[
+            '/case/redirect-hop/start.m3u8',
+            '/case/hop1/index.m3u8',
+            '/case/cdn/final.m3u8',
+          ],
+        );
+        expect(calls.every((call) => call.method == 'GET'), isTrue);
+        expect(
+          calls.every(
+            (call) => call.timeout == const Duration(seconds: 12),
+          ),
+          isTrue,
+        );
+        for (final call in calls.take(2)) {
+          expect(_headerValue(call.headers, 'cookie'), 'origin-cookie');
+          expect(
+            _headerValue(call.headers, 'authorization'),
+            'Bearer local-test',
+          );
+          expect(_headerValue(call.headers, 'x-playback'), 'custom-value');
+          expect(
+            _headerValue(call.headers, 'referer'),
+            'https://site.example/watch',
+          );
+        }
+        final cdnCall = calls.last;
+        expect(_headerValue(cdnCall.headers, 'cookie'), 'cdn-cookie');
+        expect(_headerValue(cdnCall.headers, 'authorization'), isNull);
+        expect(_headerValue(cdnCall.headers, 'x-playback'), isNull);
+        expect(
+          _headerValue(cdnCall.headers, 'referer'),
+          'https://site.example/watch',
+        );
+        expect(_headerValue(cdnCall.headers, 'user-agent'), isNotEmpty);
+        expect(harness.requests, isEmpty);
+        expect(cdn.requests, isEmpty);
+
+        final segmentLine = utf8
+            .decode(reply.bytes)
+            .split('\n')
+            .map((line) => line.trim())
+            .firstWhere((line) => line.startsWith('http://127.0.0.1:'));
+        final query = Uri.parse(segmentLine).queryParameters;
+        expect(query['u'], '${cdn.origin}/case/cdn/seg.ts');
+        expect(query.containsKey('h'), isFalse);
+      });
+    } finally {
+      await cdn.server.close(force: true);
+    }
+  });
+
+  test('原生回源正文报错向上传播且不会静默回退重试', () async {
+    await _withHarness((harness) async {
+      final proxy = StreamingProxy.instance;
+      var nativeCalls = 0;
+      proxy.nativeFetcher = (
+        String url,
+        Map<String, String> headers, {
+        String method = 'GET',
+        String? range,
+        Duration timeout = const Duration(seconds: 40),
+      }) async {
+        nativeCalls++;
+        return (
+          status: HttpStatus.ok,
+          url: url,
+          headers: const <String, String>{'content-type': 'video/mp4'},
+          body: (() async* {
+            yield const <int>[0, 0, 0, 0];
+            throw const NativeHttpException('io', 'read_failed');
+          })(),
+        );
+      };
+
+      final playback = await proxy.playbackUrl(
+        MediaSource.parse(
+          url: '${harness.origin}/case/native/broken.mp4',
+        ),
+      );
+      await _getIgnoringBodyError(playback.url);
+      await _waitUntil(
+        () => proxy.errorForSession(playback.sessionId) != null,
+        reason: '原生正文错误应写入当前会话诊断',
+      );
+      final reason = proxy.errorForSession(playback.sessionId)!;
+      expect(reason, contains('回源异常'));
+      expect(reason, contains('/case/native/broken.mp4'));
+      expect(nativeCalls, 1);
+      expect(harness.requests, isEmpty, reason: '正文已开始后不得重做 dart:io 请求');
+    });
+  });
 }
 
 const List<int> _segmentBytes = <int>[
@@ -792,6 +1356,30 @@ seg.ts
 final List<int> _slowStreamChunk = List<int>.filled(32 * 1024, 0);
 const int _slowStreamChunkCount = 20;
 
+class _NativeCall {
+  const _NativeCall({
+    required this.url,
+    required this.method,
+    required this.headers,
+    required this.range,
+    required this.timeout,
+  });
+
+  final String url;
+  final String method;
+  final Map<String, String> headers;
+  final String? range;
+  final Duration timeout;
+}
+
+String? _headerValue(Map<String, String> headers, String name) {
+  final wanted = name.toLowerCase();
+  for (final entry in headers.entries) {
+    if (entry.key.toLowerCase() == wanted) return entry.value;
+  }
+  return null;
+}
+
 Future<void> _withHarness(
   Future<void> Function(_Harness harness) body,
 ) async {
@@ -801,6 +1389,7 @@ Future<void> _withHarness(
   final originalCookieResolver = proxy.cookieResolver;
   final originalCookieInvalidator = proxy.cookieInvalidator;
   final originalCacheRootResolver = proxy.cacheRootResolver;
+  final originalNativeFetcher = proxy.nativeFetcher;
   proxy
     ..cacheRootResolver = (() async => temp)
     ..cookieResolver = ((_) async => 'sid=secret')
@@ -814,6 +1403,7 @@ Future<void> _withHarness(
       ..cacheRootResolver = originalCacheRootResolver
       ..cookieResolver = originalCookieResolver
       ..cookieInvalidator = originalCookieInvalidator
+      ..nativeFetcher = originalNativeFetcher
       ..cacheSegments = true;
     await harness.server.close(force: true);
     if (await temp.exists()) await temp.delete(recursive: true);
