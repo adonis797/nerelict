@@ -64,6 +64,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 | `verify_mp4_timeline.dart` | 转封装时间轴算法：B 帧重排识别、等间隔网格重建、缺段缺口（纯算法，不依赖设备） |
 | `verify_share.dart` | 分享路径判定（声明目录内/外、300MB 确认门槛、副本命名与 MIME）与存储概览聚合、Top N 排序（纯 Dart） |
 | `verify_download.dart` | 真实公开测试流跑“解析 → 分片 → 解密 → 合并”（依赖公网，可能超时） |
+| `verify_update.dart` | 更新检查与更新面板：版本比较、节流窗口、Release JSON 降级、正文结构化解析（纯 Dart） |
 | `smoke_device.dart` | 真机冒烟：冷启动、三页切换、截图、崩溃日志（需要 adb + 设备，**不进常规回归链**） |
 | `click_js_test.js` | 点击归因脚本的行为验证：登录弹窗不被误判成遮挡层、`window.open` 收窄并降级成同页跳转、`target=_blank` 接管、深链不被劫持（需要 Node，**不进 Dart 回归链**） |
 | `verify_file_manager.dart` / `verify_v2_features.dart` / `verify_v34.dart` / `verify_v334.dart` | 文件管理、直链分流、转换策略、文件类型与主题解析 |

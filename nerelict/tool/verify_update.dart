@@ -99,6 +99,57 @@ void main() {
   check(parsed.plainNotes.contains('音轨分离下载'), '正文保留');
   check(!parsed.plainNotes.contains('##'), 'Markdown 标题标记被削掉');
 
+  stdout.writeln('');
+  stdout.writeln('== 4b. 更新要点结构化解析 ==');
+  final structured = parseNoteBlocks(
+    '## 更新要点\n\n'
+    '这一段是概述说明。\n'
+    '\n'
+    '0.9.9 点击接管先判主视频\n'
+    '\n'
+    '| 改动 | 结果 |\n'
+    '|---|---|\n'
+    '| 真实点击门控 | pointerdown 只建暂定会话 |\n'
+    '| 主视频仲裁 | TakeoverArbiter 固定优先级 |\n'
+    '\n'
+    '- 列表项一\n'
+    '1. 列表项二\n'
+    '\n'
+    '**加粗**与 `code` 的行内清理。\n',
+  );
+  check(structured.any((b) =>
+      b.kind == NoteBlockKind.heading && b.text == '更新要点'), '标题识别为 heading');
+  check(structured.any((b) =>
+      b.kind == NoteBlockKind.section && b.text.startsWith('0.9.9')),
+      '版本小节行识别为 section');
+  final table =
+      structured.where((b) => b.kind == NoteBlockKind.table).firstOrNull;
+  check(table != null, '表格识别为 table');
+  check(
+      table!.firstColumn != null &&
+          table.firstColumn!.length == 3 &&
+          table.firstColumn![0] == '改动' &&
+          table.firstColumn![1] == '真实点击门控',
+      '行名（含表头）全部收集，供面板做行名加粗');
+  final dataRows = table.text.split('\n');
+  check(dataRows.length == 2 &&
+      dataRows[0] == '真实点击门控：pointerdown 只建暂定会话' &&
+      dataRows[1] == '主视频仲裁：TakeoverArbiter 固定优先级',
+      '数据行渲染成 行名：内容，表头不进正文');
+  check(!table.text.contains('---'), '表格分隔行被跳过');
+  check(structured.where((b) => b.kind == NoteBlockKind.listItem).length == 2,
+      '无序与有序列表都识别为 listItem');
+  check(structured.any((b) =>
+      b.kind == NoteBlockKind.paragraph && b.text.contains('这一段是概述说明')),
+      '普通段落合并为 paragraph');
+  final inlineClean = structured.any((b) =>
+      b.kind == NoteBlockKind.paragraph &&
+      b.text == '加粗与 `code` 的行内清理。');
+  check(inlineClean, '行内加粗被清理、反引号保留');
+  check(parseNoteBlocks('').isEmpty, '空正文返回空列表');
+  check(parseNoteBlocks('只有普通文字').single.kind == NoteBlockKind.paragraph,
+      '无结构正文退化成单段 paragraph');
+
   final multiAsset = <String, dynamic>{
     'tag_name': 'v0.5.0',
     'assets': <dynamic>[
@@ -186,6 +237,16 @@ void main() {
   check(settings.contains('UpdateTile(p: p, currentVersion: SettingsTab.appVersion)'),
       '关于页接入了检查更新');
   check(!settings.contains('pickAndInstall'), '不再要求用户自己挑 APK');
+
+  final sheet = read('lib/ui/update_sheet.dart');
+  check(sheet.contains('_buildNoteBlocks'), '更新面板按块渲染更新要点');
+  check(
+      sheet.contains('NoteBlockKind.table') &&
+          sheet.contains('NoteBlockKind.heading') &&
+          sheet.contains('NoteBlockKind.section') &&
+          sheet.contains('NoteBlockKind.listItem'),
+      '面板区分标题 / 小节 / 表格 / 列表块');
+  check(sheet.contains('info.noteBlocks'), '面板取结构化块而不是纯文本');
 
   stdout.writeln('');
   if (failures.isEmpty) {
