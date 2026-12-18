@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.10+71'), 'pubspec 基础版本为 0.9.10 / code 71');
+  check(pubspec.contains('version: 0.9.11+72'), 'pubspec 基础版本为 0.9.11 / code 72');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.10'"), '设置页版本为 0.9.10');
+  check(settingsFile.contains("appVersion = '0.9.11'"), '设置页版本为 0.9.11');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 70;
+  const int publishedVersionCode = 71;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.10', '当前展示版本为 0.9.10');
+  check(semver == '0.9.11', '当前展示版本为 0.9.11');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4030,6 +4030,37 @@ void main() {
   check(read('README.md').contains('v0.9.10') &&
       read('README.md').contains('结构化内容'),
       'README 版本历史写清 0.9.10 更新面板要点');
+
+  stdout.writeln('=== 73. 0.9.11 原生 HTTP 回源的 EventSink 主线程投递 ===');
+  // 回源在工作线程上边读边发，EventSink.success 只能从主线程调：
+  // FlutterJNI.dispatchPlatformMessage 标了 @UiThread，违反直接抛
+  // RuntimeException，进程当场退出（模拟器实测：接管后 100% 崩溃）。
+  final mainKt = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
+  check(mainKt.contains('private val nativeHttpMainHandler = Handler(Looper.getMainLooper())'),
+      'MainActivity 持有主线程 Handler');
+  check(
+      mainKt.contains('private fun EventChannel.EventSink.emit(event: Any)') &&
+          RegExp(r'emit\(event: Any\) \{\s*nativeHttpMainHandler\.post \{ success\(event\) \}',
+                  dotAll: true)
+              .hasMatch(mainKt),
+      'EventSink.emit 用主线程 Handler 跳转投递');
+  final sinkCalls = RegExp(r'\bsink\.emit\(').allMatches(mainKt).length;
+  check(sinkCalls == 4, '4 处原生回源 sink 调用都还在（未被回退成裸调）');
+  check(
+      RegExp(r'\bsink\.success\(').allMatches(mainKt).isEmpty,
+      '没有绕过 emit 的 sink.success 裸调');
+  check(mainKt.contains('import android.os.Handler') &&
+      mainKt.contains('import android.os.Looper'),
+      'Handler / Looper 的 import 齐全');
+  check(
+      !RegExp(r'nerelict-http[^\n]*\n[^\n]*sink\.success\(').hasMatch(mainKt),
+      '工作线程上没有直连的 sink.success');
+  // 只跳线程：正文读取与取消语义不变，不引入额外缓冲或队列
+  check(mainKt.contains('ConcurrentHashMap<Int, NativeHttpStreamJob>()') &&
+      mainKt.contains('ConcurrentLinkedQueue<NativeHttpStreamJob>()'),
+      '并发任务表与待处理队列保持原样，未被改成主线程队列');
+  check(read('README.md').contains('v0.9.11'), 'README 版本历史含 v0.9.11');
 
   stdout.writeln();
   if (failures.isEmpty) {
