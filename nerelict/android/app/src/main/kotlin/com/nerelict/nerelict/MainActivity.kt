@@ -92,6 +92,20 @@ class MainActivity : FlutterActivity() {
     private val nativeHttpStreams = ConcurrentHashMap<Int, NativeHttpStreamJob>()
     private val pendingNativeHttpStreams = ConcurrentLinkedQueue<NativeHttpStreamJob>()
     private var nativeHttpSink: EventChannel.EventSink? = null
+    private val nativeHttpMainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * 把 `EventSink` 的投递切回主线程。
+     *
+     * `FlutterJNI.dispatchPlatformMessage` 标了 `@UiThread`，而回源是在
+     * `nerelict-http-N` 工作线程上边读边发的：直接 `sink.success` 会抛
+     * `RuntimeException: Methods marked with @UiThread must be executed on the
+     * main thread`，进程当场死掉（真机/模拟器实测：点开视频接管后必崩）。
+     * 这里只做线程跳转，正文仍在工作线程读，不改变流式语义。
+     */
+    private fun EventChannel.EventSink.emit(event: Any) {
+        nativeHttpMainHandler.post { success(event) }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -473,7 +487,7 @@ class MainActivity : FlutterActivity() {
                     responseHeaders[name.lowercase()] = values.joinToString(", ")
                 }
             }
-            sink.success(
+            sink.emit(
                 hashMapOf(
                     "id" to job.id,
                     "type" to "headers",
@@ -492,7 +506,7 @@ class MainActivity : FlutterActivity() {
                     val read = input.read(buffer)
                     if (read < 0) break
                     if (read == 0) continue
-                    sink.success(
+                    sink.emit(
                         hashMapOf(
                             "id" to job.id,
                             "type" to "data",
@@ -505,7 +519,7 @@ class MainActivity : FlutterActivity() {
             if (!job.cancelled.get()) {
                 failed = true
                 val code = if (e is SocketTimeoutException) "timeout" else "io"
-                sink.success(
+                sink.emit(
                     hashMapOf(
                         "id" to job.id,
                         "type" to "error",
@@ -522,7 +536,7 @@ class MainActivity : FlutterActivity() {
             job.connection = null
             nativeHttpStreams.remove(job.id, job)
             if (!job.cancelled.get() && !failed) {
-                sink.success(hashMapOf("id" to job.id, "type" to "end"))
+                sink.emit(hashMapOf("id" to job.id, "type" to "end"))
             }
         }
     }
