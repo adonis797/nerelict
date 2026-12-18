@@ -32,6 +32,14 @@ Git 仓库根是仓库根目录，Flutter 工程在子目录 `nerelict/`。
 - `nerelict/android/local.properties` 由 `flutter pub get` 生成，含本机路径，已忽略，**不要提交、不要手改**。
 - `nerelict/android/key.properties` 指向本机 keystore，已忽略，**不要提交**；缺失时自动回退 debug 签名。
 - 本机已知问题：`flutter test` 曾因 `flutter_tester` WebSocket 连接失败而不可用；Android 原生改动只能靠真实构建 + 真机验证确认。
+- **原生侧从工作线程发消息给 Dart 必须切主线程**：`EventChannel.EventSink` /
+  `MethodChannel.Result` 背后是 `FlutterJNI.dispatchPlatformMessage`（标了 `@UiThread`）。
+  在自建的后台线程里直接 `sink.success(...)` 会抛 `RuntimeException: Methods marked with
+  @UiThread must be executed on the main thread`，**整个进程当场死掉**，不是报错降级。
+  0.9.10 的 `MainActivity.kt` 原生 HTTP 回源（`streamNativeHttp` 跑在 `nerelict-http-N`
+  线程上）就踩了这个坑：点开视频接管必崩，真机与模拟器都复现。修法是统一走
+  `EventSink.emit{}`（`Handler(Looper.getMainLooper()).post`），只做线程跳转、不改流式语义。
+  **纯 Dart 回归脚本抓不到这类崩溃**，新增原生后台线程回传代码时必须真机/模拟器跑一遍播放链路。
 
 ## 常用命令
 
