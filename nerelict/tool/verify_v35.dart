@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.9+70'), 'pubspec 基础版本为 0.9.9 / code 70');
+  check(pubspec.contains('version: 0.9.10+71'), 'pubspec 基础版本为 0.9.10 / code 71');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.9'"), '设置页版本为 0.9.9');
+  check(settingsFile.contains("appVersion = '0.9.10'"), '设置页版本为 0.9.10');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 69;
+  const int publishedVersionCode = 70;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.9', '当前展示版本为 0.9.9');
+  check(semver == '0.9.10', '当前展示版本为 0.9.10');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -3993,6 +3993,43 @@ void main() {
   check(read('README.md').contains('v0.9.9') &&
       read('README.md').contains('主视频'),
       'README 版本历史写清 0.9.9 点击接管要点');
+
+  stdout.writeln('=== 72. 0.9.10 更新面板结构化渲染 ===');
+  final releaseInfo0910 = read('lib/models/release_info.dart');
+  final sheet0910 = read('lib/ui/update_sheet.dart');
+  check(releaseInfo0910.contains('enum NoteBlockKind') &&
+      releaseInfo0910.contains('heading') &&
+      releaseInfo0910.contains('section') &&
+      releaseInfo0910.contains('table') &&
+      releaseInfo0910.contains('listItem') &&
+      releaseInfo0910.contains('paragraph'),
+      '更新要点拆成标题 / 小节 / 表格 / 列表 / 段落五类块');
+  check(releaseInfo0910.contains('List<NoteBlock> parseNoteBlocks(String notes)') &&
+      releaseInfo0910.contains('List<NoteBlock> get noteBlocks => parseNoteBlocks(notes);'),
+      '解析纯 Dart 不依赖 Flutter，Release 模型直接暴露结构化块');
+  check(releaseInfo0910.contains('String get plainNotes'),
+      'plainNotes 保留作纯文本兜底');
+  // 只取 _inlineCleanup 函数体（到下一个顶层定义为止）；plainNotes 兜底里
+  // 仍会去反引号，不能拿来当这条断言的对象。
+  final inlineStart0910 = releaseInfo0910.indexOf('String _inlineCleanup');
+  final inlineEnd0910 = releaseInfo0910.indexOf('\nList<String> _splitTableCells');
+  final inlineCleanup0910 =
+      releaseInfo0910.substring(inlineStart0910, inlineEnd0910);
+  check(inlineCleanup0910.contains(r"RegExp(r'\[([^\]]*)\]\([^)]*\)')") &&
+      inlineCleanup0910.contains(r"RegExp(r'(\*\*|__)(.*?)\1')") &&
+      !inlineCleanup0910.contains("replaceAll('`', '')"),
+      '行内清理链接与加粗；反引号刻意保留（pointerdown 这类标记有语义）');
+  check(sheet0910.contains('info.noteBlocks') &&
+      sheet0910.contains('_buildNoteBlocks(context, blocks, p, _expanded)'),
+      '面板按结构化块渲染，不再取 plainNotes');
+  check(sheet0910.contains('展开全文') && sheet0910.contains('收起'),
+      '超长正文仍截断并支持展开 / 收起');
+  check(read('tool/verify_update.dart').contains('NoteBlockKind.table') &&
+      read('tool/verify_update.dart').contains('firstColumn'),
+      'verify_update 覆盖结构化解析与行名加粗断言');
+  check(read('README.md').contains('v0.9.10') &&
+      read('README.md').contains('结构化内容'),
+      'README 版本历史写清 0.9.10 更新面板要点');
 
   stdout.writeln();
   if (failures.isEmpty) {
