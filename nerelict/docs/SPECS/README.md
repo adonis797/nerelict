@@ -33,6 +33,7 @@ v<版本>-<slug>.md
 
 | 版本 | 主题 | 状态 | 日期 | tag / commit |
 |---|---|---|---|---|
+| 0.9.12 | 地址栏补首页按钮，⋮ 菜单补书签 | 已发版 | 2026-12-18 | v0.9.12 / 255d0b2 |
 | 0.9.11 | 修原生 HTTP 回源的 `EventSink` 跨线程投递崩溃（无独立规格，见 README 版本历史） | 已发版（MuMu 15 已验） | 2026-12-18 | v0.9.11 / 27993ed |
 | 0.9.10 | 更新面板把更新要点渲染成结构化内容（无独立规格，见 README 版本历史） | 已发版 | 2026-12-18 | v0.9.10 / d965d39 |
 | 0.9.9 | 点击接管先判主视频，原页面不再同时出声 | 已发版（真机待验） | 2026-12-18 | v0.9.9 / c21070f |
@@ -84,6 +85,7 @@ v<版本>-<slug>.md
 | 0.5.0 | `v0.5.0-separate-audio.md` | 当时的实施方案（SPECS 之前唯一一份“规格”） | 首行 `0.5.0+35`；提交 `533e266` 时 pubspec 仍为 `0.4.14+34` |
 | 0.5.3 | `v0.5.3-handoff-measurements.md` | 专题：前后台交接的基线与实测 | 被 `v0.5.3-floating-handoff.md` 引用；同属 0.5.3 |
 | 0.7.0 | `v0.7.0-tab-thumbnails.md` | 第 0 步验证：`RepaintBoundary.toImage()` 可行性 | 被 `v0.7.0-tabs.md` 与 `v0.7.1-capacity.md` 引用 |
+| 0.9.12 | `v0.9.12-rule34video-takeover.md` | 专题：rule34video.com 播放接管调研 | 真机 V2196A 实测；2026-12-20 |
 
 注意两处容易混的成对文件：`v0.5.3-floating-handoff.md` 是规格、
 `v0.5.3-handoff-measurements.md` 是实测记录；`v0.5.0-separate-audio.md` 虽是实施方案，
