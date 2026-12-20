@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.11+72'), 'pubspec 基础版本为 0.9.11 / code 72');
+  check(pubspec.contains('version: 0.9.12+73'), 'pubspec 基础版本为 0.9.12 / code 73');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.11'"), '设置页版本为 0.9.11');
+  check(settingsFile.contains("appVersion = '0.9.12'"), '设置页版本为 0.9.12');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 71;
+  const int publishedVersionCode = 72;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.11', '当前展示版本为 0.9.11');
+  check(semver == '0.9.12', '当前展示版本为 0.9.12');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4061,6 +4061,29 @@ void main() {
       mainKt.contains('ConcurrentLinkedQueue<NativeHttpStreamJob>()'),
       '并发任务表与待处理队列保持原样，未被改成主线程队列');
   check(read('README.md').contains('v0.9.11'), 'README 版本历史含 v0.9.11');
+
+  stdout.writeln('=== 74. 0.9.12 顶部补首页按钮与书签菜单 ===');
+  // 地址栏最左侧的「首页」：0.8.0 删掉的是「回到浏览器」（根路由下没有浏览器
+  // 可回，点了没反应），不是「回首页」——后者是标签自己的动作，任何形态都有意义。
+  final addrBar = bodyOf(tabs087, 'Widget _buildAddressBar(', 1400);
+  check(addrBar.contains("message: '首页'") && addrBar.contains('onTap: _goHomeActive'),
+      '地址栏最左侧有「首页」按钮，点它回首页');
+  check(addrBar.contains('Icons.home_outlined'), '首页按钮用 home 图标');
+  // ⋮ 菜单的「书签」：直达「全部网页收藏」，与「收藏本页」不是一回事。
+  check(menu087.contains("value: 'bookmarks'") && menu087.contains("Text('书签')"),
+      '⋮ 菜单有「书签」项');
+  check(tabs087.contains("case 'bookmarks':"), '书签项接到打开收藏页的分支');
+  check(tabs087.contains('Future<void> _openBookmarks()'),
+      '打开收藏页抽成 _openBookmarks，三个入口共用');
+  check(
+      tabs087.contains('onAddSite: _openBookmarks') &&
+          tabs087.contains('onAction: () => unawaited(_openBookmarks())') &&
+          tabs087.contains('unawaited(_openBookmarks())'),
+      '首页常用站点 / 查看收藏提示 / ⋮ 书签三处都走同一条路径');
+  check(
+      !RegExp(r'_openFavoritesForQuickAccess\(\)').hasMatch(tabs087),
+      '旧名 _openFavoritesForQuickAccess 的调用已全部改成 _openBookmarks');
+  check(read('README.md').contains('v0.9.12'), 'README 版本历史含 v0.9.12');
 
   stdout.writeln();
   if (failures.isEmpty) {

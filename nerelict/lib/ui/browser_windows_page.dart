@@ -835,8 +835,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     } catch (_) {}
   }
 
-  /// 常用站点的「从收藏添加」。
-  Future<void> _openFavoritesForQuickAccess() async {
+  /// 打开「全部网页收藏」。
+  ///
+  /// 三个入口共用这一条（0.9.12 起）：首页常用站点的「从收藏添加」、
+  /// 「收藏本页」提示里的「查看收藏」、⋮ 菜单的「书签」。
+  /// 原名 `_openFavoritesForQuickAccess` 只说了第一条，改名后语义与调用方对齐。
+  Future<void> _openBookmarks() async {
     if (!mounted) return;
     await _pushCovered<void>(
       MaterialPageRoute<void>(builder: (_) => const WebFavoritesPage()),
@@ -1045,7 +1049,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
                         key: ValueKey<String>('window-home-${active.id}'),
                         onOpen: (text) => _loadInWindow(active.id, text),
                         onAction: _runHomeAction,
-                        onAddSite: _openFavoritesForQuickAccess,
+                        onAddSite: _openBookmarks,
                       ),
                     ),
                   if (active != null && active.error != null && !showHome)
@@ -1123,9 +1127,13 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
 
   /// 右上角的 ⋮：两种形态共用一份，只管「这一页」的事（0.8.1）。
   ///
-  /// 归位：页面只留下载任务 / 历史记录 / 收藏本页 / 关闭当前标签；
+  /// 归位：页面只留下载任务 / 历史记录 / 收藏本页 / 书签 / 关闭当前标签；
   /// 最近关闭、关闭其他、关闭全部属于标签管理，只在切换器 ⋮ 里出现
   /// （0.8.0 §12 已定，只是代码当时没跟上）。首页形态下「收藏本页」置灰。
+  ///
+  /// 「书签」是「全部网页收藏」的别名入口（0.9.12）：收藏页本来只有首页
+  /// 收藏段一个入口，从任意页面都得先回首页才能打开，这里补一条直达。
+  /// 与「收藏本页」不是一回事——那条只管当前这一页加不加。
   Widget _buildMoreMenu(AppPalette p, BrowserWindow? active) {
     final state = context.read<WindowsState>();
     return PopupMenuButton<String>(
@@ -1144,6 +1152,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
             break;
           case 'favorite':
             _toggleFavorite();
+            break;
+          case 'bookmarks':
+            unawaited(_openBookmarks());
             break;
           case 'sniff':
             final session = _sessions[active?.id ?? ''];
@@ -1173,6 +1184,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
           enabled: active != null && !active.isHome,
           child: Text(_favoriteLabel),
         ),
+        // 0.9.12：书签 = 打开「全部网页收藏」。两种形态都能进，不置灰。
+        const PopupMenuItem<String>(value: 'bookmarks', child: Text('书签')),
         // 0.8.7：设置原来只能从首页三格 / 切换器进，任何页面都该能直达
         const PopupMenuItem<String>(value: 'settings', child: Text('设置')),
         // 0.8.1：关掉当前标签（标签数恒 ≥1，关掉最后一个是自动补首页标签）
@@ -1185,15 +1198,29 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     );
   }
 
-  /// 顶部地址栏：返回主界面 + 地址输入 + 新建 + 更多。
+  /// 顶部地址栏：首页 + 地址输入 + 嗅探 + 标签数 + 更多。
+  ///
+  /// 0.9.12：最左侧补回「首页」。0.8.0 删掉的是「回到浏览器」（根路由下没有
+  /// 浏览器可回，点了没反应），不是「回首页」——后者是标签自己的动作
+  /// （`goHome`），任何形态下都有意义，不该只能靠错误卡片里的「回到首页」。
   Widget _buildAddressBar(AppPalette p, BrowserWindow? active) {
     return Container(
       color: p.navBg,
       padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
       child: Row(
         children: <Widget>[
-          // 0.8.0：最左侧的「回到浏览器」删掉——后退交给系统返回，
-          // 根路由下本来也没有「浏览器」可回。地址栏整体左移成为视觉起点。
+          // 首页：把当前标签退回首页（清地址与标题，WebView 停到 about:blank）。
+          Tooltip(
+            message: '首页',
+            child: InkWell(
+              onTap: _goHomeActive,
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                child: Icon(Icons.home_outlined, size: 18, color: p.textSub),
+              ),
+            ),
+          ),
           Expanded(
             child: Container(
               height: 38,
@@ -1451,7 +1478,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
       _app.showToast(
         '已收藏本页',
         actionLabel: '查看收藏',
-        onAction: () => unawaited(_openFavoritesForQuickAccess()),
+        onAction: () => unawaited(_openBookmarks()),
       );
     } else {
       _toast('已取消收藏');
