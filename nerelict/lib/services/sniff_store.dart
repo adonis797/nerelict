@@ -228,6 +228,14 @@ class SniffStore {
               sessionId: event.sessionId,
               overlayScore: event.overlayScore,
               label: event.label,
+              activePlayback: event.activePlayback ||
+                  event.evidence == 'video-start' ||
+                  event.evidence == 'video-play',
+              playbackEvidence: event.playbackEvidence ||
+                  event.activePlayback ||
+                  event.evidence == 'video-start' ||
+                  event.evidence == 'video-play' ||
+                  event.evidence == 'dom',
             ),
           );
           if (result.changed) {

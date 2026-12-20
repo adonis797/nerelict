@@ -28,6 +28,8 @@ class ClickAttribution {
     required this.sessionId,
     required this.overlayScore,
     this.label = '',
+    this.activePlayback = false,
+    this.playbackEvidence = false,
   });
 
   final int sessionId;
@@ -35,6 +37,10 @@ class ClickAttribution {
 
   /// 点击目标描述，例如 `div.thumb 「第 3 集」`
   final String label;
+
+  /// 命中时页面已经有活动播放器 / 起播证据（0.9.14，用于列表标注主要视频）
+  final bool activePlayback;
+  final bool playbackEvidence;
 }
 
 /// 一条聚合后的媒体资源项。
@@ -160,6 +166,8 @@ class SniffedMedia {
   int _overlayScore = 0;
   String _clickLabel = '';
   DateTime? _lastClickAt;
+  bool _activePlayback = false;
+  bool _playbackEvidence = false;
 
   /// 最近一次归因来自哪个点击会话，用于同会话补报去重
   int _lastSession = -1;
@@ -176,6 +184,8 @@ class SniffedMedia {
   int get overlayScore => _overlayScore;
   DateTime? get lastClickAt => _lastClickAt;
   String get clickLabel => _clickLabel;
+  bool get activePlayback => _activePlayback;
+  bool get playbackEvidence => _playbackEvidence;
 
   /// 列表里的一条捕获说明，没有点击归因时为空
   String get captureNote {
@@ -231,7 +241,14 @@ class SniffedMedia {
     if (attribution.overlayScore > _overlayScore) {
       _overlayScore = attribution.overlayScore;
     }
-    return _clickHits != hadHits || _overlayScore != hadScore;
+    final hadPlayback = _activePlayback;
+    final hadPlaybackEvidence = _playbackEvidence;
+    if (attribution.activePlayback) _activePlayback = true;
+    if (attribution.playbackEvidence) _playbackEvidence = true;
+    return _clickHits != hadHits ||
+        _overlayScore != hadScore ||
+        _activePlayback != hadPlayback ||
+        _playbackEvidence != hadPlaybackEvidence;
   }
 
   /// 给用户看的短名：域名 + 文件名 + 聚合信息

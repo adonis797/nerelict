@@ -14,6 +14,7 @@ import '../models/sniffed_media.dart';
 import '../services/click_sniff.dart';
 import '../services/download_notify.dart';
 import '../services/sniff_store.dart';
+import '../services/sniff_verdict.dart';
 
 import '../state/app_state.dart';
 import 'app_theme.dart';
@@ -30,12 +31,12 @@ enum SniffGroup {
 
 SniffGroup _groupOf(SniffedMedia media) {
   if (media.kind == MediaKind.segmentGroup) return SniffGroup.segments;
-  final path = Uri.tryParse(media.url)?.path.toLowerCase() ?? '';
-  if (RegExp(r'\.(mp3|m4a|aac|flac|ogg|wav|opus)$').hasMatch(path)) {
-    return SniffGroup.audio;
-  }
+  if (isAudioResource(media)) return SniffGroup.audio;
   return SniffGroup.stream;
 }
+
+/// 顶部筛选范围：默认只列非广告，广告 / 主要视频各有专属范围。
+enum _SniffScope { regular, main, ads }
 
 /// 固定高度的嗅探结果面板：搜索 + 分类筛选 + 批量下载。
 ///
@@ -66,7 +67,7 @@ void downloadFromMedia(
   ));
 }
 
-/// 右上角「小闪电」：嗅探结果的唯一入口。
+/// 由 ⋮ 菜单的「嗅探资源」打开（0.9.14 起地址栏不再有 ⚡ 角标）。
 ///
 /// 底部横幅已移除，这里展示全部聚合结果；面板默认占 82% 并上拖到 95%，
 /// 点条目可查看完整地址，播放/下载入口保持原样。
@@ -181,8 +182,8 @@ class SniffSheetState extends State<SniffSheet> {
   /// 只看「点击后浮层播放」的捕获结果
   bool _overlayOnly = false;
 
-  /// 是否展开疑似广告（默认折叠：列表顶部不再被广告占满）
-  bool _showAds = false;
+  /// 当前筛选范围：默认只列非广告，疑似广告默认折叠。
+  _SniffScope _scope = _SniffScope.regular;
 
   @override
   void dispose() {
@@ -190,14 +191,35 @@ class SniffSheetState extends State<SniffSheet> {
     super.dispose();
   }
 
-  List<SniffedMedia> _visible(List<SniffedMedia> all) {
+  bool _matchesScope(SniffVerdict verdict) => switch (_scope) {
+        _SniffScope.regular => !verdict.isAd,
+        _SniffScope.main => verdict.isMainVideo,
+        _SniffScope.ads => verdict.isAd,
+      };
+
+  void _selectScope(_SniffScope scope) {
+    setState(() {
+      _scope = scope;
+      // 换范围同时清掉分组 / 浮层筛选，避免旧条件组合出无路可退的空态。
+      _group = null;
+      _overlayOnly = false;
+    });
+  }
+
+  List<SniffedMedia> _visible(
+    List<SniffedMedia> all,
+    SniffReport report,
+  ) {
     final q = _query.trim().toLowerCase();
     return all.where((m) {
-      if (m.suspectAd && !_showAds) return false;
+      final verdict = report.verdictFor(m);
+      if (!_matchesScope(verdict)) return false;
       if (_overlayOnly && !m.overlayPlay) return false;
       if (_group != null && _groupOf(m) != _group) return false;
       if (q.isEmpty) return true;
-      return m.label.toLowerCase().contains(q) ||
+      return verdict.label.toLowerCase().contains(q) ||
+          verdict.reason.toLowerCase().contains(q) ||
+          m.label.toLowerCase().contains(q) ||
           m.url.toLowerCase().contains(q) ||
           m.kindLabel.toLowerCase().contains(q) ||
           m.captureNote.toLowerCase().contains(q);
@@ -256,163 +278,275 @@ class SniffSheetState extends State<SniffSheet> {
       listenable: _listen,
       builder: (context, _) {
         final all = widget.store.items;
-        final items = _visible(all);
+        final report = buildSniffReport(all);
+        final items = _visible(all, report);
+        final scoped = all
+            .where((m) => _matchesScope(report.verdictFor(m)))
+            .toList(growable: false);
         final hints = widget.store.hints;
-        final overlayCount = all.where((m) => m.overlayPlay).length;
-        final adCount = all.where((m) => m.suspectAd).length;
+        final overlayCount = scoped.where((m) => m.overlayPlay).length;
         final counts = <SniffGroup, int>{
           for (final g in SniffGroup.values)
-            g: all.where((m) => _groupOf(m) == g).length,
+            g: scoped.where((m) => _groupOf(m) == g).length,
         };
         final groups =
             SniffGroup.values.where((g) => (counts[g] ?? 0) > 0).toList();
 
-        return Column(
-          children: <Widget>[
-            _header(p, all, items),
-            _toolbar(p, groups, counts, all.length, overlayCount, adCount),
-            Expanded(
-              child: Column(
-                children: <Widget>[
-                  if (hints.isNotEmpty) _hintCard(p, hints),
-                  Expanded(
-                    child: all.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 32),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Icon(Icons.radar_outlined,
-                                      size: 40, color: p.textDisabled),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    '还没有嗅探到视频资源',
-                                    style: TextStyle(
-                                        fontSize: 13, color: p.textFaint),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '先点一下页面里的视频封面，或在这里重新嗅探一次',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                        fontSize: 11.5, color: p.textDisabled),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  TextButton.icon(
-                                    onPressed: _resniffing ? null : _resniff,
-                                    icon: _resniffing
-                                        ? const SizedBox(
-                                            width: 14,
-                                            height: 14,
-                                            child: CircularProgressIndicator(
-                                                strokeWidth: 2),
-                                          )
-                                        : const Icon(Icons.refresh, size: 16),
-                                    label:
-                                        Text(_resniffing ? '正在重新嗅探' : '重新嗅探'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )
-                        : items.isEmpty
-                            ? Center(
-                                child: Text(
-                                  _overlayOnly
-                                      ? '还没有捕获到浮层播放的视频'
-                                      : (adCount > 0 && !_showAds
-                                          ? '只嗅探到 $adCount 个疑似广告，点「疑似广告」可查看'
-                                          : '当前筛选下没有资源'),
-                                  style: TextStyle(
-                                      fontSize: 12.5, color: p.textFaint),
-                                ),
-                              )
-                            : ListView.separated(
-                                padding: EdgeInsets.only(
-                                    bottom: widget.hasPlayer ? 140 : 20),
-                                itemCount: items.length,
-                                separatorBuilder: (_, __) =>
-                                    Divider(height: 1, color: p.border),
-                                itemBuilder: (context, i) =>
-                                    _tile(context, p, items[i]),
-                              ),
-                  ),
-                ],
+        return SafeArea(
+          top: false,
+          child: Column(
+            children: <Widget>[
+              _header(p, all, items, report),
+              _toolbar(
+                p,
+                groups,
+                counts,
+                report,
+                overlayCount,
               ),
-            ),
-          ],
+              Expanded(
+                child: Column(
+                  children: <Widget>[
+                    if (hints.isNotEmpty) _hintCard(p, hints),
+                    Expanded(
+                      child: all.isEmpty
+                          ? _emptyState(p)
+                          : items.isEmpty
+                              ? _filteredEmpty(p, report)
+                              : ListView.separated(
+                                  padding: EdgeInsets.only(
+                                      bottom: widget.hasPlayer ? 140 : 20),
+                                  itemCount: items.length,
+                                  separatorBuilder: (_, __) =>
+                                      Divider(height: 1, color: p.border),
+                                  itemBuilder: (context, i) => _tile(
+                                    context,
+                                    p,
+                                    items[i],
+                                    report.verdictFor(items[i]),
+                                  ),
+                                ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
   }
 
-  Widget _header(
-      AppPalette p, List<SniffedMedia> all, List<SniffedMedia> items) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
-      child: Row(
-        children: <Widget>[
-          Icon(Icons.bolt, color: p.accent, size: 19),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  all.isEmpty ? '嗅探资源' : '已聚合 ${all.length} 个资源',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: p.text,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '同一视频的分片与码率变体已合并，不重复列出',
-                  style: TextStyle(fontSize: 10.5, color: p.textFaint),
-                ),
-              ],
+  Widget _emptyState(AppPalette p) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.radar_outlined, size: 40, color: p.textDisabled),
+            const SizedBox(height: 12),
+            Text(
+              '还没有嗅探到视频资源',
+              style: TextStyle(fontSize: 13, color: p.textFaint),
             ),
+            const SizedBox(height: 4),
+            Text(
+              '先点一下页面里的视频封面，或在这里重新嗅探一次',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, color: p.textDisabled),
+            ),
+            const SizedBox(height: 12),
+            TextButton.icon(
+              onPressed: _resniffing ? null : _resniff,
+              icon: _resniffing
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh, size: 16),
+              label: Text(_resniffing ? '正在重新嗅探' : '重新嗅探'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _filteredEmpty(AppPalette p, SniffReport report) {
+    final onlyAdsHidden = _scope == _SniffScope.regular &&
+        report.regularCount == 0 &&
+        report.adCount > 0;
+    final message = onlyAdsHidden
+        ? '未发现主要视频；只嗅探到 ${report.adCount} 个疑似广告，点「疑似广告」可查看'
+        : (_overlayOnly ? '还没有捕获到浮层播放的视频' : '当前筛选下没有资源');
+    final resettable = _scope != _SniffScope.regular ||
+        _group != null ||
+        _overlayOnly ||
+        _query.isNotEmpty;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: p.textFaint),
+            ),
+            if (onlyAdsHidden) ...<Widget>[
+              const SizedBox(height: 6),
+              TextButton.icon(
+                onPressed: () => _selectScope(_SniffScope.ads),
+                icon: const Icon(Icons.report_gmailerrorred, size: 16),
+                label: Text('查看疑似广告 ${report.adCount}'),
+              ),
+            ],
+            if (resettable && !onlyAdsHidden) ...<Widget>[
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: _resetFilters,
+                child: const Text('清除筛选'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _resetFilters() {
+    _search.clear();
+    setState(() {
+      _query = '';
+      _group = null;
+      _overlayOnly = false;
+      _scope = _SniffScope.regular;
+    });
+  }
+
+  String _summaryText(SniffReport report) {
+    final parts = <String>[
+      if (report.mainCount > 0)
+        '主要视频 ${report.mainCount}'
+      else
+        '未确认主要视频',
+      if (report.candidateCount > 0) '视频候选 ${report.candidateCount}',
+      if (report.adCount > 0) '疑似广告 ${report.adCount}',
+      if (report.otherCount > 0) '其他 ${report.otherCount}',
+    ];
+    return parts.join(' · ');
+  }
+
+  Widget _header(
+    AppPalette p,
+    List<SniffedMedia> all,
+    List<SniffedMedia> items,
+    SniffReport report,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.bolt, color: p.accent, size: 19),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      all.isEmpty ? '嗅探资源' : '已聚合 ${all.length} 个资源',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: p.text,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      all.isEmpty
+                          ? '同一视频的分片与码率变体已合并，不重复列出'
+                          : _summaryText(report),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, color: p.textFaint),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip:
+                    _resniffing ? '正在重新嗅探' : '重新嗅探（含重置点击捕获）',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints.tightFor(width: 36, height: 36),
+                icon: _resniffing
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+                        ),
+                      )
+                    : Icon(Icons.refresh, size: 18, color: p.accent),
+                onPressed: _resniffing ? null : _resniff,
+              ),
+              IconButton(
+                tooltip: '清空嗅探结果',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints.tightFor(width: 36, height: 36),
+                icon:
+                    Icon(Icons.delete_outline, size: 18, color: p.textFaint),
+                onPressed: all.isEmpty ? null : widget.state.clearSniffed,
+              ),
+            ],
           ),
           if (items.isNotEmpty)
-            FilledButton.tonalIcon(
-              onPressed: () => _downloadAll(items),
-              icon: const Icon(Icons.download, size: 16),
-              label: Text('全部下载 ${items.length}'),
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            Padding(
+              padding: const EdgeInsets.only(top: 6, right: 4),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 6,
+                children: <Widget>[
+                  FilledButton.tonalIcon(
+                    onPressed: () => _downloadAll(items),
+                    icon: const Icon(Icons.download, size: 16),
+                    label: Text('全部下载 ${items.length}'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      minimumSize: const Size(0, 38),
+                    ),
+                  ),
+                  // 0.9.3：一次把当前筛选结果按顺序播完
+                  OutlinedButton.icon(
+                    onPressed: () => _playAll(items),
+                    icon: const Icon(Icons.playlist_play, size: 18),
+                    label: Text('播放全部 ${items.length} 个'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: p.accent,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      minimumSize: const Size(0, 38),
+                    ),
+                  ),
+                ],
               ),
             ),
-          // 0.9.3：一次把当前筛选结果按顺序播完
-          if (items.isNotEmpty)
-            IconButton(
-              tooltip: '播放全部 ${items.length} 个',
-              icon: Icon(Icons.playlist_play, size: 22, color: p.accent),
-              onPressed: () => _playAll(items),
-            ),
-          IconButton(
-            tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（含重置点击捕获）',
-            icon: _resniffing
-                ? SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(p.accent),
-                    ),
-                  )
-                : Icon(Icons.refresh, size: 18, color: p.accent),
-            onPressed: _resniffing ? null : _resniff,
-          ),
-          IconButton(
-            tooltip: '清空嗅探结果',
-            icon: Icon(Icons.delete_outline, size: 18, color: p.textFaint),
-            onPressed: all.isEmpty ? null : widget.state.clearSniffed,
-          ),
         ],
       ),
     );
@@ -422,9 +556,8 @@ class SniffSheetState extends State<SniffSheet> {
     AppPalette p,
     List<SniffGroup> groups,
     Map<SniffGroup, int> counts,
-    int total,
+    SniffReport report,
     int overlayCount,
-    int adCount,
   ) {
     return Column(
       children: <Widget>[
@@ -473,11 +606,29 @@ class SniffSheetState extends State<SniffSheet> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: <Widget>[
-              _chip(p, '全部', total, _group == null,
-                  () => setState(() => _group = null)),
+              _chip(p, '全部', report.regularCount,
+                  _scope == _SniffScope.regular, () => _selectScope(_SniffScope.regular)),
+              if (report.mainCount > 0)
+                _chip(
+                  p,
+                  '主要视频',
+                  report.mainCount,
+                  _scope == _SniffScope.main,
+                  () => _selectScope(_SniffScope.main),
+                  icon: Icons.play_circle_outline,
+                ),
+              if (report.adCount > 0)
+                _chip(
+                  p,
+                  '疑似广告',
+                  report.adCount,
+                  _scope == _SniffScope.ads,
+                  () => _selectScope(_SniffScope.ads),
+                  icon: Icons.report_gmailerrorred,
+                ),
               for (final g in groups)
                 _chip(p, g.label, counts[g] ?? 0, _group == g,
-                    () => setState(() => _group = g)),
+                    () => setState(() => _group = _group == g ? null : g)),
               if (overlayCount > 0)
                 _chip(
                   p,
@@ -486,15 +637,6 @@ class SniffSheetState extends State<SniffSheet> {
                   _overlayOnly,
                   () => setState(() => _overlayOnly = !_overlayOnly),
                   icon: Icons.picture_in_picture_alt,
-                ),
-              if (adCount > 0)
-                _chip(
-                  p,
-                  '疑似广告',
-                  adCount,
-                  _showAds,
-                  () => setState(() => _showAds = !_showAds),
-                  icon: Icons.report_gmailerrorred,
                 ),
             ],
           ),
@@ -604,81 +746,197 @@ class SniffSheetState extends State<SniffSheet> {
     );
   }
 
-  Widget _tile(BuildContext context, AppPalette p, SniffedMedia m) {
+  Widget _tile(
+    BuildContext context,
+    AppPalette p,
+    SniffedMedia m,
+    SniffVerdict verdict,
+  ) {
     final agg = <String>[
       if (m.variantCount > 0) '${m.variantCount + 1} 个地址',
       if (m.segmentCount > 0) '${m.segmentCount} 个分片',
     ].join(' · ');
-    final note = <String>[
-      if (m.suspectAd) '疑似广告 · ${m.adReason}',
+    // 判定依据放最前：窄屏下说明会被省略号截断，主要视频 / 广告必须第一眼看到。
+    final meta = <String>[
+      verdict.reason,
+      if (m.clickLabel.isNotEmpty) m.clickLabel,
+      if (m.clickHits > 1) '捕获 ${m.clickHits} 次',
       // 鉴权头只在内存里、不落盘，这里只提示「带了头」，不暴露名字之外的内容
       if (m.requestHeaders.isNotEmpty) '已带鉴权头',
-      m.captureNote,
+      m.kindLabel,
+      m.source,
+      if (agg.isNotEmpty) agg,
     ].where((e) => e.isNotEmpty).join(' · ');
-    return ListTile(
-      dense: true,
-      onTap: () => showFullMediaUrl(context, p, m),
-      leading: Icon(
-        m.suspectAd
-            ? Icons.report_gmailerrorred
-            : (m.overlayPlay
-                ? Icons.picture_in_picture_alt
-                : (m.isPlayable
-                    ? Icons.playlist_play
-                    : Icons.view_list_outlined)),
-        size: 20,
-        color: m.suspectAd ? p.textFaint : p.accent,
+    final roleColor = _sniffRoleColor(p, verdict.role);
+    return InkWell(
+      onTap: () => showFullMediaUrl(context, p, m, verdict: verdict),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 10, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: roleColor.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(p.isCyber ? 3 : 9),
+                  ),
+                  child: Icon(
+                    verdict.isAd
+                        ? Icons.report_gmailerrorred
+                        : (m.overlayPlay
+                            ? Icons.picture_in_picture_alt
+                            : ((m.isPlayable || m.needsSegmentDownload)
+                                ? Icons.playlist_play
+                                : Icons.view_list_outlined)),
+                    size: 19,
+                    color: verdict.isAd ? p.textFaint : roleColor,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          _SniffRoleBadge(palette: p, verdict: verdict),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              m.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 13, color: p.text),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        meta,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          height: 1.35,
+                          color: verdict.isMainVideo ? p.accent : p.textFaint,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        m.url,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10, color: p.textDisabled),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: <Widget>[
+                if (m.isPlayable || m.needsSegmentDownload)
+                  Tooltip(
+                    message: m.isPlayable
+                        ? '用 Nerelict 打开'
+                        : '用已嗅探的分片边下边播',
+                    child: TextButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        widget.onPlay(m);
+                      },
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: Text(m.isPlayable ? '播放' : '边下边播'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: p.accent,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        minimumSize: const Size(0, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                  ),
+                Tooltip(
+                  message: '加入下载',
+                  child: TextButton.icon(
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      downloadFromMedia(widget.pageContext, widget.state, m);
+                    },
+                    icon: const Icon(Icons.download_outlined, size: 17),
+                    label: const Text('下载'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: p.accent,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      minimumSize: const Size(0, 36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
-      title: Text(
-        m.label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 13, color: p.text),
+    );
+  }
+}
+
+Color _sniffRoleColor(AppPalette p, SniffRole role) => switch (role) {
+      SniffRole.mainVideo => p.accent,
+      SniffRole.candidate => p.textSub,
+      SniffRole.ad => kDanger,
+      SniffRole.auxiliary => p.textFaint,
+    };
+
+IconData _sniffRoleIcon(SniffRole role) => switch (role) {
+      SniffRole.mainVideo => Icons.play_circle_outline,
+      SniffRole.candidate => Icons.video_library_outlined,
+      SniffRole.ad => Icons.report_gmailerrorred,
+      SniffRole.auxiliary => Icons.audiotrack,
+    };
+
+class _SniffRoleBadge extends StatelessWidget {
+  const _SniffRoleBadge({required this.palette, required this.verdict});
+
+  final AppPalette palette;
+  final SniffVerdict verdict;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _sniffRoleColor(palette, verdict.role);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(palette.isCyber ? 2 : 5),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
       ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          Icon(_sniffRoleIcon(verdict.role), size: 12, color: color),
+          const SizedBox(width: 3),
           Text(
-            // 判定说明放最前：窄屏下副标题会被省略号截断，
-            // 「疑似广告 · 路径段 /ads」必须第一眼就能看到
-            '${note.isEmpty ? '' : '$note · '}'
-            '${m.kindLabel} · ${m.source}${agg.isEmpty ? '' : ' · $agg'}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            verdict.label,
             style: TextStyle(
-              fontSize: 11,
-              color: m.overlayPlay ? p.accent : p.textFaint,
+              fontSize: 10.5,
+              height: 1.2,
+              fontWeight: FontWeight.w700,
+              color: color,
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            m.url,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10, color: p.textDisabled),
-          ),
-        ],
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (m.isPlayable || m.needsSegmentDownload)
-            IconButton(
-              tooltip: m.isPlayable ? '用 Nerelict 打开' : '用已嗅探的分片边下边播',
-              icon: Icon(Icons.play_circle_outline, color: p.accent),
-              onPressed: () {
-                Navigator.of(context).pop();
-                widget.onPlay(m);
-              },
-            ),
-          IconButton(
-            tooltip: '加入下载',
-            icon: Icon(Icons.download, color: p.accent),
-            onPressed: () {
-              Navigator.of(context).pop();
-              downloadFromMedia(widget.pageContext, widget.state, m);
-            },
           ),
         ],
       ),
@@ -688,17 +946,51 @@ class SniffSheetState extends State<SniffSheet> {
 
 /// 点条目查看完整资源地址（可选择复制），避免列表里长 URL 被折叠。
 
-void showFullMediaUrl(BuildContext context, AppPalette p, SniffedMedia media) {
+void showFullMediaUrl(
+  BuildContext context,
+  AppPalette p,
+  SniffedMedia media, {
+  SniffVerdict? verdict,
+}) {
   showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
       backgroundColor: p.surface,
-      title:
-          Text(media.kindLabel, style: TextStyle(fontSize: 15, color: p.text)),
+      title: Row(
+        children: <Widget>[
+          if (verdict != null) ...<Widget>[
+            _SniffRoleBadge(palette: p, verdict: verdict),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: Text(
+              media.kindLabel,
+              style: TextStyle(fontSize: 15, color: p.text),
+            ),
+          ),
+        ],
+      ),
       content: SingleChildScrollView(
-        child: SelectableText(
-          media.url,
-          style: TextStyle(fontSize: 12, color: p.textSub, height: 1.5),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (verdict != null) ...<Widget>[
+              Text(
+                '判定依据：${verdict.reason}',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: verdict.isAd ? kDanger : p.textSub,
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+            SelectableText(
+              media.url,
+              style: TextStyle(fontSize: 12, color: p.textSub, height: 1.5),
+            ),
+          ],
         ),
       ),
       actions: <Widget>[

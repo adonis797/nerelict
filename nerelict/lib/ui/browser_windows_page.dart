@@ -75,6 +75,7 @@ import 'widgets/tab_count_button.dart';
 import 'tab_page_view.dart';
 import 'web_favorites_page.dart';
 import 'settings_tab.dart';
+import 'widgets/app_menu.dart';
 
 typedef _WindowPageLoad = Future<void> Function(
   Uri uri, {
@@ -1081,10 +1082,10 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     );
   }
 
-  /// 首页形态的顶栏（0.8.0）：品牌 + 标签数 + ⋮。
+  /// 首页形态的顶栏（0.8.0）：品牌 + 收藏 + 下载 + 标签数 + ⋮。
   ///
   /// **没有 `+`**：新建标签只留在切换器顶栏（低频动作不占顶部空间），
-  /// 这与 Chrome 首页的形态一致。右上角固定是「方框数字」，点它进切换器。
+  /// 这与 Chrome 首页的形态一致。其右是收藏 / 下载图标与「方框数字」，后者点进切换器。
   Widget _buildHomeTopBar(AppPalette p, BrowserWindow? active) {
     final state = context.read<WindowsState>();
     return Container(
@@ -1113,6 +1114,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
             ),
           ),
           const Spacer(),
+          _buildTopActions(p, active),
           TabCountButton(
             count: state.count,
             max: maxTabs,
@@ -1125,33 +1127,97 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     );
   }
 
+  /// 顶栏的常用动作（0.9.14）：收藏本页、下载任务从 ⋮ 提出来，两种形态同排。
+  Widget _buildTopActions(AppPalette p, BrowserWindow? active) {
+    final hasPage =
+        active != null && !active.isHome && (active.url?.isNotEmpty ?? false);
+    final isFavorite = hasPage && _isFavorite(active);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        IconButton(
+          tooltip: _favoriteLabel,
+          onPressed: hasPage ? _toggleFavorite : null,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+          icon: Icon(
+            isFavorite ? Icons.bookmark : Icons.bookmark_border,
+            size: 20,
+            color: !hasPage
+                ? p.textDisabled
+                : (isFavorite ? p.accent : p.textSub),
+          ),
+        ),
+        IconButton(
+          tooltip: '下载任务',
+          onPressed: _openDownloadTasks,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+          icon: Icon(Icons.download_outlined, size: 20, color: p.textSub),
+        ),
+      ],
+    );
+  }
+
   /// 右上角的 ⋮：两种形态共用一份，只管「这一页」的事（0.8.1）。
   ///
-  /// 归位：页面只留下载任务 / 历史记录 / 收藏本页 / 书签 / 关闭当前标签；
+  /// 归位：页面只留嗅探资源 / 历史记录 / 书签 / 设置 / 关闭当前标签；
   /// 最近关闭、关闭其他、关闭全部属于标签管理，只在切换器 ⋮ 里出现
-  /// （0.8.0 §12 已定，只是代码当时没跟上）。首页形态下「收藏本页」置灰。
+  /// （0.8.0 §12 已定，只是代码当时没跟上）。首页形态下顶栏「收藏本页」图标置灰。
   ///
   /// 「书签」是「全部网页收藏」的别名入口（0.9.12）：收藏页本来只有首页
   /// 收藏段一个入口，从任意页面都得先回首页才能打开，这里补一条直达。
   /// 与「收藏本页」不是一回事——那条只管当前这一页加不加。
+  /// 0.9.14：收藏 / 下载提到顶栏图标，余下每项都用 `showAppMenu` 并带前置图标。
   Widget _buildMoreMenu(AppPalette p, BrowserWindow? active) {
     final state = context.read<WindowsState>();
-    return PopupMenuButton<String>(
+    final sniffCount = active == null ? 0 : _sniffCountOf(active);
+    return AppMenuIconButton(
+      icon: Icons.more_vert,
+      size: 20,
+      color: p.textSub,
       tooltip: '更多',
-      icon: Icon(Icons.more_vert, size: 20, color: p.textSub),
+      items: <AppMenuItem<Object?>>[
+        AppMenuItem<Object?>(
+          value: 'sniff',
+          label: '嗅探资源',
+          icon: Icons.bolt,
+          enabled: active != null &&
+              !active.isHome &&
+              _sessions.containsKey(active.id),
+          trailingText: sniffCount > 0 ? '$sniffCount' : null,
+        ),
+        const AppMenuItem<Object?>(
+          value: 'history',
+          label: '历史记录',
+          icon: Icons.history,
+        ),
+        const AppMenuItem<Object?>(
+          value: 'bookmarks',
+          label: '书签',
+          icon: Icons.collections_bookmark_outlined,
+        ),
+        const AppMenuItem<Object?>(
+          value: 'settings',
+          label: '设置',
+          icon: Icons.settings_outlined,
+        ),
+        AppMenuItem<Object?>(
+          value: 'close',
+          label: '关闭当前标签',
+          icon: Icons.close,
+          enabled: active != null && state.count > 1,
+        ),
+      ],
       onSelected: (value) {
         switch (value) {
-          case 'downloads':
-            _openDownloadTasks();
-            break;
           case 'history':
             _openHistory();
             break;
           case 'close':
             if (active != null) _closeWindow(active.id);
-            break;
-          case 'favorite':
-            _toggleFavorite();
             break;
           case 'bookmarks':
             unawaited(_openBookmarks());
@@ -1165,44 +1231,15 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
             break;
         }
       },
-      itemBuilder: (_) => <PopupMenuEntry<String>>[
-        // 0.8.7：嗅探原来只有地址栏那颗 ⚡，不好找；这里补一个入口。
-        // 首页没有页面可嗅，会话也可能还没建好——置灰而不是隐藏（同上）。
-        PopupMenuItem<String>(
-          value: 'sniff',
-          enabled: active != null &&
-              !active.isHome &&
-              _sessions.containsKey(active.id),
-          child: const Text('嗅探资源'),
-        ),
-        const PopupMenuItem<String>(value: 'downloads', child: Text('下载任务')),
-        const PopupMenuItem<String>(value: 'history', child: Text('历史记录')),
-        // 停在首页时没有网址可收藏，置灰而不是隐藏——
-        // 隐藏会让同一份菜单在不同形态下长度不同，用户会以为是 bug
-        PopupMenuItem<String>(
-          value: 'favorite',
-          enabled: active != null && !active.isHome,
-          child: Text(_favoriteLabel),
-        ),
-        // 0.9.12：书签 = 打开「全部网页收藏」。两种形态都能进，不置灰。
-        const PopupMenuItem<String>(value: 'bookmarks', child: Text('书签')),
-        // 0.8.7：设置原来只能从首页三格 / 切换器进，任何页面都该能直达
-        const PopupMenuItem<String>(value: 'settings', child: Text('设置')),
-        // 0.8.1：关掉当前标签（标签数恒 ≥1，关掉最后一个是自动补首页标签）
-        PopupMenuItem<String>(
-          value: 'close',
-          enabled: active != null && state.count > 1,
-          child: const Text('关闭当前标签'),
-        ),
-      ],
     );
   }
 
-  /// 顶部地址栏：首页 + 地址输入 + 嗅探 + 标签数 + 更多。
+  /// 顶部地址栏：首页 + 地址输入 + 收藏 + 下载 + 标签数 + 更多。
   ///
   /// 0.9.12：最左侧补回「首页」。0.8.0 删掉的是「回到浏览器」（根路由下没有
   /// 浏览器可回，点了没反应），不是「回首页」——后者是标签自己的动作
   /// （`goHome`），任何形态下都有意义，不该只能靠错误卡片里的「回到首页」。
+  /// 0.9.14：移除地址栏右侧的嗅探角标，嗅探统一走 ⋮ 菜单。
   Widget _buildAddressBar(AppPalette p, BrowserWindow? active) {
     return Container(
       color: p.navBg,
@@ -1280,33 +1317,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
               ),
             ),
           ),
-          if (_sniffCountOf(active) > 0)
-            InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () {
-                final id = active?.id;
-                final session = id == null ? null : _sessions[id];
-                if (session != null) _showSniffSheet(session);
-              },
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 2),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: p.surfaceAlt,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: p.border),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(Icons.bolt, size: 14, color: p.accent),
-                    const SizedBox(width: 2),
-                    Text('${_sniffCountOf(active)}',
-                        style: TextStyle(fontSize: 11.5, color: p.textSub)),
-                  ],
-                ),
-              ),
-            ),
+          _buildTopActions(p, active),
           // 0.8.0：网页形态也补上标签入口——以前这里没有，切标签得先回首页
           TabCountButton(
             count: context.read<WindowsState>().count,
@@ -1446,7 +1457,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     if (mounted) setState(() {});
   }
 
-  /// 当前标签是否已在收藏里（决定菜单文案）。
+  /// 当前标签是否已在收藏里（决定顶栏收藏图标的提示）。
   ///
   /// `context.watch` 在 build 里已经订阅了收藏状态；这里用 read 取快照，
   /// 只在 build 时读一次，不影响重建。
@@ -1455,6 +1466,15 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     if (w == null || w.isHome || w.url == null) return '收藏本页';
     final fav = context.read<WebFavoritesState>();
     return fav.contains(w.url!) ? '取消收藏' : '收藏本页';
+  }
+
+  /// 当前标签页是否已收藏，供顶栏书签图标高亮（0.9.14）。
+  bool _isFavorite(BrowserWindow? active) {
+    final url = active?.url;
+    if (url == null || url.isEmpty) return false;
+    return context.select<WebFavoritesState, bool>(
+      (fav) => fav.contains(url),
+    );
   }
 
   /// 收藏 / 取消收藏当前标签页（0.7.9）。
@@ -1483,7 +1503,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     } else {
       _toast('已取消收藏');
     }
-    setState(() {}); // 菜单文案跟着换（收藏本页 / 取消收藏）
+    setState(() {}); // 收藏图标与提示跟着换（收藏本页 / 取消收藏）
   }
 
   /// 打开「最近关闭」弹层（0.7.9）。

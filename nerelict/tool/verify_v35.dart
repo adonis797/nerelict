@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.12+73'), 'pubspec 基础版本为 0.9.12 / code 73');
+  check(pubspec.contains('version: 0.9.14+74'), 'pubspec 基础版本为 0.9.14 / code 74');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.12'"), '设置页版本为 0.9.12');
+  check(settingsFile.contains("appVersion = '0.9.14'"), '设置页版本为 0.9.14');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 72;
+  const int publishedVersionCode = 73;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.12', '当前展示版本为 0.9.12');
+  check(semver == '0.9.14', '当前展示版本为 0.9.14');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -816,8 +816,9 @@ void main() {
   check(browserText.contains('_autoSkippedAd'), '同一次广告跳转只回退一次，避免死循环');
   check(
       read('lib/ui/sniff_sheet.dart').contains("'疑似广告'") &&
-          read('lib/ui/sniff_sheet.dart').contains('_showAds'),
-      '面板提供疑似广告筛选，默认折叠');
+          read('lib/ui/sniff_sheet.dart').contains('_SniffScope.ads') &&
+          read('lib/ui/sniff_sheet.dart').contains('_matchesScope'),
+      '面板提供疑似广告专属范围，默认只列非广告资源');
   check(browserText.contains('isHighConfidenceAd'), '只有高置信广告页才自动回退');
 
   final playerText = read('lib/ui/player_page.dart');
@@ -2036,9 +2037,10 @@ void main() {
 
   // 下载入口与进行中圆点
   check(
-      windowsUi.contains("value: 'downloads', child: Text('下载任务')") &&
+      windowsUi.contains("tooltip: '下载任务'") &&
+          windowsUi.contains('onPressed: _openDownloadTasks') &&
           windowsUi.contains('DownloadTasksPage'),
-      '⋮ 菜单有「下载任务」并跳到下载页');
+      '顶栏有「下载任务」图标并跳到下载页（0.9.14 从 ⋮ 移出）');
   // 0.8.0：圆点从底栏的窗口按钮挪到右上角标签数按钮上，能力不丢
   check(
       windowsUi.contains('bool get _hasActiveDownload') &&
@@ -2656,8 +2658,10 @@ void main() {
   check(tabs079.contains('_toggleFavorite'), '有「收藏本页 / 取消收藏」');
   check(tabs079.contains("return fav.contains(w.url!) ? '取消收藏' : '收藏本页';"),
       '已在收藏里时文案变成「取消收藏」');
-  check(tabs079.contains('enabled: active != null && !active.isHome'),
-      '停在首页时「收藏本页」置灰（没有网址可收藏）');
+  check(
+      tabs079.contains('onPressed: hasPage ? _toggleFavorite : null') &&
+          tabs079.contains('!active.isHome && (active.url?.isNotEmpty ?? false)'),
+      '停在首页时「收藏本页」图标置灰（没有网址可收藏）');
   check(
       ws079.contains('Future<void> loadClosedTabs()') &&
           ws079.contains('Future<void> rememberClosed(BrowserWindow w)'),
@@ -2857,8 +2861,8 @@ void main() {
   // 网页形态 ⋮
   check(
       tabs080.contains("value: 'history'") &&
-          tabs080.contains("value: 'downloads'"),
-      '⋮ 里有历史记录与下载任务');
+          tabs080.contains("tooltip: '下载任务'"),
+      '⋮ 里有历史记录，下载任务在顶栏图标（0.9.14）');
   check(tabs080.contains("value: 'close'"), '⋮ 里有关闭当前标签');
   check(!tabs080.contains("value: 'windows'"), '⋮ 里没有与标签数重复的「标签页」');
 
@@ -2955,14 +2959,16 @@ void main() {
       '收起总览是独立动作，_leaveTabs 已删');
 
   // 菜单归位
+  final menu081 = bodyOf(tabs081, 'Widget _buildMoreMenu(', 3200);
   check(
-      tabs081.contains("value: 'downloads'") &&
-          tabs081.contains("value: 'history'") &&
-          tabs081.contains("value: 'favorite'") &&
-          tabs081.contains("value: 'close'") &&
-          tabs081.contains("value: 'sniff'") &&
-          tabs081.contains("value: 'settings'"),
-      '页面 ⋮ 六项：嗅探资源 / 下载任务 / 历史记录 / 收藏本页 / 设置 / 关闭当前标签');
+      menu081.contains("value: 'history'") &&
+          menu081.contains("value: 'bookmarks'") &&
+          menu081.contains("value: 'close'") &&
+          menu081.contains("value: 'sniff'") &&
+          menu081.contains("value: 'settings'") &&
+          !menu081.contains("value: 'downloads'") &&
+          !menu081.contains("value: 'favorite'"),
+      '页面 ⋮ 余下五项：嗅探资源 / 历史记录 / 书签 / 设置 / 关闭当前标签；收藏与下载在顶栏');
   check(
       !tabs081.contains("value: 'close_others'") &&
           !tabs081.contains("value: 'close_all'") &&
@@ -4070,7 +4076,8 @@ void main() {
       '地址栏最左侧有「首页」按钮，点它回首页');
   check(addrBar.contains('Icons.home_outlined'), '首页按钮用 home 图标');
   // ⋮ 菜单的「书签」：直达「全部网页收藏」，与「收藏本页」不是一回事。
-  check(menu087.contains("value: 'bookmarks'") && menu087.contains("Text('书签')"),
+  check(
+      menu087.contains("value: 'bookmarks'") && menu087.contains("label: '书签'"),
       '⋮ 菜单有「书签」项');
   check(tabs087.contains("case 'bookmarks':"), '书签项接到打开收藏页的分支');
   check(tabs087.contains('Future<void> _openBookmarks()'),
@@ -4084,6 +4091,93 @@ void main() {
       !RegExp(r'_openFavoritesForQuickAccess\(\)').hasMatch(tabs087),
       '旧名 _openFavoritesForQuickAccess 的调用已全部改成 _openBookmarks');
   check(read('README.md').contains('v0.9.12'), 'README 版本历史含 v0.9.12');
+
+  stdout.writeln('=== 75. 0.9.14 顶栏快捷图标、菜单图标与嗅探标注 ===');
+  final tabs914 = read('lib/ui/browser_windows_page.dart');
+  final home914 = bodyOf(tabs914, 'Widget _buildHomeTopBar(', 2600);
+  final addr914 = bodyOf(tabs914, 'Widget _buildAddressBar(', 5600);
+  final actions914 = bodyOf(tabs914, 'Widget _buildTopActions(', 2400);
+  final menu914 = bodyOf(tabs914, 'Widget _buildMoreMenu(', 5000);
+  final sheet914 = read('lib/ui/sniff_sheet.dart');
+  final verdict914 = read('lib/services/sniff_verdict.dart');
+  final readme914 = read('README.md');
+
+  check(
+      home914.contains('_buildTopActions(p, active)') &&
+          addr914.contains('_buildTopActions(p, active)'),
+      '首页顶栏与网页地址栏共用收藏 / 下载图标行');
+  check(
+      actions914.contains("tooltip: '下载任务'") &&
+          actions914.contains('onPressed: _openDownloadTasks') &&
+          actions914.contains('onPressed: hasPage ? _toggleFavorite : null') &&
+          actions914.contains('Icons.bookmark') &&
+          actions914.contains('Icons.download_outlined'),
+      '收藏本页与下载任务提到顶栏：图标可点、首页收藏置灰、已收藏高亮');
+  check(!addr914.contains('_sniffCountOf(') && !addr914.contains('Icons.bolt'),
+      '地址栏右侧的嗅探角标整个删除（统一走 ⋮）');
+  check(
+      menu914.contains('AppMenuIconButton') &&
+          menu914.contains('AppMenuItem<Object?>') &&
+          menu914.contains('trailingText: sniffCount > 0'),
+      '⋮ 改用统一主题菜单，并给嗅探项带结果数');
+  for (final label in <String>['嗅探资源', '历史记录', '书签', '设置', '关闭当前标签']) {
+    final i = menu914.indexOf("label: '$label'");
+    final slice =
+        i < 0 ? '' : menu914.substring(i, (i + 240).clamp(0, menu914.length));
+    check(i >= 0 && slice.contains('icon:'), '⋮「$label」有前置图标');
+  }
+  check(
+      !menu914.contains("value: 'downloads'") &&
+          !menu914.contains("value: 'favorite'") &&
+          menu914.contains("case 'sniff':") &&
+          menu914.contains("case 'bookmarks':"),
+      '⋮ 不再有收藏 / 下载，余下分支仍可走通');
+
+  check(
+      verdict914.contains('enum SniffRole') &&
+          verdict914.contains('class SniffReport') &&
+          verdict914.contains('SniffReport buildSniffReport(') &&
+          verdict914.contains("'主要视频'") &&
+          verdict914.contains("'视频候选'") &&
+          verdict914.contains("'疑似广告'"),
+      '纯 Dart 分类器给出主要视频 / 视频候选 / 疑似广告 / 其他');
+  check(
+      verdict914.contains('if (proven.isNotEmpty)') &&
+          verdict914.contains('else if (candidates.length == 1)') &&
+          verdict914.contains("'当前唯一视频候选'") &&
+          verdict914.contains('尚无播放或点击证据'),
+      '多候选不猜：有证据才多选，唯一候选兜底，其余标候选');
+  check(
+      sheet914.contains('buildSniffReport(all)') &&
+          sheet914.contains('_SniffRoleBadge') &&
+          sheet914.contains('verdict.reason') &&
+          sheet914.contains('判定依据：'),
+      '嗅探条目与完整地址弹窗都渲染分类 / 依据');
+  check(
+      sheet914.contains('_SniffScope.regular') &&
+          sheet914.contains('_SniffScope.main') &&
+          sheet914.contains('_SniffScope.ads') &&
+          sheet914.contains('_matchesScope(verdict)') &&
+          !sheet914.contains('_showAds'),
+      '筛选改成全部（非广告）/ 主要视频 / 疑似广告，计数随范围变化');
+  check(
+      sheet914.contains('SafeArea(') &&
+          sheet914.contains('Wrap(') &&
+          sheet914.contains('全部下载') &&
+          sheet914.contains('播放全部') &&
+          sheet914.contains("m.isPlayable ? '播放' : '边下边播'") &&
+          sheet914.contains('showFullMediaUrl(context, p, m, verdict: verdict)'),
+      '面板安全区 / 可换行批量按钮 / 上下两段条目，窄屏不再被操作挤住');
+  check(projectFile('tool/verify_v914.dart').existsSync(),
+      '提供纯 Dart 的 0.9.14 行为回归脚本');
+  check(
+      readme914.contains('v0.9.14') &&
+          readme914.contains('顶栏快捷图标') &&
+          readme914.contains('视频候选'),
+      'README 版本历史与功能说明同步 0.9.14');
+  check(
+      projectFile('docs/SPECS/v0.9.14-top-actions-sniff-labels.md').existsSync(),
+      '0.9.14 规格文件存在');
 
   stdout.writeln();
   if (failures.isEmpty) {
