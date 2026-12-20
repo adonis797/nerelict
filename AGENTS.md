@@ -29,9 +29,14 @@ Git 仓库根是仓库根目录，Flutter 工程在子目录 `nerelict/`。
 | Gradle | 9.3.1（wrapper） |
 
 - `flutter` / `dart` / `adb` 不保证在 `PATH` 中；需要时用绝对路径，或先加载本机环境脚本（不入库）。
+- 本机工具链固定位置：Flutter `C:\tools\flutter`、JDK 17 `C:\tools\jdk17`、Android SDK `C:\tools\android-sdk`；构建前先设 `JAVA_HOME` 与 `ANDROID_HOME`，否则 Gradle 报「JAVA_HOME is not set」「No Android SDK found」。MuMu 模拟器装在 `C:\Program Files\Netease\MuMu`（adb 在 `nx_main\adb.exe`，RPC 端口 16384）。
 - `nerelict/android/local.properties` 由 `flutter pub get` 生成，含本机路径，已忽略，**不要提交、不要手改**。
 - `nerelict/android/key.properties` 指向本机 keystore，已忽略，**不要提交**；缺失时自动回退 debug 签名。
 - 本机已知问题：`flutter test` 曾因 `flutter_tester` WebSocket 连接失败而不可用；Android 原生改动只能靠真实构建 + 真机验证确认。
+- **终端分流约定**（本机实测）：
+  - **Git Bash**（`C:\Program Files\Git\bin\bash.exe`）：git 操作、文本处理、curl / GitHub API 调用。默认 UTF-8，中文正文不会像 PowerShell 5.1 那样读成乱码（Release 正文 422 就是这么来的）。注意 Git Bash 会把设备侧 `/sdcard/...` 转成 Windows 路径，涉及 adb 设备路径时改用 PowerShell。
+  - **PowerShell**：adb / MuMu 设备操作、flutter / dart / gradle 构建。adb daemon 不跨命令常驻，`connect` 必须和实际操作放在同一条命令里，否则报 `device not found`。
+  - **会话沙箱**：workspace-write 模式下 `dart.exe` 起子进程（分析服务器）会被拒（`CreateFile failed 5`），`flutter analyze` / `dart analyze` / `dart run` 挂住不退出——这是沙箱限制不是命令慢；需要子进程的操作保持 danger-full-access 权限。
 - **原生侧从工作线程发消息给 Dart 必须切主线程**：`EventChannel.EventSink` /
   `MethodChannel.Result` 背后是 `FlutterJNI.dispatchPlatformMessage`（标了 `@UiThread`）。
   在自建的后台线程里直接 `sink.success(...)` 会抛 `RuntimeException: Methods marked with
