@@ -8,7 +8,7 @@ import '../models/release_info.dart';
 import 'app_log.dart';
 import 'app_paths.dart';
 
-/// 一次「检查更新」的结论。
+/// 一次“检查更新”的结论。
 enum UpdateStatus {
   /// 已是最新（或本地版本更高，例如自己编的包）
   upToDate,
@@ -42,7 +42,7 @@ class UpdateCheck {
   bool get hasUpdate => status == UpdateStatus.available;
 }
 
-/// 下载失败时抛这个，界面直接展示 [message]，不再包一层「未知错误」。
+/// 下载失败时抛这个，界面直接展示 [message]，不再包一层“未知错误”。
 class UpdateException implements Exception {
   const UpdateException(this.message);
 
@@ -184,7 +184,7 @@ class ReleaseFeed {
   ///
   /// [onProgress] 收到 0~1；[cancelToken] 用于用户中途取消。
   /// 有 `asset.size` 时校验落地体积，缺一段就重试一次——GitHub 的
-  /// `objects.githubusercontent.com` 偶发截断，直接装会报「解析包错误」。
+  /// `objects.githubusercontent.com` 偶发截断，直接装会报“解析包错误”。
   Future<File> download(
     ReleaseInfo info, {
     void Function(double progress)? onProgress,

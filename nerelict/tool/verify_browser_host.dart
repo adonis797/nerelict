@@ -5,7 +5,7 @@
 // `AppState.sniffed` 读的一直是那个标签的列表（⚡ 面板串台）。
 //
 // 这里覆盖判定本身（`active_session_rule.dart` 是纯 Dart，可单独跑）；
-// 「有没有真的接上调用」由 `verify_v35` 第 56 节断言源码里的调用点。
+// “有没有真的接上调用”由 `verify_v35` 第 56 节断言源码里的调用点。
 import 'dart:io';
 
 import 'package:nerelict/state/active_session_rule.dart';
@@ -56,7 +56,7 @@ void main() {
   check(pick(current: 'a', registered: []) == null,
       '当前指向的会话已经不在列表里：不能返回它');
 
-  stdout.writeln('=== 4. 全组合：结果必须是「已登记集合里的元素」或 null ===');
+  stdout.writeln('=== 4. 全组合：结果必须是“已登记集合里的元素”或 null ===');
   var combos = 0;
   var bogus = 0;
   for (final current in <String?>[null, 'a', 'b', 'gone']) {

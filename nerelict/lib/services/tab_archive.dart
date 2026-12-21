@@ -2,14 +2,14 @@
 ///
 /// 与冻结的区别要说清楚，否则很容易做重：
 /// - **冻结**（`tab_freeze.dart`）：腾内存。自动、按 LRU、用户不感知，唤醒是即时的。
-/// - **归档**：腾视线。定期把「很久没动」的标签从主网格收进底部一行，
-///   用户看得见「有 N 个收起来了」，也可能自己手动归档 / 恢复。
+/// - **归档**：腾视线。定期把“很久没动”的标签从主网格收进底部一行，
+///   用户看得见“有 N 个收起来了”，也可能自己手动归档 / 恢复。
 ///
 /// 归档的标签**不占 `maxTabs` 名额**——那正是归档的意义。它同时是冻结的
 /// （不占活的 WebView 预算），但这两件事互不依赖。
 library;
 
-/// 闲置多久算「该收起来了」。7 天：短了会把「明天还要看」的收走，
+/// 闲置多久算“该收起来了”。7 天：短了会把“明天还要看”的收走，
 /// 长了等于没有。
 const Duration kArchiveIdleFor = Duration(days: 7);
 
@@ -35,7 +35,7 @@ class ArchiveCandidate {
   /// 已经在归档区了：不重复处理。
   final bool archived;
 
-  /// 空白首页标签：收起来没有价值，反而让用户找不到「新标签」入口。
+  /// 空白首页标签：收起来没有价值，反而让用户找不到“新标签”入口。
   final bool isHome;
 
   /// 属于某个组的：组是用户主动整理的，不该被自动收走。
@@ -44,7 +44,7 @@ class ArchiveCandidate {
 
 /// 该归档哪些标签。
 ///
-/// [now] 用来算「闲置多久」；[idleFor] 默认 [kArchiveIdleFor]。
+/// [now] 用来算“闲置多久”；[idleFor] 默认 [kArchiveIdleFor]。
 /// 返回的 id 顺序与输入一致（稳定，便于断言与调试）。
 List<String> pickArchivable(
   List<ArchiveCandidate> tabs, {
@@ -57,7 +57,7 @@ List<String> pickArchivable(
   final result = <String>[];
   for (final t in tabs) {
     if (t.archived || t.isActive || t.isHome || t.hasGroup) continue;
-    // 没记录过使用时间的当作「刚用过」，不归档——宁可少收，不要误收
+    // 没记录过使用时间的当作“刚用过”，不归档——宁可少收，不要误收
     if (t.lastUsedAt <= 0 || t.lastUsedAt > cutoff) continue;
     result.add(t.id);
   }

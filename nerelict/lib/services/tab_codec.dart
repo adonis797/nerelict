@@ -1,11 +1,11 @@
 /// 标签列表的编解码（纯 Dart，不依赖 Flutter）。
 ///
 /// `tab_store.dart` 负责读写 `shared_preferences`，但那个包依赖 Flutter 引擎，
-/// 没法用 `dart run` 直接验。所以把「JSON 结构 + 脏数据处理 + 冷启动的活预算」
+/// 没法用 `dart run` 直接验。所以把“JSON 结构 + 脏数据处理 + 冷启动的活预算”
 /// 这三块纯逻辑放在这里，`tool/verify_tab_store.dart` 直接跑它。
 ///
 /// 刻意**不存** `tabState`（活 / 冻结）——那是运行时的内存预算（见 `tab_freeze.dart`），
-/// 存下来会让冷启动绕过「最多 5 个活 WebView」这条线。
+/// 存下来会让冷启动绕过“最多 5 个活 WebView”这条线。
 library;
 
 import 'dart:convert';
@@ -176,9 +176,9 @@ class TabCodec {
     }
   }
 
-  /// 按「前 [maxLive] 个活、其余冻结」排一遍。
+  /// 按“前 [maxLive] 个活、其余冻结”排一遍。
   ///
-  /// 冷启动不预加载：活标签只是「有资格持有 WebView」，真正建 WebView 是在
+  /// 冷启动不预加载：活标签只是“有资格持有 WebView”，真正建 WebView 是在
   /// 用户点进去的时候（见 `browser_windows_page.dart`）。
   static List<BrowserWindow> applyLiveBudget(
     List<BrowserWindow> tabs, {

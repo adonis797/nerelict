@@ -12,7 +12,7 @@ enum _HistorySort { newest, oldest }
 /// 日期筛选范围。
 enum _DateRange { all, today, week, month, custom }
 
-/// 独立的单页浏览历史「全部历史」。
+/// 独立的单页浏览历史“全部历史”。
 ///
 /// 点条目把地址返回给浏览器页打开；右上角多选后支持逐条勾选、
 /// 全选与批量删除。列表支持按时间正/倒序排列，并可按日期筛选。
@@ -190,7 +190,7 @@ class _HistoryPageState extends State<HistoryPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _exitSelection());
     }
 
-    // 扁平化成「日期分组头 + 条目」，便于 ListView 惰性构建
+    // 扁平化成“日期分组头 + 条目”，便于 ListView 惰性构建
     final rows = <_Row>[];
     String? lastDay;
     for (final item in items) {
@@ -484,7 +484,7 @@ class _EmptyHistory extends StatelessWidget {
           ),
           if (filtered) ...[
             const SizedBox(height: 6),
-            Text('切换上方「全部」查看所有历史',
+            Text('切换上方“全部”查看所有历史',
                 style: TextStyle(fontSize: 11, color: p.textDisabled)),
           ],
         ],

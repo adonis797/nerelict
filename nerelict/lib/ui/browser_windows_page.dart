@@ -1,4 +1,4 @@
-/// 浏览器标签页（0.7.0 起「多窗口」就是「多标签页」）：一次会话里可以开多个独立 WebView。
+/// 浏览器标签页（0.7.0 起“多窗口”就是“多标签页”）：一次会话里可以开多个独立 WebView。
 ///
 /// 设计取舍（与单窗口主界面刻意分开）：
 /// - 每个窗口一个 `WebViewController` + 一份 `BrowserWindow` 快照，用 `IndexedStack`
@@ -10,7 +10,7 @@
 ///   关闭窗口或退出页面时统一走 `_releaseController()`：先换掉导航回调，
 ///   再卸载到 `about:blank`，让页面里的媒体、定时器和请求停下来。
 ///
-/// 顶部一条地址栏 + 右上角「方框数字 + ⋮」（0.8.0 删掉底部工具条），
+/// 顶部一条地址栏 + 右上角“方框数字 + ⋮”（0.8.0 删掉底部工具条），
 /// 标签总览是盖在页面之上的整页网格，页面本身留在 `IndexedStack` 里不卸载（0.8.1）。
 /// 新建标签直接落在首页（同一张完整首页），而不是先弹一个要网址的对话框。
 ///
@@ -19,7 +19,7 @@
 ///   （同一路由里两个 `PopScope` 会把一次返回各处理一遍）；
 /// - 总览用 `Stack` 盖在页面上而不是替换整棵 `body`，进出总览不 reload、
 ///   不丢滚动与表单；进总览时暂停活动标签的网页媒体；
-/// - 删掉「回到浏览器」菜单项：根路由下没有浏览器可回，那一项点了没反应。
+/// - 删掉“回到浏览器”菜单项：根路由下没有浏览器可回，那一项点了没反应。
 library;
 
 import 'dart:async';
@@ -86,10 +86,10 @@ typedef _WindowPageLoad = Future<void> Function(
 ///
 /// 0.7.x 时主界面（`browser_tab.dart`）与标签页各有各的 WebView 与页面逻辑；
 /// 0.8.0 把主界面也变成标签后，两边共用这一个组件——**标签状态由应用级
-/// `WindowsState` 持有**，这里不建 Provider，也不再有「进入 / 离开标签页」的语义。
+/// `WindowsState` 持有**，这里不建 Provider，也不再有“进入 / 离开标签页”的语义。
 ///
 /// 0.8.1：返回键不再由这里挂 `PopScope`，改为向 `AppState` 登记拦截器。
-/// 0.8.4：切换器是独立路由（`_openGrid` push），不再有「进来先看总览」这种初值。
+/// 0.8.4：切换器是独立路由（`_openGrid` push），不再有“进来先看总览”这种初值。
 class TabBrowserHost extends StatelessWidget {
   const TabBrowserHost({super.key});
 
@@ -116,7 +116,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
       <String, WebViewController>{};
 
   /// 每个标签的能力包（嗅探列表 + 四个通道）。标签 view 建好之后登记进来，
-  /// 顶部「⚡」角标与抽屉都从这里读。
+  /// 顶部“⚡”角标与抽屉都从这里读。
   final Map<String, BrowserSession> _sessions = <String, BrowserSession>{};
 
   /// 已释放的 controller，按对象身份去重：同一个窗口可能被 view 与页面兜底路径
@@ -161,7 +161,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   late final Listenable _gridListenable =
       Listenable.merge(<Listenable>[_windows, _settings, _hostTicker]);
 
-  /// 标签 id → 标签 view 登记的「截一张缩略图」方法。
+  /// 标签 id → 标签 view 登记的“截一张缩略图”方法。
   final Map<String, Future<ui.Image?> Function()> _capturers =
       <String, Future<ui.Image?> Function()>{};
 
@@ -169,12 +169,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   final Map<String, Future<double?> Function()> _scrollReaders =
       <String, Future<double?> Function()>{};
 
-  /// 标签 id → 错误卡片上的「重试」（0.8.0：卡片在父级画，重试在 view 里做）。
+  /// 标签 id → 错误卡片上的“重试”（0.8.0：卡片在父级画，重试在 view 里做）。
   final Map<String, void Function()> _retriers = <String, void Function()>{};
   final Map<String, void Function()?> _httpRetriers =
       <String, void Function()?>{};
 
-  /// 标签 id → 「重新加载快照里的地址」的方法。
+  /// 标签 id → “重新加载快照里的地址”的方法。
   ///
   /// 唤醒时不能指望 view 重跑 `initState`：`IndexedStack` 会复用旧 State，
   /// 所以由父级显式让它加载一次。
@@ -195,11 +195,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     _settings = context.read<SettingsState>();
     WidgetsBinding.instance.addObserver(this);
     _settings.addListener(_onSettingsChanged);
-    // 切窗口的路径不止一条：点卡片、长按「窗口」、点「+」新建、`target=_blank`
+    // 切窗口的路径不止一条：点卡片、长按“窗口”、点“+”新建、`target=_blank`
     // 开新标签、在某个标签里导航……逐个入口加暂停都会漏（0.6.1 真机验证时
-    // 「点 + 新建」就没停声）。统一收口在这里：活动窗口换了就停掉离开的那个。
+    // “点 + 新建”就没停声）。统一收口在这里：活动窗口换了就停掉离开的那个。
     _windows.addListener(_onActiveWindowChanged);
-    // 0.8.1：返回交给根路由统一调度。这里只登记「页面层」的能力
+    // 0.8.1：返回交给根路由统一调度。这里只登记“页面层”的能力
     // （收总览 / 退网页 / 回首页），不再自挂 `PopScope`。
     _app.addBackInterceptor(_handlePageBack);
     // 0.8.2：输入框失焦后要补一次地址同步——有焦点时 `_syncUrlBar` 会让路
@@ -212,7 +212,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
       _initialOpened = true;
       // 0.7.2：先等盘上的标签读完，再决定要不要新建。
       // 读取是异步的（shared_preferences），不等就会在空列表上抢先生成一个，
-      // 结果是「恢复出来的 N 个 + 多出来一个首页标签」。
+      // 结果是“恢复出来的 N 个 + 多出来一个首页标签”。
       await _windows.ensureRestored();
       if (!mounted) return;
       // 0.7.0：标签状态在应用级，上次留下的标签还在。只有一个标签都没有时才新建——
@@ -233,12 +233,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
       _lastActiveId = _windows.activeId;
       // 0.7.3：进来时按闲置规则收一次（默认 7 天；设置里可以关）
       _runAutoArchive();
-      // 0.7.9：把盘上的「最近关闭」读进来（失败当空表，不阻塞）
+      // 0.7.9：把盘上的“最近关闭”读进来（失败当空表，不阻塞）
       unawaited(_windows.loadClosedTabs());
     });
   }
 
-  /// 按闲置规则归档（0.7.3）。只收「很久没动」的、不属于任何组的、非当前标签。
+  /// 按闲置规则归档（0.7.3）。只收“很久没动”的、不属于任何组的、非当前标签。
   void _runAutoArchive() {
     if (!mounted) return;
     final settings = context.read<SettingsState>();
@@ -255,7 +255,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 恢复出来的一批标签里，只让当前标签保持活的，其余先冻回去。
   ///
   /// 冷启动时 `TabCodec.applyLiveBudget` 会按预算标出 5 个活的，但那只是
-  /// 「有资格」——真建 5 个 WebView 要几秒，用户多半只会看当前这一个。
+  /// “有资格”——真建 5 个 WebView 要几秒，用户多半只会看当前这一个。
   /// 冷启动只保活 [kColdStartLive] 个：活动标签 + 最近用过的两个。
   ///
   /// 真正的预算在恢复那一刻就生效了（`TabCodec.applyLiveBudget(budget: kColdStartLive)`，
@@ -288,17 +288,17 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     // 放在下面那个 `return` 之前：首次进入（`switched == false`）也要归位。
     if (current != null) _app.browserHost.activate(current);
     _syncSessionVisibility();
-    // 优先用状态层记下的「上一个」：页面反复进出时它才是准的；
+    // 优先用状态层记下的“上一个”：页面反复进出时它才是准的；
     // 页面自己的 `_lastActiveId` 只在同一次进入里兜底（比如首次建标签）。
     final previous = _windows.previousActiveId ?? _lastActiveId;
     final switched = _lastActiveId != null && _lastActiveId != current;
     _lastActiveId = current;
 
     // 0.7.6：活动标签变了就**自己**重建一次，不等 `context.watch`。
-    // 只靠 watch 会漏：点「+」新建标签时，`openBlank()` 的通知与随后的
+    // 只靠 watch 会漏：点“+”新建标签时，`openBlank()` 的通知与随后的
     // `_freezeOverflow()` / 地址栏同步挤在同一帧，重建被合并掉，
-    // 界面停在旧标签上——表现就是「点了 + 没反应」，
-    // 而总览里的标签数已经涨了（用户截图里「地址栏 + 空白 + 标签 3」就是这个）。
+    // 界面停在旧标签上——表现就是“点了 + 没反应”，
+    // 而总览里的标签数已经涨了（用户截图里“地址栏 + 空白 + 标签 3”就是这个）。
     if (mounted) setState(() {});
 
     if (!switched || previous == null || previous == current) return;
@@ -308,7 +308,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     // 截图走的是 `RenderRepaintBoundary.toImage`，而那个 boundary 里包着 WebView
     // （Android platform view）。把 platform view 快照进图片在 hybrid composition 下
     // 不被支持——轻则抛异常被 catch 吞掉（于是缩略图其实一直是空的），
-    // 重则扰动平台视图的合成，表现为「每次切标签页面都重载」。
+    // 重则扰动平台视图的合成，表现为“每次切标签页面都重载”。
     // 缩略图改成只在打开切换器时截当前标签（那时页面马上被盖住，扰动看不见）。
     // 记下滚动位置：冻结后唤醒要滚回去，切换回来也用得上
     unawaited(_rememberScrollY(previous));
@@ -372,11 +372,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     _windows.setScrollY(id, y);
   }
 
-  /// 让「活的」回到不超过 [maxLive] 个：最久未用的先冻。
+  /// 让“活的”回到不超过 [maxLive] 个：最久未用的先冻。
   ///
   /// 正在播放 / 正在加载 / 当前活动的标签不冻——冻掉一个正在出声的标签，
   /// 就是用户听着听着突然断掉。
-  /// 同一时刻只跑一轮：新建标签会同时触发「活动标签变化」与「建完检查」两条路径，
+  /// 同一时刻只跑一轮：新建标签会同时触发“活动标签变化”与“建完检查”两条路径，
   /// 不加这把锁就会对同一个标签冻两次（日志重复、卸载重入）。
   Future<void> _freezeOverflow() async {
     if (_disposed || _freezing) return;
@@ -420,7 +420,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 冻结一个标签：卸掉 WebView，快照留下。
   ///
   /// 与关闭标签走同一条卸载路径（[`_releaseController`]），区别只在
-  /// 「标签还在不在」——所以不能复用 `_closeWindow`。
+  /// “标签还在不在”——所以不能复用 `_closeWindow`。
   Future<void> _freezeTab(String id) async {
     if (_disposed || _windows.byId(id)?.isFrozen != false) return;
     // 先记滚动位置，再卸页面；卸完就读不到了
@@ -437,8 +437,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
 
   /// 唤醒一个冻结的标签：重建 controller 与 session，reload 后滚回原位。
   ///
-  /// 顺序是「先标活、再让 view 重建」：`_alive` 守卫与 `_windows.byId` 都读快照，
-  /// 先标活才不会把重建过程中的回调当成「标签已关闭」丢掉。
+  /// 顺序是“先标活、再让 view 重建”：`_alive` 守卫与 `_windows.byId` 都读快照，
+  /// 先标活才不会把重建过程中的回调当成“标签已关闭”丢掉。
   void _wakeTab(String id) {
     final w = _windows.byId(id);
     if (w == null || !w.isFrozen) return;
@@ -452,7 +452,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
 
   /// 恢复出来的标签：用户点进去时才真正加载（0.7.2）。
   ///
-  /// 冷启动恢复的标签都是「冻结快照」，`BrowserWindowView` 在 `initState` 里会
+  /// 冷启动恢复的标签都是“冻结快照”，`BrowserWindowView` 在 `initState` 里会
   /// 按 `initialUrl` 自己加载一次；这里只需要把它标活、把滚动位置递过去。
   /// 刻意**不预加载**：一上来并发 5 个请求既慢又费流量，用户看哪一个再加载哪一个。
   void _openRestoredTab(String id) {
@@ -476,7 +476,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     }
     // 0.8.2：null 有三种来源——没有 controller、另一次截图正在跑（单飞锁）、
     // 真的截不到。前两种不该动已有的图；真截不到时留着上一张也比空白有用。
-    // 以前这里一律 `remove`，于是「切标签后立刻开总览」会把好图删成占位。
+    // 以前这里一律 `remove`，于是“切标签后立刻开总览”会把好图删成占位。
     if (image == null) return;
     _thumbnails[id]?.dispose();
     setState(() => _thumbnails[id] = image);
@@ -593,7 +593,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     // 到这一刻才登记进 BrowserHost——补一次 activate，不留空窗
     if (id == _windows.activeId) _app.browserHost.activate(id);
     // 这个回调来自子组件的 initState，而子组件正是在父级 build 过程中创建的：
-    // 直接 setState 会在 debug 下抛「setState() called during build」。
+    // 直接 setState 会在 debug 下抛“setState() called during build”。
     // 本帧结束后再刷新角标，用户看不出差别。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_disposed && mounted) setState(() {});
@@ -603,7 +603,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 切窗口：`delta` 为 +1 下一个、-1 上一个，走到头会绕回另一端。
   ///
   /// 停声不在这条路径上做：活动窗口一变，[_onActiveWindowChanged] 会统一处理，
-  /// 这样点卡片、点「+」、`target=_blank` 开窗都不会漏。
+  /// 这样点卡片、点“+”、`target=_blank` 开窗都不会漏。
 
   /// 页面层的返回（0.8.1）：总览盖着页面 → 收总览；网页还能后退 → 退一页；
   /// 退无可退 → 回首页（标签保留）；停在首页则交回根路由走退出流程。
@@ -622,8 +622,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
       if (controller != null) {
         var timedOut = false;
         try {
-          // 0.8.2：给个短超时兜底，避免页面忙时返回键像「失灵」。
-          // 0.9.1：超时**不再当成「不能后退」**——那会直接把用户送到首页
+          // 0.8.2：给个短超时兜底，避免页面忙时返回键像“失灵”。
+          // 0.9.1：超时**不再当成“不能后退”**——那会直接把用户送到首页
           //（搜索结果点进详情后按返回，掉回首页就是这个表现之一）。
           // 超时改用上一次刷新的缓存值，缓存也没有才按不能后退处理。
           canGoBack = await controller.canGoBack().timeout(
@@ -663,7 +663,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
         }
         return true;
       case PageBack.returnToOpener:
-        // 0.9.1：关掉这个「从链接打开的新标签」，回到来源页。
+        // 0.9.1：关掉这个“从链接打开的新标签”，回到来源页。
         // 来源页的 WebView 一直活着（或只是被冻结），关键词 / 筛选 / 分页 /
         // 滚动位置都在它自己那边，不需要我们重建。
         final id = activeId;
@@ -689,9 +689,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
 
   /// 收起切换器：pop 掉那条路由，回到下层的页面（不 reload）。
   ///
-  /// `_gridOpen` 与 `canPop` 两道守卫都要有：这个方法被「点卡片 / 新建 /
-  /// 关闭其他 / 关闭全部 / 关到只剩一个」多处调用，任何一处判断失误都会把
-  /// 根路由弹掉——那是整屏变黑，不是「切回页面」。
+  /// `_gridOpen` 与 `canPop` 两道守卫都要有：这个方法被“点卡片 / 新建 /
+  /// 关闭其他 / 关闭全部 / 关到只剩一个”多处调用，任何一处判断失误都会把
+  /// 根路由弹掉——那是整屏变黑，不是“切回页面”。
   void _closeGrid() {
     if (!_gridOpen) return;
     _gridOpen = false;
@@ -699,7 +699,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     if (nav.canPop()) nav.pop();
   }
 
-  /// 「关闭全部标签」：这是真的关，二次确认。
+  /// “关闭全部标签”：这是真的关，二次确认。
   Future<void> _confirmCloseAll() async {
     if (!mounted) return;
     final count = _windows.count;
@@ -726,16 +726,16 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     if (ok != true || !mounted) return;
     _closeAllTabs();
     // 0.8.0：根路由下不能 pop（会把整个页面弹掉，界面变黑）；
-    // 「标签数恒 ≥1」保证还剩一个首页标签可画，这里只负责收起总览。
+    // “标签数恒 ≥1”保证还剩一个首页标签可画，这里只负责收起总览。
     _closeGrid();
   }
 
   /// 关掉全部标签：逐个释放 WebView 与缩略图。
-  /// 「关闭其他标签」：只留当前活动标签（0.7.10）。
+  /// “关闭其他标签”：只留当前活动标签（0.7.10）。
   ///
-  /// 要关的数量超过「最近关闭」的上限（5 条）时必须二次确认，并在文案里
-  /// 写明「只保留 5 条」——否则用户以为关掉的那十几个都还能找回来。
-  /// 归档区不动：归档是「留着」，不该被批量清掉。
+  /// 要关的数量超过“最近关闭”的上限（5 条）时必须二次确认，并在文案里
+  /// 写明“只保留 5 条”——否则用户以为关掉的那十几个都还能找回来。
+  /// 归档区不动：归档是“留着”，不该被批量清掉。
   Future<void> _confirmCloseOthers() async {
     final active = _windows.active;
     if (active == null || active.isArchived) return;
@@ -755,7 +755,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
           content: Text(
             overflow
                 ? '将关闭其余 ${others.length} 个标签，只保留当前这个。\n'
-                    '「最近关闭」最多保留 $kClosedTabsMax 条，'
+                    '“最近关闭”最多保留 $kClosedTabsMax 条，'
                     '多出来的关掉就找不回了。'
                 : '将关闭其余 ${others.length} 个标签，只保留当前这个。',
           ),
@@ -773,7 +773,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
       ),
     );
     if (ok != true || !mounted) return;
-    // 逐条入「最近关闭」（0.7.9 的 5 条上限在这里天然截断）
+    // 逐条入“最近关闭”（0.7.9 的 5 条上限在这里天然截断）
     for (final w in others) {
       unawaited(_windows.rememberClosed(w));
     }
@@ -782,12 +782,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     }
     _windows.closeOthers(active.id);
     if (mounted) setState(() {});
-    // 0.8.2：只剩一个标签就没有「切换」可言，顺手收起切换器
+    // 0.8.2：只剩一个标签就没有“切换”可言，顺手收起切换器
     if (_windows.count <= 1) _closeGrid();
   }
 
   void _closeAllTabs() {
-    // 0.7.9：逐条入「最近关闭」再关。不这么做的话「关闭全部」是一次性删除，
+    // 0.7.9：逐条入“最近关闭”再关。不这么做的话“关闭全部”是一次性删除，
     // 误点之后连一条都找不回来——而这正是最需要恢复的场景。
     // 栈只留 5 条，天然截断，不需要额外分支。
     for (final w in _windows.windows) {
@@ -807,7 +807,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   }
 
   /// 每个标签的首页都有文件入口（0.7.0）：开一个新标签等于多开一张完整首页。
-  /// 首页「常用功能」的一格：按动作 id 派发（0.7.4）。
+  /// 首页“常用功能”的一格：按动作 id 派发（0.7.4）。
   ///
   /// 只有三格：文件 / 下载 / 设置——历史与收藏在首页第三段本来就有入口。
   /// 其中文件 / 设置 / 下载与顶部 ⋮ 菜单共用同一条路。
@@ -834,7 +834,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     );
   }
 
-  /// 下拉刷新（0.8.7）：JS 在页面顶部检测到「下拉松手」后回调到这里。
+  /// 下拉刷新（0.8.7）：JS 在页面顶部检测到“下拉松手”后回调到这里。
   ///
   /// 只重载、不重置嗅探列表——刷新后页面会重新回包，`onPageStarted` 里本来就会
   /// 清掉本页的旧资源。
@@ -850,10 +850,10 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     } catch (_) {}
   }
 
-  /// 打开「全部网页收藏」。
+  /// 打开“全部网页收藏”。
   ///
-  /// 三个入口共用这一条（0.9.12 起）：首页常用站点的「从收藏添加」、
-  /// 「收藏本页」提示里的「查看收藏」、⋮ 菜单的「书签」。
+  /// 三个入口共用这一条（0.9.12 起）：首页常用站点的“从收藏添加”、
+  /// “收藏本页”提示里的“查看收藏”、⋮ 菜单的“书签”。
   /// 原名 `_openFavoritesForQuickAccess` 只说了第一条，改名后语义与调用方对齐。
   Future<void> _openBookmarks() async {
     if (!mounted) return;
@@ -930,7 +930,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
 
   /// 重新嗅探（0.8.5）：重置点击捕获 + 全量重扫。
   ///
-  /// 0.8.0 删 `browser_tab.dart` 时把「手动嗅探」入口一起带走了，`kManualSniffJs`
+  /// 0.8.0 删 `browser_tab.dart` 时把“手动嗅探”入口一起带走了，`kManualSniffJs`
   /// 从此只在 MSE 兜底分支里被跑；`kClickSniffResetJs` 更是零引用。
   /// 这里把两者合起来：先让点击会话从 #1 重新计数，再补齐嗅探器重扫一轮。
   Future<void> _resniff(BrowserSession session) async {
@@ -969,7 +969,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     _syncUrlBar(active);
 
     // 0.7.1：IndexedStack 只装**活着的**标签。冻结的标签没有 WebView，
-    // 也就不该出现在这棵树上——这正是把「标签数」与「活的 WebView 数」解耦的地方。
+    // 也就不该出现在这棵树上——这正是把“标签数”与“活的 WebView 数”解耦的地方。
     final liveTabs = windows.where((w) => !w.isFrozen).toList();
     final children = <Widget>[
       for (final w in liveTabs)
@@ -1015,7 +1015,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
           onCoverEnd: _leaveCovered,
         ),
     ];
-    // 活动标签在「活列表」里的下标；活动标签本身被冻结时回到 0，
+    // 活动标签在“活列表”里的下标；活动标签本身被冻结时回到 0，
     // 由下面的唤醒流程把它救回来。
     final stackIndex = active == null
         ? 0
@@ -1034,7 +1034,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
         child: Column(
           children: <Widget>[
             // 0.7.4：标签停在首页时**不显示地址栏**——新标签就是一张主页，
-            // 与 Chrome / 夸克一致；只有真正打开了网址才切成「地址栏在顶部」的形态。
+            // 与 Chrome / 夸克一致；只有真正打开了网址才切成“地址栏在顶部”的形态。
             if (showHome)
               _buildHomeTopBar(p, active)
             else ...<Widget>[
@@ -1070,7 +1070,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
                   if (active != null && active.error != null && !showHome)
                     Positioned.fill(
                       // 0.9.0：先用页面底色把 WebView 自带的错误页整块盖住。
-                      // 以前只盖卡片本身，上半屏还是原生那句「网页无法打开」，两套文案并存。
+                      // 以前只盖卡片本身，上半屏还是原生那句“网页无法打开”，两套文案并存。
                       child: ColoredBox(
                         color: p.bg,
                         child: TabLoadErrorCard(
@@ -1099,7 +1099,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 首页形态的顶栏（0.8.0）：品牌 + 收藏 + 下载 + 标签数 + ⋮。
   ///
   /// **没有 `+`**：新建标签只留在切换器顶栏（低频动作不占顶部空间），
-  /// 这与 Chrome 首页的形态一致。其右是收藏 / 下载图标与「方框数字」，后者点进切换器。
+  /// 这与 Chrome 首页的形态一致。其右是收藏 / 下载图标与“方框数字”，后者点进切换器。
   Widget _buildHomeTopBar(AppPalette p, BrowserWindow? active) {
     final state = context.read<WindowsState>();
     return Container(
@@ -1206,15 +1206,15 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     );
   }
 
-  /// 右上角的 ⋮：两种形态共用一份，只管「这一页」的事（0.8.1）。
+  /// 右上角的 ⋮：两种形态共用一份，只管“这一页”的事（0.8.1）。
   ///
   /// 归位：页面只留嗅探资源 / 历史记录 / 书签 / 设置 / 关闭当前标签；
   /// 最近关闭、关闭其他、关闭全部属于标签管理，只在切换器 ⋮ 里出现
-  /// （0.8.0 §12 已定，只是代码当时没跟上）。首页形态下顶栏「收藏本页」图标置灰。
+  /// （0.8.0 §12 已定，只是代码当时没跟上）。首页形态下顶栏“收藏本页”图标置灰。
   ///
-  /// 「书签」是「全部网页收藏」的别名入口（0.9.12）：收藏页本来只有首页
+  /// “书签”是“全部网页收藏”的别名入口（0.9.12）：收藏页本来只有首页
   /// 收藏段一个入口，从任意页面都得先回首页才能打开，这里补一条直达。
-  /// 与「收藏本页」不是一回事——那条只管当前这一页加不加。
+  /// 与“收藏本页”不是一回事——那条只管当前这一页加不加。
   /// 0.9.14：收藏 / 下载提到顶栏图标，余下每项都用 `showAppMenu` 并带前置图标。
   Widget _buildMoreMenu(AppPalette p, BrowserWindow? active) {
     final state = context.read<WindowsState>();
@@ -1281,9 +1281,9 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
 
   /// 顶部地址栏：首页 + 地址输入 + 收藏 + 下载 + 标签数 + 更多。
   ///
-  /// 0.9.12：最左侧补回「首页」。0.8.0 删掉的是「回到浏览器」（根路由下没有
-  /// 浏览器可回，点了没反应），不是「回首页」——后者是标签自己的动作
-  /// （`goHome`），任何形态下都有意义，不该只能靠错误卡片里的「回到首页」。
+  /// 0.9.12：最左侧补回“首页”。0.8.0 删掉的是“回到浏览器”（根路由下没有
+  /// 浏览器可回，点了没反应），不是“回首页”——后者是标签自己的动作
+  /// （`goHome`），任何形态下都有意义，不该只能靠错误卡片里的“回到首页”。
   /// 0.9.14：移除地址栏右侧的嗅探角标，嗅探统一走 ⋮ 菜单。
   /// 0.9.15：未聚焦只显示 host[:port]；聚焦时展开完整 URL，并临时收起右侧三个图标。
   Widget _buildAddressBar(AppPalette p, BrowserWindow? active) {
@@ -1312,7 +1312,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
               decoration: BoxDecoration(
                 color: p.surfaceAlt,
                 borderRadius: BorderRadius.circular(19),
-                // 聚焦时描边换成强调色，配合「自动全选」告诉用户「可以直接覆盖输入」
+                // 聚焦时描边换成强调色，配合“自动全选”告诉用户“可以直接覆盖输入”
                 border: Border.all(
                   color: _urlFocus.hasFocus ? p.accent : p.border,
                   width: _urlFocus.hasFocus ? 1.4 : 1,
@@ -1446,7 +1446,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
       _toast('地址无效');
       return;
     }
-    // 在某个标签里导航：它本来就是「进入的标签」，离开的标签由
+    // 在某个标签里导航：它本来就是“进入的标签”，离开的标签由
     // `_onActiveWindowChanged` 统一停声。
     _wakeTab(id);
     _windows.activate(id);
@@ -1459,7 +1459,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   void _loadInActive(String raw) {
     final id = _windows.activeId;
     if (id == null) {
-      // 没有标签时，地址栏输入等价于「开一个标签并加载它」
+      // 没有标签时，地址栏输入等价于“开一个标签并加载它”
       _newWindow(url: raw);
       return;
     }
@@ -1541,7 +1541,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   Future<void> _toggleFavorite() async {
     final w = _windows.active;
     if (w == null || w.isHome || w.url == null || w.url!.isEmpty) {
-      _toast('首页没有可收藏的地址');
+      _toast('首页没有可收藏的网址');
       return;
     }
     final fav = context.read<WebFavoritesState>();
@@ -1552,7 +1552,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     );
     if (!mounted) return;
     if (nowFav) {
-      // 0.9.0：收藏这种「做完就找不到」的动作给一个出口，别让用户自己去翻
+      // 0.9.0：收藏这种“做完就找不到”的动作给一个出口，别让用户自己去翻
       _app.showToast(
         '已收藏本页',
         actionLabel: '查看收藏',
@@ -1564,7 +1564,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     setState(() {}); // 收藏图标与提示跟着换（收藏本页 / 取消收藏）
   }
 
-  /// 打开「最近关闭」弹层（0.7.9）。
+  /// 打开“最近关闭”弹层（0.7.9）。
   Future<void> _showClosedTabs() async {
     final p = paletteOf(context);
     final picked = await _whileCovered<String>(
@@ -1660,7 +1660,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   void _goHomeActive() {
     final id = _windows.activeId;
     if (id == null) return;
-    // 0.7.4：退出网页时把播放器一起收掉（小窗除外——它本来就是「离开页面继续播」）。
+    // 0.7.4：退出网页时把播放器一起收掉（小窗除外——它本来就是“离开页面继续播”）。
     _pauseWindowMedia(id);
     context.read<AppState>().resetPageResources();
     _windows.goHome(id);
@@ -1672,7 +1672,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     // 0.7.6：回首页必须**自己**重建一次。
     // 只靠 `context.watch` 会漏（同 `_onActiveWindowChanged` 那处）：
     // `goHome()` 的通知与 `_reloadOnly` 的导航回调挤在同一帧时，
-    // 重建被合并掉，界面停在「地址栏 + 空白」——就是用户报的「点首页回不去」。
+    // 重建被合并掉，界面停在“地址栏 + 空白”——就是用户报的“点首页回不去”。
     if (mounted) setState(() {});
   }
 
@@ -1681,7 +1681,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 关掉当前标签时由注册表挑相邻的接上（优先右侧，没有则左侧）；
   /// 停声与缩略图由 `_onActiveWindowChanged` 统一处理，这里只管清本标签的快照。
   void _closeWindow(String id) {
-    // 0.7.9：关之前留一份快照进「最近关闭」，误关才找得回来。
+    // 0.7.9：关之前留一份快照进“最近关闭”，误关才找得回来。
     // 必须在 close 之前取——关了就拿不到 url / title / iconUrl 了。
     final snapshot = _windows.byId(id);
     if (snapshot != null) unawaited(_windows.rememberClosed(snapshot));
@@ -1689,7 +1689,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     _windows.close(id);
     // 关掉当前标签会换一个活动标签：自己重建一次（见 _onActiveWindowChanged 的说明）
     if (mounted) setState(() {});
-    // 0.8.3 起：只剩一个标签就没有「切换」可言，收起切换器（0.8.4 是 pop 路由）
+    // 0.8.3 起：只剩一个标签就没有“切换”可言，收起切换器（0.8.4 是 pop 路由）
     if (_windows.count <= 1) _closeGrid();
     // 0.8.0：根路由下不能 pop（标签数恒 ≥1，总有页面可画）。
   }
@@ -1712,7 +1712,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     final groupTabs = _windows.windows
         .where((w) => w.groupId == groupId)
         .toList(growable: false);
-    // 0.7.9：整组关闭也逐条入「最近关闭」，与单个关闭、关闭全部一致
+    // 0.7.9：整组关闭也逐条入“最近关闭”，与单个关闭、关闭全部一致
     for (final w in groupTabs) {
       unawaited(_windows.rememberClosed(w));
     }
@@ -1737,7 +1737,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     if (mounted) setState(() {});
   }
 
-  /// 归档区「全部恢复」：逐个取回，只唤醒第一个（其余保持冻结，由预算决定）。
+  /// 归档区“全部恢复”：逐个取回，只唤醒第一个（其余保持冻结，由预算决定）。
   void _restoreAllArchived() {
     final ids = _windows.archivedWindows.map((w) => w.id).toList();
     for (final id in ids) {
@@ -1747,7 +1747,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     if (mounted) setState(() {});
   }
 
-  /// 归档区「删除全部」：这些标签的页面已经卸了，直接关掉即可。
+  /// 归档区“删除全部”：这些标签的页面已经卸了，直接关掉即可。
   void _deleteAllArchived() {
     final ids = _windows.archivedWindows.map((w) => w.id).toList();
     for (final id in ids) {
@@ -1763,7 +1763,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 先把快照标活、再激活，界面立刻切过去，页面在底下重新加载。
   void _openTab(String id) {
     if (_disposed || !mounted) return;
-    // 切换器若是开着的，点卡片就等于「关掉它」，走同一条 pop
+    // 切换器若是开着的，点卡片就等于“关掉它”，走同一条 pop
     _closeGrid();
     _openRestoredTab(id);
     _windows.activate(id);
@@ -1785,7 +1785,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 单飞锁，上一张还在截时这次返回 null，旧图会被抹掉（见 `_onThumbnail`）。
   /// 缩略图只是卡片上的锦上添花，晚一帧补上来没人会注意。
   ///
-  /// 退出总览不自动续播，与 0.6.1「切走即停声」一致。
+  /// 退出总览不自动续播，与 0.6.1“切走即停声”一致。
   Future<void> _openGrid() async {
     if (!mounted || _gridOpen) return;
     // 地址栏在下层路由里还活着：先收键盘，否则输入框被盖住、键盘还举着
@@ -1922,10 +1922,10 @@ class BrowserWindowView extends StatefulWidget {
   /// 窗口的能力包建好后登记给父级（顶部角标与抽屉要读它）。
   final void Function(String id, BrowserSession session) onSessionReady;
 
-  /// 本窗口的嗅探结果变了：父级的「⚡」角标与总览卡片要跟着重算。
+  /// 本窗口的嗅探结果变了：父级的“⚡”角标与总览卡片要跟着重算。
   final VoidCallback onSessionChanged;
 
-  /// 标签 view 建好时把「截一张缩略图」的方法登记给父级：切走标签、进标签页总览时
+  /// 标签 view 建好时把“截一张缩略图”的方法登记给父级：切走标签、进标签页总览时
   /// 父级靠它要快照。取不到（WebView 不在树上 / 尺寸为 0）时返回 null，
   /// 卡片退化成主色首字。
   final void Function(String id, Future<ui.Image?> Function() capture)
@@ -1934,21 +1934,21 @@ class BrowserWindowView extends StatefulWidget {
   /// 标签 view 销毁时注销，避免父级向一个已卸载的 WebView 要图。
   final void Function(String id) onCaptureGone;
 
-  /// 登记「读页面滚动位置」的方法：冻结 / 切走时父级记一次。
+  /// 登记“读页面滚动位置”的方法：冻结 / 切走时父级记一次。
   final void Function(String id, Future<double?> Function() read)
       onScrollReaderReady;
 
   /// 同上，view 销毁时注销。
   final void Function(String id) onScrollReaderGone;
 
-  /// 登记「按快照重载」与「直接加载指定地址」两种入口。
+  /// 登记“按快照重载”与“直接加载指定地址”两种入口。
   final void Function(
     String id,
     Future<void> Function() reload,
     Future<void> Function(Uri uri, {bool autoScheme}) load,
   ) onLoaderReady;
 
-  /// 登记错误卡片上的「重试」与「改用 HTTP」（0.8.0）：卡片在父级画，
+  /// 登记错误卡片上的“重试”与“改用 HTTP”（0.8.0）：卡片在父级画，
   /// 但重试要清错误态 + 重新加载，这两件事只有 view 知道怎么做。
   final void Function(
     String id,
@@ -1962,7 +1962,7 @@ class BrowserWindowView extends StatefulWidget {
   /// 同上，view 销毁时注销。
   final void Function(String id) onLoaderGone;
 
-  /// 长按菜单「新标签打开」（0.7.10）：交给父级开标签，
+  /// 长按菜单“新标签打开”（0.7.10）：交给父级开标签，
   /// 满额 / 复用已有标签这些规则都在父级的 `_newWindow` 里。
   final void Function(String url) onLongPressOpen;
 
@@ -1973,7 +1973,7 @@ class BrowserWindowView extends StatefulWidget {
   final VoidCallback onCoverStart;
   final VoidCallback onCoverEnd;
 
-  /// 取走「唤醒后要滚回的位置」。父级持有这份数据，**由 view 主动来取**：
+  /// 取走“唤醒后要滚回的位置”。父级持有这份数据，**由 view 主动来取**：
   /// `IndexedStack` 会复用旧 State，`widget.restoreScrollY` 这种一次性参数
   /// 在重建时不会刷新到已经存在的实例里（只会停在 null）。
   final double? Function() takeRestoreScroll;
@@ -2011,7 +2011,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   MediaFormatHint? _floatFormatHint;
   bool _floatEphemeral = false;
 
-  /// 浮标是否来自「点击后浮层播放」的捕获（文案会不同）。
+  /// 浮标是否来自“点击后浮层播放”的捕获（文案会不同）。
   bool _floatOverlay = false;
 
   // ---- 0.8.0：从主界面下沉过来的页面能力 ----
@@ -2032,7 +2032,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   /// 已经对哪些 host 试过 http 回退，避免 https → http → https 来回跳。
   final Set<String> _httpRetried = <String>{};
 
-  /// 主框架加载超时兜底：WebView 会卡在「请求已发出但没有响应」，
+  /// 主框架加载超时兜底：WebView 会卡在“请求已发出但没有响应”，
   /// 既不回调错误也不回调 `onPageFinished`，进度条就一直转。
   Timer? _loadWatchdog;
 
@@ -2040,7 +2040,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   final WebLoadGuard _loadGuard = WebLoadGuard();
   int get _loadToken => _loadGuard.token;
 
-  /// 最近一次点击的时间：用于判断「点击后立刻跳到广告页」这类跳转。
+  /// 最近一次点击的时间：用于判断“点击后立刻跳到广告页”这类跳转。
   DateTime? _lastClickAt;
 
   /// 本页是否已经因为广告命中提示过 / 自动回退过，避免反复弹。
@@ -2100,7 +2100,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
           if (mounted) setState(() {});
           widget.onSessionChanged();
         },
-        // 0.7.10：补上 0.6.0「能力对等」漏掉的一条——标签页里长按视频
+        // 0.7.10：补上 0.6.0“能力对等”漏掉的一条——标签页里长按视频
         // 以前不出浮标（主界面有、标签页没有），现在两处一致。
         onFloatMessage: _onFloatMessage,
         onClickEvent: _onClickEvent,
@@ -2205,7 +2205,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             _windows.setProgress(widget.windowId, next);
           },
           onPageFinished: (url) async {
-            // 回首页时会把窗口载到 about:blank：不能拿它覆盖「首页」状态
+            // 回首页时会把窗口载到 about:blank：不能拿它覆盖“首页”状态
             if (_isBlank(url) || !_alive) return;
             final token = _loadToken;
             if (!_acceptPageCallback(token, url)) return;
@@ -2250,7 +2250,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
                 !_isStillCurrent(token, url)) {
               return;
             }
-            // 0.9.0：失败页不写历史——以前会把「网页无法打开」当标题记进去，
+            // 0.9.0：失败页不写历史——以前会把“网页无法打开”当标题记进去，
             // 用户翻历史看到一堆打不开的地址。判定与下面的兜底同源。
             final isErrorPage = _isErrorPageTitle(title);
             if (!isErrorPage) {
@@ -2262,14 +2262,14 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
             unawaited(_syncIconFromJs(token, url));
             // 唤醒重建的标签：页面加载完再滚回原位
             unawaited(_restoreScrollIfAny(token: token, url: url));
-            // 页面加载完再读一次「页面可见 Cookie」：
+            // 页面加载完再读一次“页面可见 Cookie”：
             // 挑战与登录态都是在这一步之后才落到 Cookie 上的
             unawaited(PageCookieProbe.refresh(
               Uri.tryParse(url)?.host ?? '',
               _readDocumentCookieLength,
             ));
             // 0.8.0：WebView 自己的错误页也会回调 onPageFinished，标题固定是
-            // 「网页无法打开」。HTTP 状态错误（4xx/5xx）不走 onWebResourceError，
+            // “网页无法打开”。HTTP 状态错误（4xx/5xx）不走 onWebResourceError，
             // 只能靠这一步兜底，否则用户看到的是没有重试入口的原生错误页。
             if (isErrorPage) await _reportErrorPage(url, token);
           },
@@ -2296,8 +2296,8 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       platform.setAllowFileAccess(false);
     }
     // 0.8.1：把 WebView 的真实 UA 交给下载器与播放代理（0.8.0 拆主界面时弄丢了）。
-    // 源站是按 WebView 的 UA 发地址的，下载器拿兜底 UA 去取等于「同一个地址、另一个
-    // 客户端」，不少 CDN 直接 403——这就是 0.4.4「能播不能下」的根因，别再丢第二次。
+    // 源站是按 WebView 的 UA 发地址的，下载器拿兜底 UA 去取等于“同一个地址、另一个
+    // 客户端”，不少 CDN 直接 403——这就是 0.4.4“能播不能下”的根因，别再丢第二次。
     unawaited(_adoptWebViewUserAgent(controller));
     return controller;
   }
@@ -2385,7 +2385,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
 
   /// 主框架加载超时兜底（25 秒）。
   ///
-  /// WebView 在「连接已建立但服务器一直不回包」时会既不报错也不回调
+  /// WebView 在“连接已建立但服务器一直不回包”时会既不报错也不回调
   /// `onPageFinished`：没有这个超时，进度条就会一直转，用户面对一片空白。
   void _armLoadWatchdog() {
     _loadWatchdog?.cancel();
@@ -2396,7 +2396,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       logD('Tabs', 'load watchdog fired: ${w.url}');
       _windows.setError(
         widget.windowId,
-        '等了 25 秒还没有响应，服务器可能已停止响应',
+    '等了 25 秒仍没有响应，服务器可能暂时不可用',
       );
     });
   }
@@ -2496,7 +2496,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     final hint = switch (err.errorType) {
       WebResourceErrorType.hostLookup => '域名解析失败，网址可能写错，或当前网络无法解析',
       WebResourceErrorType.timeout => '连接超时，服务器一直没有响应',
-      WebResourceErrorType.connect => '无法连接到服务器，站点可能拒绝访问，或被网络拦截',
+      WebResourceErrorType.connect => '无法连接到服务器，站点可能拒绝访问或被网络拦截',
       WebResourceErrorType.failedSslHandshake => 'HTTPS 握手失败，证书可能已过期或不受信任',
       WebResourceErrorType.io => '连接被中途断开，服务器没有返回完整内容',
       WebResourceErrorType.redirectLoop => '重定向次数过多，站点配置可能有误',
@@ -2511,7 +2511,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     return raw.isEmpty ? hint : '$hint（$raw）';
   }
 
-  /// 错误卡片上的「重试」：按当前地址重新加载一次。
+  /// 错误卡片上的“重试”：按当前地址重新加载一次。
   void _retryCurrent() {
     final w = _windows.byId(widget.windowId);
     final url = w?.url;
@@ -2520,7 +2520,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     unawaited(_load(Uri.tryParse(url)));
   }
 
-  /// 错误卡片上的「改用 HTTP」：https 站点在部分网络下握手被掐、
+  /// 错误卡片上的“改用 HTTP”：https 站点在部分网络下握手被掐、
   /// 而站点本身也提供 http 时，这一步往往能直接打开。
   void _retryAsHttp() {
     final w = _windows.byId(widget.windowId);
@@ -2584,7 +2584,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   }
 
   /// 把登录深链递交给系统：能起 App 就切过去，起不来给一句人话，
-  /// 不让用户面对一个「点了没反应」的按钮。（0.8.0：从主界面下沉）
+  /// 不让用户面对一个“点了没反应”的按钮。（0.8.0：从主界面下沉）
   Future<void> _openDeepLink(String url, String scheme) async {
     if (!_loginSchemes.contains(scheme)) return;
     logD('Web', 'deeplink $scheme');
@@ -2667,8 +2667,8 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       child: Stack(
         children: <Widget>[
           WebViewWidget(controller: _controller),
-          // 0.7.10：长按 <video> 的「用 Nerelict 打开」浮标（与主界面对等）
-          // 0.8.0：换用共用的 VideoFloatEntry（带「浮层视频已捕获」文案）
+          // 0.7.10：长按 <video> 的“用 Nerelict 打开”浮标（与主界面对等）
+          // 0.8.0：换用共用的 VideoFloatEntry（带“浮层视频已捕获”文案）
           if (_floatUrl != null)
             Positioned(
               right: 14,
@@ -2714,7 +2714,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     if (_disposed) return;
     final url = _windows.byId(widget.windowId)?.url;
     if (url == null || !url.startsWith('http')) return;
-    // 唤醒冻结标签必然重载一次：日志里要能和「普通导航」分开，否则排查时会误判
+    // 唤醒冻结标签必然重载一次：日志里要能和“普通导航”分开，否则排查时会误判
     logD('Tabs', 'wake-reload ${widget.windowId} url=$url');
     await _load(Uri.parse(url));
   }
@@ -2850,7 +2850,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     final message =
         effect.reason == TakeoverUnresolvedReason.ambiguousCandidates
             ? '发现多个候选视频，未自动打开，请在嗅探列表中选择'
-            : '未确认主视频，已保留在嗅探列表';
+            : '未确认到主视频，已保留在嗅探列表';
     _toast(message);
   }
 
@@ -2860,7 +2860,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     switch (event.type) {
       case ClickEventType.click:
       case ClickEventType.confirm:
-        // 记下点击时刻：广告跳转拦截靠它判断「是不是刚点完就被带走」
+        // 记下点击时刻：广告跳转拦截靠它判断“是不是刚点完就被带走”
         _lastClickAt = DateTime.now();
         break;
       case ClickEventType.mse:
@@ -2871,18 +2871,18 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
         } catch (_) {}
         if (_alive && !_mseNotified) {
           _mseNotified = true;
-          _toast('页面用 MSE 播放，直链不可见，已回扫请求记录');
+          _toast('页面使用 MSE 播放，无法取得视频直链，已重新扫描请求记录');
         }
         break;
       case ClickEventType.shield:
-        // 遮挡层：第一次命中就说清楚为什么用户「点播放没反应」
+        // 遮挡层：第一次命中就说清楚为什么用户“点播放没反应”
         if (event.kind == 'layer' || event.kind == 'manual') {
           _shieldedLayers =
               event.kind == 'manual' ? event.sessionId : _shieldedLayers + 1;
           logD('Ad', 'shield ${event.kind} total=$_shieldedLayers');
           if (!_shieldNotified) {
             _shieldNotified = true;
-            _toast('已移除播放器上的广告遮挡层，再点一次即可播放');
+            _toast('已移除广告遮挡层，再点一次即可播放');
           }
         } else if (event.kind == 'blocked') {
           // 同一次点击的第二条消息：层已经计过数，不再累加也不再提示
@@ -2891,7 +2891,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
           logD('Ad', 'shield popup #${event.sessionId}');
           if (!_shieldNotified) {
             _shieldNotified = true;
-            _toast('已拦截点击广告弹窗；如未起播请再点一次');
+            _toast('已拦截广告弹窗，如未开始播放请再点一次');
           }
         }
         break;
@@ -2903,7 +2903,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
   /// `target=_blank`：开新窗口；满了就在本窗口打开并提示。
   Future<void> _onBlank(String url) async {
     if (!_alive) return;
-    // 0.9.1：把「谁打开的」记进新标签，返回时才知道回到哪
+    // 0.9.1：把“谁打开的”记进新标签，返回时才知道回到哪
     final op = _windows.open(url, openerId: widget.windowId);
     if (!op.ok) {
       _toast(op.message ?? '无法打开新标签');
@@ -3097,7 +3097,7 @@ class _EmptyWindowsView extends StatelessWidget {
 ///
 /// 只读 `window.scrollY` 不够：相当一部分站点（含 bing 移动版）把内容放在
 /// `documentElement` 或独立的滚动容器里，`window.scrollY` 一直是 0。
-/// 这里取「三处里最大的那个」，读不到就是 0。
+/// 这里取“三处里最大的那个”，读不到就是 0。
 const String kReadScrollJs = r'''
 (function () {
   try {

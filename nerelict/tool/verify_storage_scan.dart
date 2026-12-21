@@ -1,4 +1,4 @@
-// 纯 Dart 主机侧断言：验证「文件类型 MIME 嗅探」与「全盘递归扫描」。
+// 纯 Dart 主机侧断言：验证“文件类型 MIME 嗅探”与“全盘递归扫描”。
 // 运行：dart run tool/verify_storage_scan.dart
 //
 // 覆盖：

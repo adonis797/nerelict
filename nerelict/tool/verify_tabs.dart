@@ -30,7 +30,7 @@ void main() {
   check(canOpenTab(19) && !canOpenTab(20) && !canOpenTab(21),
       'canOpenTab 以 20 为界');
   check(tabLimitMessage().contains('20'), '上限文案带数字');
-  check(kFrozenLabel == '已暂停', '冻结卡片标「已暂停」');
+  check(kFrozenLabel == '已暂停', '冻结卡片标“已暂停”');
 
   stdout.writeln('=== 2. 不需要冻结时原样返回 ===');
   final few = planFreeze(

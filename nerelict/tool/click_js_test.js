@@ -2,11 +2,11 @@
 // 用法：node tool/click_js_test.js
 //
 // 为什么要有它：登录入口的四个出口全在注入脚本里，纯文本断言只能证明
-// 「代码里有这行」，证明不了「点了会怎样」。这里用一个极简 DOM 桩把脚本跑起来，
+// “代码里有这行”，证明不了“点了会怎样”。这里用一个极简 DOM 桩把脚本跑起来，
 // 直接模拟 pointerdown / click，检查登录弹窗不被误杀、window.open 与 target=_blank
 // 会改成 post blank（由 App 开新窗口）、附件直链会 post attach（进下载任务）。
 // 行为验证：在沙箱里跑点击归因脚本（click_sniff_js），检查
-// 「登录弹窗不被误杀」「window.open 收窄并降级成同页跳转」两条改动。
+// “登录弹窗不被误杀”“window.open 收窄并降级成同页跳转”两条改动。
 const fs = require('fs');
 const vm = require('vm');
 
@@ -225,7 +225,7 @@ check(shellEl.style.getPropertyValue('pointer-events') === '', '含表单控件�
   shellEl.style.getPropertyValue('pointer-events'));
 check(maskEl.style.getPropertyValue('pointer-events') === '', '半透明遮罩层也不被误杀');
 const blockedAfterLogin = posted.some((p) => p.t === 'shield' && p.kind === 'layer');
-check(!blockedAfterLogin, '点登录按钮不上报「已移除遮挡层」');
+check(!blockedAfterLogin, '点登录按钮不上报“已移除遮挡层”');
 
 // ---- 2. 真正的透明广告遮挡层仍然要被清掉 ----
 const adLayer = new El('div', { rect: { left: 0, top: 0, width: 360, height: 640 }, text: '' });
@@ -239,14 +239,14 @@ check(adLayer.style.getPropertyValue('pointer-events') === 'none', '无表单控
 check(posted.some((p) => p.t === 'shield' && p.kind === 'layer'), '诚实上报一次遮挡层清理');
 
 // ---- 3. 点登录按钮里的 window.open：不再被当成广告弹窗 ----
-// 上一步清广告层会留下 800ms 的「拦当次点击」窗口，这里先复位，只测 window.open 本身
+// 上一步清广告层会留下 800ms 的“拦当次点击”窗口，这里先复位，只测 window.open 本身
 sandbox.window.__ssShell.blockClickUntil = 0;
 const childBtn = formEl.append(new El('button', { rect: { left: 40, top: 430, width: 120, height: 40 } }));
 tapOn(childBtn);
 const beforePopups = posted.filter((p) => p.t === 'shield' && p.kind === 'popup').length;
 sandbox.location.href = 'https://site.com/watch';
 const ret = sandbox.window.open('https://passport.site.com/login?from=watch');
-check(ret !== null, 'window.open 不再返回 null（站点不会走「弹窗被拦截」分支）');
+check(ret !== null, 'window.open 不再返回 null（站点不会走“弹窗被拦截”分支）');
 check(sandbox.location.href === 'https://site.com/watch',
   'window.open 不再同页跳转（原页面不被顶掉）', sandbox.location.href);
 check(posted.some((p) => p.t === 'blank' && p.url === 'https://passport.site.com/login?from=watch'),

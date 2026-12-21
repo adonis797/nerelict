@@ -1,8 +1,8 @@
 /// 前后台播放交接的纯逻辑部分。
 ///
 /// 前后台是两套播放内核（前台 `video_player` 纹理、后台原生 ExoPlayer 悬浮窗），
-/// 0.5.2 的交接是「先停后起」：本机 `pause()` 之后才等悬浮窗 prepare 完，
-/// 于是黑窗 + 断音能到一两秒。0.5.3 改成「先接后放」：
+/// 0.5.2 的交接是“先停后起”：本机 `pause()` 之后才等悬浮窗 prepare 完，
+/// 于是黑窗 + 断音能到一两秒。0.5.3 改成“先接后放”：
 /// 悬浮窗报告**首帧就绪**之后，才对齐进度、恢复音量、淡入，最后本机让位。
 ///
 /// 这里放的是可断言的决策：三态解析、常量、以及两段流程的步骤顺序。
@@ -34,10 +34,10 @@ FloatingShowState parseFloatingShowState(Object? raw) {
 }
 
 /// 等首帧的上限。弱网下 prepare 常要 1~2 秒，超过 3 秒还没画面，
-/// 继续让本机出声只会把「黑窗 + 断音」拖得更长，不如按超时处理。
+/// 继续让本机出声只会把“黑窗 + 断音”拖得更长，不如按超时处理。
 const Duration kFloatingReadyTimeout = Duration(seconds: 3);
 
-/// 淡入 / 淡出的时长。短到察觉不到「弹」、长到不像硬切。
+/// 淡入 / 淡出的时长。短到察觉不到“弹”、长到不像硬切。
 const int kFloatingFadeMs = 150;
 
 /// 对齐容差：差得比这还少就不 seek 了——seek 会触发重新缓冲，
@@ -105,7 +105,7 @@ enum FloatingExitStep {
 }
 
 /// 顺序写死：先起本机、再收窗。反过来的话，收窗那一刻到本机出画之间
-/// 就是用户说的「黑一下再亮」。
+/// 就是用户说的“黑一下再亮”。
 const List<FloatingExitStep> kFloatingExitSteps = <FloatingExitStep>[
   FloatingExitStep.readState,
   FloatingExitStep.seekLocal,

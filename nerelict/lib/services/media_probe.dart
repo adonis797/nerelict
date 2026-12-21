@@ -15,8 +15,8 @@ import 'media_meta.dart';
 /// 1. **不进扫描循环**：扫描只 stat；解码与读清单都慢，放在用户滚动到可见时再补。
 /// 2. **按 `path + size + mtime` 缓存**：同名文件被覆盖或改名后必须重算，
 ///    否则会拿旧时长去配新文件。
-/// 3. **拿不到就说拿不到**：解码失败标 `failed`，不返回空值让 UI 显示成「—」，
-///    因为「0 秒」和「读不出」对用户是两件事。
+/// 3. **拿不到就说拿不到**：解码失败标 `failed`，不返回空值让 UI 显示成“—”，
+///    因为“0 秒”和“读不出”对用户是两件事。
 class MediaProbe {
   MediaProbe._();
 
@@ -181,7 +181,7 @@ class MediaProbe {
   void _scheduleSave() {
     if (_saveScheduled) return;
     _saveScheduled = true;
-    // 缓存是「下次启动更快」的优化，写盘晚一点、合并一次即可
+    // 缓存是“下次启动更快”的优化，写盘晚一点、合并一次即可
     Future<void>.delayed(const Duration(seconds: 2), () async {
       _saveScheduled = false;
       await _save();

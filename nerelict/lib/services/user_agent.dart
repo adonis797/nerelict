@@ -5,7 +5,7 @@
 /// `package:flutter` 拖进来（会需要 dart:ui，纯 Dart 环境编不了）。
 ///
 /// 为什么必须统一：源站是按 WebView 那个 UA 发的地址。换成下载器自带的
-/// UA 去取，等于「同一个地址、另一个客户端」，不少 CDN 会直接 403。
+/// UA 去取，等于“同一个地址、另一个客户端”，不少 CDN 会直接 403。
 library;
 
 class UserAgent {

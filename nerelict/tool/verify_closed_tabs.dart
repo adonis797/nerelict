@@ -1,5 +1,5 @@
 // 运行：dart run tool/verify_closed_tabs.dart
-// 覆盖 0.7.9 的「最近关闭」（纯 Dart 部分）：入栈顺序、上限、去重、序列化往返、
+// 覆盖 0.7.9 的“最近关闭”（纯 Dart 部分）：入栈顺序、上限、去重、序列化往返、
 // 坏数据回落。落盘（shared_preferences）由真机验，不进这里——
 // 那个包会把 Flutter 引擎拉进来，`dart run` 跑不了。
 import 'dart:convert';

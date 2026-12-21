@@ -96,11 +96,11 @@ void main() {
   stdout.writeln('=== 3. 遗留引导与嗅探空态 ===');
   final home = read('lib/ui/browser_home_view.dart');
   final favorites = read('lib/ui/web_favorites_page.dart');
-  check(home.contains('顶栏书签图标可收藏本页') && !home.contains('三点菜单里可以「收藏本页」'),
+  check(home.contains('点网页顶栏的书签图标即可收藏') && !home.contains('三点菜单里可以“收藏本页”'),
       '首页收藏空态改指顶栏书签图标');
   check(
-      favorites.contains('顶栏的书签图标收藏本页') &&
-          !favorites.contains('地址栏右上角「⋮」→ 收藏本页'),
+      favorites.contains('在网页页点顶栏的书签图标即可收藏本页') &&
+          !favorites.contains('地址栏右上角“⋮”→ 收藏本页'),
       '全部收藏空态改指顶栏书签图标');
   final sheet = read('lib/ui/sniff_sheet.dart');
   check(

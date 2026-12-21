@@ -5,7 +5,7 @@
 // 覆盖：
 //   1. 一个播放列表里出现多段 #EXT-X-MAP 时，每个分片都挂对自己的 init；
 //   2. #EXT-X-MAP 的 BYTERANGE 被解析（同 URI 不同区间是两份 init）；
-//   3. 下载器按分片切换 init 写入，不再是「只有第一个 init」；
+//   3. 下载器按分片切换 init 写入，不再是“只有第一个 init”；
 //   4. 分片组可以直接播放：合成播放列表 + 走代理（fMP4 分片除外）；
 //   5. fetch/XHR 响应体里的媒体地址能被抓出来（POST 返回 JSON 的站点）；
 //   6. DASH（.mpd）能播但不支持下载，且错误信息明确。
@@ -114,7 +114,7 @@ a.ts
   check(downloader.contains('seg.hasMapRange'), 'init 支持字节区间');
   check(downloader.contains('_initFileName(seg)'), 'init 文件名带区间身份');
   check(!downloader.contains('if (initPath != null) {'),
-      '旧的「只写一个 init」逻辑已移除');
+      '旧的“只写一个 init”逻辑已移除');
 
   stdout.writeln();
   stdout.writeln('=== 4. 分片组直接播放 ===');
@@ -166,7 +166,7 @@ a.ts
   final dashSource = read('lib/services/media_source.dart');
   check(dashSource.contains('MediaKind.dash'), '播放侧仍识别 .mpd');
   check(!dashSource.contains("kind == MediaKind.dash) {\n      reason"),
-      '.mpd 没有被标记成「不支持播放」');
+      '.mpd 没有被标记成“不支持播放”');
 
   stdout.writeln();
   if (failures.isEmpty) {

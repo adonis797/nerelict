@@ -164,7 +164,7 @@ class _CookieRefresh {
 ///
 /// HLS 与渐进式 MP4 播放经 127.0.0.1 代理回源；缓存开关只决定分片是否落到应用私有目录。
 /// 缓存上限默认 256MB，可在设置里调整；启动时按上限裁剪旧分片，
-/// 避免和「下载完成导出」双份占空间。占用与清理对设置页公开。
+/// 避免和“下载完成导出”双份占空间。占用与清理对设置页公开。
 class StreamingProxy {
   StreamingProxy._();
 
@@ -190,10 +190,10 @@ class StreamingProxy {
 
   /// 是否把分片落盘做边下边播缓存（0.9.4）。
   ///
-  /// 这只是**磁盘缓存**开关，不再是「走不走代理」的开关：HLS 的播放列表、分片、
+  /// 这只是**磁盘缓存**开关，不再是“走不走代理”的开关：HLS 的播放列表、分片、
   /// 密钥一律经本代理回源，才能保证每一跳都带 UA / Referer / Cookie。
   /// 以前缓存关着就直连，ExoPlayer 的 HLS 子请求不保证携带 `httpHeaders`，
-  /// 于是 Iwara 这类「分片也验防盗链」的站点在默认设置下就报 Source error。
+  /// 于是 Iwara 这类“分片也验防盗链”的站点在默认设置下就报 Source error。
   bool cacheSegments = true;
 
   /// 每次播放一份独立诊断，旧播放的在途请求不会污染新播放。
@@ -216,9 +216,9 @@ class StreamingProxy {
 
   /// 原生回源注入点（0.9.8）。
   ///
-  /// 上游有些 nginx 按「客户端栈指纹」拒绝 `dart:io`（TLS / HTTP 栈不同），
-  /// 而 ExoPlayer / `HttpURLConnection` 同栈能过——这就是「网页里 JW 能播、
-  /// 代理回源 403」的根因。真机播放页把 [NativeHttp.fetchStream] 接进来，
+  /// 上游有些 nginx 按“客户端栈指纹”拒绝 `dart:io`（TLS / HTTP 栈不同），
+  /// 而 ExoPlayer / `HttpURLConnection` 同栈能过——这就是“网页里 JW 能播、
+  /// 代理回源 403”的根因。真机播放页把 [NativeHttp.fetchStream] 接进来，
   /// 代理回源改走原生栈；主机端测试保持 null（走 dart:io）。
   NativeFetcher? nativeFetcher;
 
@@ -264,7 +264,7 @@ class StreamingProxy {
   /// 取 Cookie 的方式。默认复用 WebView 的登录态；主机端测试可替换成假实现。
   ///
   /// 播放代理同样需要登录态：缓存关闭时 ExoPlayer 直连、缓存开启时走本代理，
-  /// 如果代理不带 Cookie，会出现「关缓存能播、开缓存报错」的割裂。
+  /// 如果代理不带 Cookie，会出现“关缓存能播、开缓存报错”的割裂。
   Future<String?> Function(String url) cookieResolver =
       (url) => CookieStore.instance.cookiesFor(url);
 
@@ -346,10 +346,10 @@ class StreamingProxy {
     );
   }
 
-  /// 把「只嗅探到分片」的一组地址合成一份播放列表，交给播放器边下边播。
+  /// 把“只嗅探到分片”的一组地址合成一份播放列表，交给播放器边下边播。
   ///
   /// 播放列表本身在内存里（不落盘、不写公共目录），分片仍走本代理，
-  /// 因此 Cookie / Referer / 鉴权头与在线播放一致，不会因为「代理只认识 m3u8」而丢鉴权。
+  /// 因此 Cookie / Referer / 鉴权头与在线播放一致，不会因为“代理只认识 m3u8”而丢鉴权。
   ///
   /// 返回 null 表示这组分片不适合播放（太少，或含 fMP4 分片但没有 init）。
   Future<ProxyPlayback?> playbackUrlForSegments(
@@ -707,8 +707,8 @@ class StreamingProxy {
 
     if (cacheFile != null && await cacheFile.exists()) {
       final bytes = await cacheFile.readAsBytes();
-      // 0 字节缓存是上一次「200 + 空 body」的防盗响应留下的。继续命中它，
-      // 等于把一个偶发的错误永久化（表现为「这个视频再也打不开了」），
+      // 0 字节缓存是上一次“200 + 空 body”的防盗响应留下的。继续命中它，
+      // 等于把一个偶发的错误永久化（表现为“这个视频再也打不开了”），
       // 所以直接删掉重新回源。
       if (bytes.isNotEmpty) {
         request.response.statusCode = HttpStatus.ok;
@@ -1355,8 +1355,8 @@ class StreamingProxy {
     }
     // 这里**刻意不加**浏览器特征头（`Accept` / `Accept-Language` / `Sec-Fetch-*`）。
     //
-    // 播放是已经跑通的路径：站点接受「UA + Referer + Cookie」这套最小身份。
-    // 0.4.6 为了「让下载看起来像浏览器」曾在这里也加了一份，结果把本来能播的
+    // 播放是已经跑通的路径：站点接受“UA + Referer + Cookie”这套最小身份。
+    // 0.4.6 为了“让下载看起来像浏览器”曾在这里也加了一份，结果把本来能播的
     // HLS 站点打回 403——拿可用功能做实验，方向错了。浏览器特征头只留给下载器。
     // 页面侧带来的鉴权头仍然照转（Authorization / X-* 等白名单项）。
     final extra = headerToken.isEmpty ? null : _headersByToken[headerToken];

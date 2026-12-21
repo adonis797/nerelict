@@ -5,7 +5,7 @@
 /// 抽成共用组件后，两处一起改，不会再各改各的。
 ///
 /// 首屏只有一个焦点——搜索框。0.7.4 起内容自上而下是
-/// 「搜索 → 继续上次 → **常用功能** → 常用站点 → 收藏 / 历史」：
+/// “搜索 → 继续上次 → **常用功能** → 常用站点 → 收藏 / 历史”：
 /// 功能是手段、站点是目标，先给手段更顺手；站点改为从收藏里挑出来的，
 /// 不再是写死的四个。
 ///
@@ -27,7 +27,7 @@ import 'site_icon.dart';
 import 'web_favorites_page.dart';
 import 'widgets/home_search_box.dart';
 
-/// 首页的间距与圆角基准。全部区块只从这里取值，避免又回到「10/14/18/22/24」混用。
+/// 首页的间距与圆角基准。全部区块只从这里取值，避免又回到“10/14/18/22/24”混用。
 const double kHomePad = 20;
 const double kHomeGap = 22;
 const double kHomeRadius = 14;
@@ -53,7 +53,7 @@ BoxDecoration homeCard(AppPalette p, {Color? color, double radius = kHomeRadius}
   );
 }
 
-/// 段落标题：首页唯一的「标题层」，字重与字号都跟辅助文字拉开。
+/// 段落标题：首页唯一的“标题层”，字重与字号都跟辅助文字拉开。
 TextStyle homeSection(AppPalette p) => TextStyle(
       fontSize: 15,
       fontWeight: FontWeight.w600,
@@ -80,8 +80,8 @@ TextStyle homeMeta(AppPalette p) => TextStyle(
 /// 主界面与每个标签的首页都是它（0.7.0 起同一份实现）。
 ///
 /// 首屏只有一个焦点——搜索框。地址栏在首页收起（见 `_buildHomeHeader`），
-/// 所以这里不再出现第二个输入框；其余内容分成「继续上次 / 常用站点（含文件）/
-/// 快速访问·收藏·历史」三段，越往下越低频。
+/// 所以这里不再出现第二个输入框；其余内容分成“继续上次 / 常用站点（含文件）/
+/// 快速访问·收藏·历史”三段，越往下越低频。
 class BrowserHomeView extends StatefulWidget {
   const BrowserHomeView({
     super.key,
@@ -93,11 +93,11 @@ class BrowserHomeView extends StatefulWidget {
   /// 打开一个地址（搜索词由调用方转成地址）。
   final void Function(String) onOpen;
 
-  /// 点了「常用功能」里的一格（文件 / 下载 / 历史 / 收藏 / 标签 / 设置）。
+  /// 点了“常用功能”里的一格（文件 / 下载 / 历史 / 收藏 / 标签 / 设置）。
   /// 首页与标签共用这一份，能力不能只在主界面有。
   final void Function(HomeActionId id)? onAction;
 
-  /// 常用站点空状态与「从收藏添加」的入口。
+  /// 常用站点空状态与“从收藏添加”的入口。
   final VoidCallback? onAddSite;
 
   @override
@@ -114,7 +114,7 @@ class _BrowserHomeViewState extends State<BrowserHomeView> {
       builder: (context, c) {
         // 平板 / 分屏：内容定宽居中，宽到一定程度才分两列（不要拉成超宽单列）
         final wide = c.maxWidth >= 700;
-        // 矮屏（横屏手机、分屏）：先保搜索与入口，「继续上次」让位给历史列表
+        // 矮屏（横屏手机、分屏）：先保搜索与入口，“继续上次”让位给历史列表
         final short = c.maxHeight < 640;
 
         final continueCard = last == null
@@ -207,7 +207,7 @@ class _BrowserHomeViewState extends State<BrowserHomeView> {
   }
 }
 
-/// 「继续上次」：把回访从第三屏提到第一屏。
+/// “继续上次”：把回访从第三屏提到第一屏。
 ///
 /// 只在有历史时出现——空状态不该占首屏，第一次打开时应一眼看到搜索框。
 class ContinueCard extends StatelessWidget {
@@ -292,7 +292,7 @@ class ContinueCard extends StatelessWidget {
 
 /// 常用功能：一行图标宫格，三格固定（文件 / 下载 / 设置）。
 ///
-/// 只放「下面没有入口」的三件事——历史与收藏在第三段本来就有，
+/// 只放“下面没有入口”的三件事——历史与收藏在第三段本来就有，
 /// 再放一格是重复入口（用户明确砍掉的正是这三格）。
 /// 这一格全是应用内功能，不依赖网络，也不会因为某个站点挂了变成一张破图。
 class HomeActionsSection extends StatelessWidget {
@@ -323,7 +323,7 @@ class HomeActionsSection extends StatelessWidget {
       children: <Widget>[
         Text('常用功能', style: homeSection(paletteOf(context))),
         const SizedBox(height: 12),
-        // 一行三格、等宽撑开：只有三格时不排第二行，也就没有「第二行空一半」的问题。
+        // 一行三格、等宽撑开：只有三格时不排第二行，也就没有“第二行空一半”的问题。
         // 与常用站点的 4 列宫格分开写，是因为两者格数不同（3 与 4），
         // 硬套同一个列数会让格子宽窄不一。
         Row(
@@ -393,7 +393,7 @@ class _ActionTile extends StatelessWidget {
   }
 }
 
-/// 常用站点：4 列图标宫格，数据来自「收藏里加进常用站点的那些」。
+/// 常用站点：4 列图标宫格，数据来自“收藏里加进常用站点的那些”。
 ///
 /// 0.7.4 之前是写死的四个站点；现在与收藏共用 `quickAccess` 字段，
 /// 图标沿用收藏时抓到的 `iconUrl`（取不到由 `SiteIcon` 退化成主色首字）。
@@ -402,7 +402,7 @@ class ShortcutSection extends StatelessWidget {
 
   final void Function(String) onOpen;
 
-  /// 空状态里「从收藏添加」的入口。
+  /// 空状态里“从收藏添加”的入口。
   final VoidCallback? onAddSite;
 
   @override
@@ -436,7 +436,7 @@ class ShortcutSection extends StatelessWidget {
           DashedHint(
             palette: p,
             icon: Icons.bookmark_add_outlined,
-            text: '在「全部收藏」里点「加到常用站点」，这里的格子就填上了',
+          text: '在“全部收藏”里点“加到常用站点”，这里就会填上',
             onTap: onAddSite,
           )
         else
@@ -531,7 +531,7 @@ class ShortcutTile extends StatelessWidget {
 
 /// 首页内容区：三组并列区块合并成一个分段控件。
 ///
-/// 原来「快速访问 / 网页收藏 / 最近浏览」各占一张同款白卡，三个标题加三个
+/// 原来“快速访问 / 网页收藏 / 最近浏览”各占一张同款白卡，三个标题加三个
 /// 右侧入口，看完仍然要滚一屏；现在共用一张卡，标题行变成可切换的分段，
 /// 右侧入口跟着当前分段走。
 class HomeContent extends StatefulWidget {
@@ -560,7 +560,7 @@ class _HomeContentState extends State<HomeContent> {
     final history = context.watch<HistoryState>().items;
     final all = favorites.items;
 
-    // 0.7.4：去掉「快速访问」——它与常用站点重复。收藏条目可以「加到常用站点」。
+    // 0.7.4：去掉“快速访问”——它与常用站点重复。收藏条目可以“加到常用站点”。
     const labels = <String>['收藏', '历史'];
     final counts = <int>[all.length, history.length];
     final actions = <IconData>[Icons.bookmarks_outlined, Icons.list_alt];
@@ -687,7 +687,7 @@ class HomeSegment extends StatelessWidget {
   }
 }
 
-/// 收藏：只列最近 4 条，删除与排序都在「全部收藏」里做。
+/// 收藏：只列最近 4 条，删除与排序都在“全部收藏”里做。
 class FavoritesBody extends StatelessWidget {
   const FavoritesBody({super.key,
     required this.palette,
@@ -710,7 +710,7 @@ class FavoritesBody extends StatelessWidget {
         child: DashedHint(
           palette: p,
           icon: Icons.star_border,
-          text: '还没有收藏网页 · 网页页顶栏书签图标可收藏本页',
+          text: '还没有收藏网页 · 点网页顶栏的书签图标即可收藏',
           onTap: onManage,
         ),
       );
@@ -865,7 +865,7 @@ class HistoryBody extends StatelessWidget {
   }
 }
 
-/// 「还有更多」的浅底一行：只在条目超过 4 条时出现。
+/// “还有更多”的浅底一行：只在条目超过 4 条时出现。
 class MoreRow extends StatelessWidget {
   const MoreRow({super.key,
     required this.palette,
@@ -913,7 +913,7 @@ class MoreRow extends StatelessWidget {
 /// 空状态：虚线细条而不是一张白卡。
 ///
 /// 白卡空状态和真实内容卡长得一样，用户得点进去才知道是空的；
-/// 虚线框一眼就能看出「这里还能放东西」。
+/// 虚线框一眼就能看出“这里还能放东西”。
 class DashedHint extends StatelessWidget {
   const DashedHint({super.key,
     required this.palette,

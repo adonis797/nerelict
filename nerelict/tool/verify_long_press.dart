@@ -1,7 +1,7 @@
 // 运行：dart run tool/verify_long_press.dart
 // 覆盖 0.7.10 的长按消息解析与判定（纯 Dart）：
 // kind 白名单、非 http(s) 丢弃、缺 url 丢弃、text 截断、pageUrl 缺省、脏输入一律 null、
-// 以及「只认 a / img」这条来自第 0 步探针的硬约束。
+// 以及“只认 a / img”这条来自第 0 步探针的硬约束。
 import 'dart:convert';
 import 'dart:io';
 
@@ -102,7 +102,7 @@ void main() {
 
   stdout.writeln('=== 5. 标签判定（第 0 步探针的硬约束）===');
   // 探针结论：长按文字时系统菜单与选择手柄都依赖 contextmenu 默认行为，
-  // 一刀切 preventDefault 会把「长按选中文字」弄坏
+  // 一刀切 preventDefault 会把“长按选中文字”弄坏
   check(shouldHandleLongPress('a'), 'a 接管');
   check(shouldHandleLongPress('A'), 'A 接管（大小写不敏感）');
   check(shouldHandleLongPress('img'), 'img 接管');

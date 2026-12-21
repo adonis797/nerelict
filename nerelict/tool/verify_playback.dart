@@ -1,5 +1,5 @@
-// 主机端行为测试：用本地 HTTP 服务真实跑一遍「302 回源 → 解析最终 URI →
-// 改写 m3u8 → 按改写结果取分片」，验证播放代理链路的重定向修复。
+// 主机端行为测试：用本地 HTTP 服务真实跑一遍“302 回源 → 解析最终 URI →
+// 改写 m3u8 → 按改写结果取分片”，验证播放代理链路的重定向修复。
 //
 //   dart run tool/verify_playback.dart
 //
@@ -55,7 +55,7 @@ Future<void> handleOrigin(HttpRequest req) async {
   originPaths.add(path);
   final res = req.response;
   if (path == '/start.m3u8') {
-    // 相对 Location：最容易暴露「realUri 没有 host」的场景
+    // 相对 Location：最容易暴露“realUri 没有 host”的场景
     res.statusCode = HttpStatus.found;
     res.headers.set(HttpHeaders.locationHeader, '/vod/index.m3u8');
     await res.close();

@@ -6,16 +6,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/web_favorite.dart';
 
 /// 网页收藏：顺序由列表本身决定，支持拖动排序 / 拖动归类，
-/// 支持自定义分类、编辑标题地址，以及把条目放进首页「快速访问」。
+/// 支持自定义分类、编辑标题地址，以及把条目放进首页“快速访问”。
 ///
 /// 与播放器内的视频收藏（FavoritesStore）相互独立：
-/// 这里是「网页书签」，条目是页面地址，不参与下载与播放状态。
+/// 这里是“网页书签”，条目是页面地址，不参与下载与播放状态。
 class WebFavoritesState extends ChangeNotifier {
   static const String storageKey = 'web_favorites_v1';
   static const String categoryKey = 'web_favorites_categories_v1';
   static const int maxItems = 100;
 
-  /// 「未分类」用空字符串表示，不作为可编辑的分类名
+  /// “未分类”用空字符串表示，不作为可编辑的分类名
   static const String uncategorized = '';
 
   final List<WebFavorite> _items = <WebFavorite>[];
@@ -23,7 +23,7 @@ class WebFavoritesState extends ChangeNotifier {
 
   List<WebFavorite> get items => List.unmodifiable(_items);
 
-  /// 用户建立的分类（不含「未分类」）
+  /// 用户建立的分类（不含“未分类”）
   List<String> get categories => List.unmodifiable(_categories);
 
   bool get isEmpty => _items.isEmpty;
@@ -222,7 +222,7 @@ class WebFavoritesState extends ChangeNotifier {
     await _persistCategories();
   }
 
-  /// 删除分类：条目回到「未分类」，不删除收藏本身。
+  /// 删除分类：条目回到“未分类”，不删除收藏本身。
   Future<void> removeCategory(String name) async {
     _categories.remove(name);
     for (var k = 0; k < _items.length; k++) {

@@ -1,6 +1,6 @@
 // 运行：dart run tool/verify_home.dart
 // 覆盖 0.7.4 首页数据层（纯 Dart）：常用功能六格的定义与唯一性、常用站点上限、
-// 收藏的 quickAccess 往返（「加到常用站点」只改这个字段，不新增结构）。
+// 收藏的 quickAccess 往返（“加到常用站点”只改这个字段，不新增结构）。
 import 'dart:io';
 
 import 'package:nerelict/models/web_favorite.dart';
@@ -37,11 +37,11 @@ void main() {
   check(labels.length == kHomeActions.length, '标题不重复');
   check(kHomeActions.every((a) => a.label.length <= 4), '标题都不超过 4 个字（宫格窄）');
   check(kHomeActions.map((a) => a.id).contains(HomeActionId.files),
-      '有「文件」格');
+      '有“文件”格');
   check(kHomeActions.map((a) => a.id).contains(HomeActionId.downloads),
-      '有「下载」格');
+      '有“下载”格');
   check(kHomeActions.map((a) => a.id).contains(HomeActionId.settings),
-      '有「设置」格');
+      '有“设置”格');
   check(HomeActionId.values.length == 3,
       '动作枚举只剩三格（历史 / 收藏 / 标签 已删除）');
   check(HomeActionId.values.map((e) => e.name).toSet()
@@ -92,7 +92,7 @@ void main() {
     'quickAccess': true,
   });
   check(legacyQuick != null && legacyQuick.quickAccess,
-      '0.7.3 之前标过「快速访问」的收藏自动成为常用站点');
+      '0.7.3 之前标过“快速访问”的收藏自动成为常用站点');
 
   stdout.writeln('=== 5. 站点图标缺失时的降级前提 ===');
   final noIcon = fav('https://noicon.example/', title: '没图标', quick: true);

@@ -49,7 +49,7 @@ class SettingsState extends ChangeNotifier {
   static const _kPlayerGestures = 'player_gestures';
   static const _kPlayerBlockPagePopups = 'player_block_page_popups';
 
-  /// 后台悬浮小窗（需要「显示在其他应用上层」权限）
+  /// 后台悬浮小窗（需要“显示在其他应用上层”权限）
   static const _kPlayerFloatingWindow = 'player_floating_window';
   static const _kPlayerStreamingCache = 'player_streaming_cache';
   static const _kPlayerCacheLimitMb = 'player_cache_limit_mb';
@@ -67,7 +67,7 @@ class SettingsState extends ChangeNotifier {
   AppThemeMode _themeMode = AppThemeMode.dark;
   bool _autoTakeover = true;
 
-  /// 点击捕获：识别「点开才加载」的浮层播放器（默认开启）
+  /// 点击捕获：识别“点开才加载”的浮层播放器（默认开启）
   bool _clickCapture = true;
   bool _mp4Conversion = true;
   SearchEngine _searchEngine = SearchEngine.google;
@@ -83,7 +83,7 @@ class SettingsState extends ChangeNotifier {
   bool _playerBlockPagePopups = true;
 
   /// 切到后台时改用系统悬浮窗继续显示画面（默认关闭：要用户先去系统设置授权，
-  /// 悄悄申请一个「显示在其他应用上层」的权限会让人莫名其妙）。
+  /// 悄悄申请一个“显示在其他应用上层”的权限会让人莫名其妙）。
   bool _playerFloatingWindow = false;
   bool _playerStreamingCache = false;
   int _playerCacheLimitMb = kDefaultCacheLimitMb;
@@ -114,7 +114,7 @@ class SettingsState extends ChangeNotifier {
 
   AppThemeMode get themeMode => _themeMode;
 
-  /// 兼容旧调用：只有浅色主题才算「浅色」
+  /// 兼容旧调用：只有浅色主题才算“浅色”
   bool get lightTheme => _themeMode == AppThemeMode.light;
   bool get autoTakeover => _autoTakeover;
   bool get clickCapture => _clickCapture;
@@ -323,7 +323,7 @@ class SettingsState extends ChangeNotifier {
 
   /// 后台悬浮小窗开关。
   ///
-  /// 只管「愿不愿意用」，权限是另一回事：`showFloating` 每次都会现查授权，
+  /// 只管“愿不愿意用”，权限是另一回事：`showFloating` 每次都会现查授权，
   /// 用户把权限收回之后开关还亮着也不会假装能弹窗。
   Future<void> setPlayerFloatingWindow(bool value) async {
     if (_playerFloatingWindow == value) return;

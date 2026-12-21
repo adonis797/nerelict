@@ -1,4 +1,4 @@
-/// WebView 代取的结果与「为什么没拿到」的说明。
+/// WebView 代取的结果与“为什么没拿到”的说明。
 ///
 /// 单独放纯 Dart 文件：下载器要用这个类型，而下载器必须保持无 Flutter 依赖
 /// （`verify_download` / `verify_v042` 直接 `dart run` 跑它）。
@@ -26,8 +26,8 @@ class WebProbeResult {
   /// 加载完成的页面数：0 说明根页根本没打开（多半被同一套验证挡住）
   final int pages;
 
-  /// 一共发了几轮页面内 fetch。人机验证常是「先给挑战页、几秒后自动跳回」，
-  /// 所以是一轮轮试，[fetches] 用来区分「试过多次都不行」和「只来得及试一次」。
+  /// 一共发了几轮页面内 fetch。人机验证常是“先给挑战页、几秒后自动跳回”，
+  /// 所以是一轮轮试，[fetches] 用来区分“试过多次都不行”和“只来得及试一次”。
   final int fetches;
 
   /// 该域在 WebView 里一共有几份 Cookie（-1 表示没读到）。
@@ -55,7 +55,7 @@ class WebProbeResult {
   /// 一句话说清卡在哪一步。
   ///
   /// 这串会**直接进错误提示**：这台 ROM 会过滤第三方应用的 `Log.d`，
-  /// 靠日志问用户「卡在哪」不现实，答案要落在屏幕上。
+  /// 靠日志问用户“卡在哪”不现实，答案要落在屏幕上。
   String get note {
     final err = error;
     if (err != null && err.isNotEmpty) return '隐藏页面出错：$err';
@@ -67,7 +67,7 @@ class WebProbeResult {
       return '页面内 fetch 根本没发出去（${fetched.substring(4)}）';
     }
     if (fetched.startsWith('ok:')) {
-      // 格式是 `ok:<状态码>:<正文开头>`，正文用来分辨「防盗链」和「人机验证」
+      // 格式是 `ok:<状态码>:<正文开头>`，正文用来分辨“防盗链”和“人机验证”
       final rest = fetched.substring(3);
       final sep = rest.indexOf(':');
       final status = sep >= 0 ? rest.substring(0, sep) : rest;

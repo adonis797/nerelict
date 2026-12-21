@@ -136,7 +136,7 @@ void main() {
   ).item!;
   final ordered3 = orderForDisplay(agg2.items);
   check(ordered3.indexOf(b) < ordered3.indexOf(a),
-      '组内保持「新的在前」的原有顺序');
+      '组内保持“新的在前”的原有顺序');
 
   stdout.writeln();
   if (failures.isEmpty) {

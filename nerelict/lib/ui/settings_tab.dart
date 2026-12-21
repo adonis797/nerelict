@@ -17,7 +17,7 @@ import 'widgets/app_menu.dart';
 
 /// 设置主页：分类入口 + 搜索框，点进去是二级页面。
 ///
-/// 设置项变多后单页太长，这里按「常规 / 播放 / 下载 / 其他」分组，
+/// 设置项变多后单页太长，这里按“常规 / 播放 / 下载 / 其他”分组，
 /// 每个入口右侧显示当前生效值；顶部搜索框按标题/关键词直达对应二级页并高亮。
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -422,7 +422,7 @@ class _SearchField extends StatelessWidget {
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
-                hintText: '搜索设置项（如 重试、主题、常亮）',
+          hintText: '搜索设置项（如重试、主题、常亮）',
                 hintStyle: TextStyle(fontSize: 12.5, color: p.textDisabled),
               ),
             ),
@@ -472,12 +472,12 @@ class _SearchResults extends StatelessWidget {
             Icon(Icons.search_off, size: 38, color: p.textDisabled),
             const SizedBox(height: 10),
             Text(
-              '没有找到「$query」相关的设置',
+              '没有找到“$query”相关的设置',
               style: TextStyle(fontSize: 12.5, color: p.textFaint),
             ),
             const SizedBox(height: 4),
             Text(
-              '试试「下载」「主题」「手势」等关键词',
+              '试试“下载”“主题”“手势”等关键词',
               style: TextStyle(fontSize: 11, color: p.textDisabled),
             ),
           ],
@@ -622,8 +622,8 @@ List<Widget> _runtimePage(
           title: const Text('自动归档闲置标签'),
           subtitle: Text(
             settings.autoArchiveTabs
-                ? '已开启 · 超过 7 天没打开的标签会收进标签页底部「已归档」，不占 20 个名额'
-                : '已关闭 · 标签一直留在主网格里，可手动「收进归档」',
+                ? '已开启 · 超过 7 天没打开的标签会移入标签页底部的“已归档”，不占 20 个标签名额'
+                : '已关闭 · 标签一直留在主网格里，可手动“收进归档”',
           ),
           secondary: Icon(Icons.inventory_2_outlined, color: p.accent),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
@@ -648,7 +648,7 @@ List<Widget> _playbackPage(
           title: const Text('自动接管网页视频'),
           subtitle: Text(
             settings.autoTakeover
-                ? '已启用 · 检测到视频时在当前页打开 Nerelict'
+                ? '已启用 · 检测到视频后，在当前页用 Nerelict 打开'
                 : '已关闭 · 视频继续在网页内播放，仅保留嗅探',
           ),
           secondary: Icon(Icons.smart_display_outlined, color: p.accent),
@@ -661,7 +661,7 @@ List<Widget> _playbackPage(
           title: const Text('点击捕获浮层视频'),
           subtitle: Text(
             settings.clickCapture
-                ? '已启用 · 点开封面后加载的浮层播放器会被记录下来，只读地址、不拦截点击'
+                ? '已启用 · 记录点开封面后加载的浮层播放器，只读取地址，不拦截点击'
                 : '已关闭 · 只能嗅探页面加载时就发出的视频请求',
           ),
           secondary: Icon(Icons.ads_click_outlined, color: p.accent),
@@ -675,7 +675,7 @@ List<Widget> _playbackPage(
           title: const Text('长按菜单'),
           subtitle: Text(
             settings.longPressMenu
-                ? '已开启 · 长按链接或图片弹出「新标签打开 / 复制 / 下载」；长按文字仍是原生选择'
+                ? '已开启 · 长按链接或图片可新标签打开、复制或下载；长按文字仍使用系统的文本选择'
                 : '已关闭 · 长按完全交给网页原生行为',
           ),
           secondary: Icon(Icons.touch_app_outlined, color: p.accent),
@@ -737,8 +737,8 @@ List<Widget> _playerPage(
           value: settings.playerBlockPagePopups,
           onChanged: settings.setPlayerBlockPagePopups,
           title: const Text('播放时拦截网页弹窗'),
-          subtitle: const Text('播放器打开期间挡住网页的新窗口与 alert 对话框，'
-              '避免弹窗压住播放器、点按钮却点到弹窗；关闭播放器立即还原'),
+          subtitle: const Text('播放期间拦截网页的新窗口和 alert 对话框，'
+              '避免弹窗挡住播放器；关闭播放器后恢复'),
           secondary:
               Icon(Icons.block_outlined, color: p.accent),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
@@ -749,7 +749,7 @@ List<Widget> _playerPage(
           onChanged: settings.setPlayerStreamingCache,
           title: const Text('边下边播缓存'),
           subtitle: Text(
-              'HLS 分片经本地代理缓存复用，上限 ${settings.playerCacheLimitMb}MB；关闭时直连播放'),
+              '通过本地代理缓存并复用 HLS 分片，上限 ${settings.playerCacheLimitMb} MB；关闭后直接播放'),
           secondary: Icon(Icons.cached_outlined, color: p.accent),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
         ),
@@ -777,8 +777,8 @@ List<Widget> _playerPage(
     const SizedBox(height: 12),
     _NoteCard(
       p: p,
-      text: '播放器支持倍速、清晰度/音轨切换、外挂字幕、全屏与迷你小窗、系统画中画。'
-          '投屏仅提供系统设置入口；DRM / blob: 地址、后台长时间播放与网络流截图不在支持范围。',
+      text: '播放器支持倍速、清晰度与音轨切换、外挂字幕、全屏、迷你小窗和系统画中画。'
+          '投屏仅提供系统设置入口；DRM / blob: 地址与网络视频截图暂不支持。',
     ),
   ];
 }
@@ -798,8 +798,8 @@ List<Widget> _downloadPage(
           title: const Text('自动转 MP4'),
           subtitle: Text(
             settings.mp4Conversion
-                ? '已启用 · 下载完成即转封装为 MP4，并删除原 TS（M3U8）文件'
-                : '已关闭 · 保留 TS 文件，可在「下载」页的 MP4 转换入口手动处理',
+                ? '已启用 · 下载完成后自动转为 MP4，并删除原 TS 文件'
+                : '已关闭 · 保留 TS 文件，可在“下载”页的 MP4 转换入口手动处理',
           ),
           secondary: Icon(Icons.movie_creation_outlined, color: p.accent),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14),
@@ -855,7 +855,7 @@ List<Widget> _downloadPage(
       text: 'MP4 转换使用系统原生解码能力做无重编码转封装，'
           '仅支持 H.264 / HEVC + AAC 编码的 TS 流；'
           '开启自动转换后只保留 MP4，原 TS 会被清理。'
-          '「下载」页另有独立的 MP4 转换入口，可多选批量处理。',
+          '“下载”页另有独立的 MP4 转换入口，可多选批量处理。',
     ),
   ];
 }
@@ -900,7 +900,7 @@ List<Widget> _aboutPage(
             style: TextStyle(fontSize: 13, color: p.text),
           ),
           onTap: () async {
-            // 0.9.0：与「删除文件」「清空收藏」「删除历史」一致，先确认再动手。
+            // 0.9.0：与“删除文件”“清空收藏”“删除历史”一致，先确认再动手。
             // 日志是排查问题的唯一凭据，误点一次就没了。
             final p2 = paletteOf(context);
             final ok = await showDialog<bool>(
@@ -909,7 +909,7 @@ List<Widget> _aboutPage(
                 backgroundColor: p2.surface,
                 title: Text('清空诊断日志？',
                     style: TextStyle(fontSize: 15, color: p2.text)),
-                content: Text('排查问题时要靠它，清空后无法恢复。',
+            content: Text('诊断日志用于排查问题，清空后无法恢复。',
                     style: TextStyle(fontSize: 12.5, color: p2.textSub)),
                 actions: <Widget>[
                   TextButton(
@@ -946,7 +946,7 @@ Future<void> _exportLog(BuildContext context) async {
 
 /// 二级设置页：标题 + 内容，内容随设置变化自动重建。
 ///
-/// [focusTitle] 来自搜索：命中时顶部显示一条「已定位」提示，并让包含该设置的
+/// [focusTitle] 来自搜索：命中时顶部显示一条“已定位”提示，并让包含该设置的
 /// 卡片短暂高亮，用户不用在长列表里自己找。
 class _SettingsPage extends StatelessWidget {
   const _SettingsPage({
@@ -998,7 +998,7 @@ class _SettingsFocus extends InheritedWidget {
   bool updateShouldNotify(_SettingsFocus oldWidget) => oldWidget.title != title;
 }
 
-/// 顶部「已定位」提示条，告诉用户搜索跳到了哪一项。
+/// 顶部“已定位”提示条，告诉用户搜索跳到了哪一项。
 class _FocusBanner extends StatelessWidget {
   const _FocusBanner({required this.title, required this.p});
 
@@ -1469,7 +1469,7 @@ class _PlaybackCacheTileState extends State<_PlaybackCacheTile> {
   }
 }
 
-/// 「标题 + 当前值 + 点击选择」的一行，下拉菜单统一走 [showAppMenu]。
+/// “标题 + 当前值 + 点击选择”的一行，下拉菜单统一走 [showAppMenu]。
 ///
 /// 菜单锚定在右侧取值处、右对齐展开；值较长时按可用宽度截断，
 /// 避免菜单跑到屏幕边缘外或盖住整行。
@@ -1541,7 +1541,7 @@ class _PickerRowState<T> extends State<_PickerRow<T>> {
   }
 }
 
-/// 「后台悬浮小窗」开关：需要系统的「显示在其他应用上层」权限。
+/// “后台悬浮小窗”开关：需要系统的“显示在其他应用上层”权限。
 ///
 /// 这个权限没法在应用内弹窗要，只能跳系统设置页让用户自己开。所以点开关时先跳过去，
 /// 等用户回来（`resumed`）再复查一次——授权成功就直接把开关打开，
@@ -1596,7 +1596,7 @@ class _FloatingWindowTileState extends State<_FloatingWindowTile>
     if (ok) {
       await widget.settings.setPlayerFloatingWindow(true);
     } else {
-      _snack('还没有允许「显示在其他应用上层」，悬浮小窗无法显示');
+      _snack('还没有允许“显示在其他应用上层”，悬浮小窗无法显示');
     }
   }
 
@@ -1613,7 +1613,7 @@ class _FloatingWindowTileState extends State<_FloatingWindowTile>
     _awaiting = true;
     await PlayerPlatform.instance.requestOverlayPermission();
     if (!mounted) return;
-    _snack('请在系统设置里允许「显示在其他应用上层」，返回后会自动开启');
+    _snack('请在系统设置里允许“显示在其他应用上层”，返回后会自动开启');
   }
 
   void _snack(String text) {
@@ -1631,7 +1631,7 @@ class _FloatingWindowTileState extends State<_FloatingWindowTile>
       subtitle: Text(
         granted == false
             ? '切到后台后用系统悬浮窗继续显示画面，覆盖在其它应用之上；'
-                '当前没有「显示在其他应用上层」权限，打开时会跳到系统设置'
+                '当前没有“显示在其他应用上层”权限，打开时会跳到系统设置'
             : '切到后台后用系统悬浮窗继续显示画面，覆盖在其它应用之上；'
                 '点小窗回到应用，拖到边缘会自动贴边',
       ),

@@ -16,10 +16,10 @@ import android.os.IBinder
  *
  * 为什么需要：ExoPlayer 本身不会因为 Activity 退到后台就暂停，但进程一旦失去
  * 前台优先级，系统的后台执行限制（尤其是国产 ROM）会把它冻住甚至杀掉，表现
- * 就是「切后台就不出声、回来进度也没动」。挂一个 `mediaPlayback` 类型的前台
+ * 就是“切后台就不出声、回来进度也没动”。挂一个 `mediaPlayback` 类型的前台
  * 服务，播放期间进程保持前台优先级，解码与音频在后台继续。
  *
- * 这里只管「保活 + 挂通知」：通知内容与媒体会话仍由 [PlayerPlatform] 构建，
+ * 这里只管“保活 + 挂通知”：通知内容与媒体会话仍由 [PlayerPlatform] 构建，
  * 服务通过 [factory] 取当前那条通知，避免两份状态各说各话。
  */
 class PlaybackService : Service() {

@@ -7,10 +7,9 @@ Flutter + Android WebView 的浏览器应用：浏览网页时嗅探当前页的
 
 ## 名字由来
 
-**Nerelict** 是 `net` + `relic` 的混搭词，读音也靠近 `derelict`（被遗弃、随波漂流的东西）。
-名字指向这个应用真正在做的事：网页里的流媒体地址往往是散落、临时、随时会失效的，
-Nerelict 把它们从页面上打捞出来，整理成可以长期保存、随时回放的本地文件 ——
-一份「网络遗物」。
+**Nerelict** 由 `net` 和 `relic` 拼成，读音也接近 `derelict`（被遗弃、随波漂流的东西）。
+网页里的流媒体地址往往分散、临时，过一阵就会失效。Nerelict 把它们从页面里找出来，
+保存成可以长期回放的本地文件，也就是一份“网络遗物”。
 
 ## 用途与边界
 
@@ -65,12 +64,11 @@ flutter build apk --release --target-platform android-arm64
 
 产物为 `nerelict/build/app/outputs/flutter-apk/app-release.apk`（约 21 MB）。
 
-当前发布策略是**仅 arm64-v8a 单架构**：适配新设备，不打包 32 位 armeabi-v7a，
-x86_64 模拟器暂不在支持范围（标准镜像会报 `INSTALL_FAILED_NO_MATCHING_ABIS`）。
-因此体积比三架构通用包（约 57 MB）小约 36 MB，这来自少打两份
-`libflutter.so` / `libapp.so`，不是代码裁剪或压缩。
-将来需要模拟器时，把参数换成 `--target-platform android-arm64,android-x64` 即可，
-无需改动源码，产物会相应增大约 21 MB。
+发布包只含 arm64-v8a，不打包 32 位 armeabi-v7a；`nerelict/android/app/build.gradle.kts`
+的 `packaging` 还会剔除 `x86_64` 的插件 so。MuMu 等支持 arm64 转译的模拟器可以直接安装
+arm64 包；纯 x86_64 镜像需要把参数改为 `--target-platform android-arm64,android-x64`，
+并同步调整 `packaging` 的排除规则。相比三架构通用包（约 57 MB），体积小约 36 MB，
+原因是少打了两份 `libflutter.so` / `libapp.so`，不是代码裁剪或压缩。
 
 ### 真机冒烟
 

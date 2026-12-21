@@ -14,7 +14,7 @@ class FloatingPlayback {
 ///
 /// 对应 Kotlin 侧 PlayerPlatform.kt：MediaSession / 通知栏媒体控制、
 /// 音频焦点、系统音量与亮度、屏幕方向、画中画、本地视频截帧、分享。
-/// 所有调用都是「尽力而为」：设备不支持或权限缺失时返回安全默认值，
+/// 所有调用都是“尽力而为”：设备不支持或权限缺失时返回安全默认值，
 /// 不会让播放器崩掉。
 class PlayerPlatform {
   PlayerPlatform._();
@@ -83,7 +83,7 @@ class PlayerPlatform {
 
   Future<bool> get available async => await _call<bool>('ping') ?? false;
 
-  /// 打开/关闭通知栏媒体控制。仅在用户开启「媒体通知控制」时调用。
+  /// 打开/关闭通知栏媒体控制。仅在用户开启“媒体通知控制”时调用。
   Future<void> enableMediaControls(bool enabled) async {
     _ensureHandler();
     await _void('enableMediaControls', <String, dynamic>{
@@ -138,7 +138,7 @@ class PlayerPlatform {
   Future<bool> pipSupported() async =>
       await _call<bool>('pipSupported') ?? false;
 
-  /// 手动进入画中画（播放器菜单里的「画中画」）。
+  /// 手动进入画中画（播放器菜单里的“画中画”）。
   Future<bool> enterPip({double? aspectRatio}) async {
     _ensureHandler();
     return await _call<bool>('enterPip', <String, dynamic>{
@@ -162,7 +162,7 @@ class PlayerPlatform {
   Future<bool> overlaySupported() async =>
       await _call<bool>('overlaySupported') ?? false;
 
-  /// 「显示在其他应用上层」是否已授权。只能由用户在系统设置里开。
+  /// “显示在其他应用上层”是否已授权。只能由用户在系统设置里开。
   Future<bool> hasOverlayPermission() async =>
       await _call<bool>('hasOverlayPermission') ?? false;
 
@@ -220,7 +220,7 @@ class PlayerPlatform {
   /// 只读悬浮窗的进度与播放状态（**不关窗**）。
   ///
   /// 回前台的第一步：先拿到真实进度，让本机 seek 过去并起播，
-  /// 之后才让小窗淡出收掉——顺序反了就是「黑一下再亮」。
+  /// 之后才让小窗淡出收掉——顺序反了就是“黑一下再亮”。
   Future<FloatingPlayback?> floatingState() async {
     try {
       final raw = await _channel.invokeMethod<dynamic>('floatingState');

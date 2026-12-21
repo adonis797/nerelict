@@ -1,7 +1,7 @@
 /// MP4 转换时间轴的算法回归测试（不依赖设备与 Flutter 引擎）。
 ///
 /// 背景：`Mp4Converter.kt` 用 MediaMuxer 做 TS→MP4 转封装，而 MediaMuxer 只写
-/// stts、不写 ctts，表达不了 B 帧「解码顺序 ≠ 显示顺序」。旧实现把回退的 PTS
+/// stts、不写 ctts，表达不了 B 帧“解码顺序 ≠ 显示顺序”。旧实现把回退的 PTS
 /// 压成 `prev+1µs`，结果一半的帧显示时长为 0、剩下的帧间隔翻倍，播放就是卡顿。
 ///
 /// 本脚本用真实 HLS TS 的 PTS 形态（I P B B …，90kHz 刻度）复刻两条时间轴算法，
@@ -72,7 +72,7 @@ List<int> monoPts({int frames = 120, int start = 10000000}) {
   return (frameDurUs: frameDur, reordered: lags >= 2);
 }
 
-/// 旧实现：原始 PTS + 「回退压平到 prev+1µs」。
+/// 旧实现：原始 PTS + “回退压平到 prev+1µs”。
 List<int> legacyTimeline(List<int> pts, int stepUs) {
   final base = pts.first;
   var shift = 0;
@@ -160,7 +160,7 @@ void main() {
   final expectMs = (pts.length - 1) * probe.frameDurUs / 1000;
   final actualMs = gridMs.last.toDouble();
   check((actualMs - expectMs).abs() < 5,
-      '总时长与「帧数 × 帧间隔」一致',
+      '总时长与“帧数 × 帧间隔”一致',
       '期望 ${expectMs.round()}ms 实际 ${actualMs.round()}ms');
 
   stdout.writeln('=== 4. 缺段缺口不会被压缩 ===');

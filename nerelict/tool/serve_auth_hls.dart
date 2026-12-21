@@ -1,4 +1,4 @@
-// 真机验证辅助：起一个「必须带 Authorization 才给数据」的 HLS 站点。
+// 真机验证辅助：起一个“必须带 Authorization 才给数据”的 HLS 站点。
 //
 //   dart run tool/serve_auth_hls.dart
 //   adb reverse tcp:8899 tcp:8899
@@ -8,7 +8,7 @@
 //      → 嗅探脚本从 body 里抓到地址，并把发起该请求的 Authorization 一起上报
 //      → Nerelict 播放时由代理回源注入该头 → 分片沿用同一令牌 → 出画面。
 //
-// 服务端会把每个请求的鉴权结果打到 stdout，用来确认「头到底有没有送到」。
+// 服务端会把每个请求的鉴权结果打到 stdout，用来确认“头到底有没有送到”。
 // 只用于本地联调，不进常规回归链。
 import 'dart:io';
 
@@ -71,7 +71,7 @@ Future<void> main() async {
     stdout.writeln('素材分片 ${segments.length}: ${segments.last.length} 字节');
   }
 
-  // 分片用相对路径：顺带验证「m3u8 重写后分片仍带同一个鉴权令牌」
+  // 分片用相对路径：顺带验证“m3u8 重写后分片仍带同一个鉴权令牌”
   final playlist = StringBuffer()
     ..writeln('#EXTM3U')
     ..writeln('#EXT-X-VERSION:3')

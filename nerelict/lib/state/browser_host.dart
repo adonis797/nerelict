@@ -3,7 +3,7 @@ import 'active_session_rule.dart';
 
 /// 所有 `BrowserSession` 的登记处：谁是活动标签。
 ///
-/// 0.8.0：主界面也是标签，所以这里不再有「主界面」这个特殊 id——
+/// 0.8.0：主界面也是标签，所以这里不再有“主界面”这个特殊 id——
 /// 每个 `BrowserWindowView` 的 session 登记进来，活动标签是谁就是谁。
 ///
 /// 0.8.3：`_activeId` 以前只有 `register` 里的 `??=` 会写，`activate` 写好了却
@@ -72,7 +72,7 @@ class BrowserHost {
     session?.dispose();
     if (_activeId == id) {
       // 活动标签被关掉：`WindowsState` 随后会挑下一个并 `activate`。
-      // 这里只做兜底，避免「一个 session 都没有」时 `active` 永远指着一个已释放的对象。
+      // 这里只做兜底，避免“一个 session 都没有”时 `active` 永远指着一个已释放的对象。
       _activeId = resolveActiveId(
         current: _activeId,
         preferred: null,

@@ -42,7 +42,7 @@ void main() {
   check(r.id == task.id && r.url == task.url, 'id / 地址保持不变');
   check(r.title == '示例视频', '标题保持不变');
   check(r.createdAt.millisecondsSinceEpoch == 1700000000000, '创建时间保持不变');
-  check(r.status == TaskStatus.paused, '下载中的任务恢复为「已暂停」');
+  check(r.status == TaskStatus.paused, '下载中的任务恢复为“已暂停”');
   check(r.totalSegments == 120 && r.doneSegments == 47, '分片进度保持不变');
   check((r.progress - 47 / 120).abs() < 1e-9, '进度百分比保持不变');
   check(r.bytes == 12345678, '已下载字节数保持不变');
@@ -80,7 +80,7 @@ void main() {
         'status': 'unknown_state',
       })?.status ==
           TaskStatus.paused,
-      '未知状态按「已暂停」兜底');
+      '未知状态按“已暂停”兜底');
 
   stdout.writeln('=== 3. 手动转换条件（与设置开关解耦） ===');
   final tsTask = DownloadTask(id: 't4', url: 'https://x/d.m3u8', title: 'd')
@@ -119,7 +119,7 @@ void main() {
     'addedAt': 1600000000000,
   })!;
   check(legacy.category == '' && !legacy.quickAccess, '旧版本收藏向后兼容');
-  check(legacy.categoryLabel == '未分类', '旧收藏归入「未分类」');
+  check(legacy.categoryLabel == '未分类', '旧收藏归入“未分类”');
   check(legacy.iconUrl == null, '旧收藏没有图标时不报错');
 
   final copied = legacy.copyWith(category: '学习', quickAccess: true);

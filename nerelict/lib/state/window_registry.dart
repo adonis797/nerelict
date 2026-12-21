@@ -5,7 +5,7 @@
 /// `tool/verify_windows.dart` 用 `dart run` 直接验证。
 ///
 /// 三条硬约束：
-/// 1. 每个窗口是不可变快照，更新时整体替换，绝不会「顺手改到」别的窗口；
+/// 1. 每个窗口是不可变快照，更新时整体替换，绝不会“顺手改到”别的窗口；
 /// 2. 同一地址不重复开窗，命中已有窗口时只激活并回报 `reused`；
 /// 3. 关闭是幂等的，已关闭的 id 会被记进 `releasedIds`，后续写操作全部静默忽略，
 ///    避免 WebView 回调晚到时把状态写回已销毁的窗口。
@@ -24,14 +24,14 @@ class WindowOp {
   final String? id;
   final String? message;
 
-  /// 是否命中了「同地址已有窗口」而没有新建。
+  /// 是否命中了“同地址已有窗口”而没有新建。
   final bool reused;
 }
 
 class WindowRegistry {
   /// 标签总数上限（0.7.1）。超过就拒绝新建，不静默失败。
   ///
-  /// 与「活的 WebView 数」是两件事：真正占内存的是 [maxLive]，
+  /// 与“活的 WebView 数”是两件事：真正占内存的是 [maxLive]，
   /// 多出来的标签只占一份快照。
   static const int maxWindows = maxTabs;
 
@@ -49,7 +49,7 @@ class WindowRegistry {
   final Map<String, int> _lastUsed = <String, int>{};
   int _useSeq = 0;
 
-  /// 用户建的标签组（0.7.3）。组只影响「标签页里怎么摆」，不碰 WebView。
+  /// 用户建的标签组（0.7.3）。组只影响“标签页里怎么摆”，不碰 WebView。
   final List<TabGroup> _groups = <TabGroup>[];
   List<TabGroup> get groups => List.unmodifiable(_groups);
 
@@ -106,7 +106,7 @@ class WindowRegistry {
     return null;
   }
 
-  /// 记一次「这个标签刚被用过」。返回 false 表示标签不存在。
+  /// 记一次“这个标签刚被用过”。返回 false 表示标签不存在。
   ///
   /// 同时把时刻写进快照（0.7.3 的闲置归档要跨进程判，序号关掉应用就没了）。
   bool markUsed(String id) {
@@ -124,7 +124,7 @@ class WindowRegistry {
   /// 某个标签最近一次被用到的序号；没记录过为 0。
   int useOrderOf(String id) => _lastUsed[id] ?? 0;
 
-  /// 按「最久未用」排好的标签 id（最久未用的在前）。0.7.1 的冻结策略直接用它。
+  /// 按“最久未用”排好的标签 id（最久未用的在前）。0.7.1 的冻结策略直接用它。
   List<String> get leastRecentlyUsed {
     final ids = _windows.map((w) => w.id).toList();
     ids.sort((a, b) => useOrderOf(a).compareTo(useOrderOf(b)));
@@ -185,9 +185,9 @@ class WindowRegistry {
 
   /// 关闭除 [keepId] 之外的**活动**标签（0.7.10），返回被关掉的 id。
   ///
-  /// 归档区不动：归档是「留着」，不该被批量清掉。
+  /// 归档区不动：归档是“留着”，不该被批量清掉。
   /// [keepId] 不存在或不是活动标签时什么都不做，返回空列表——调用方据此
-  /// 判断「要不要二次确认」，避免给用户一个「什么都没发生」的确认框。
+  /// 判断“要不要二次确认”，避免给用户一个“什么都没发生”的确认框。
   List<String> closeOthers(String keepId) {
     final keep = byId(keepId);
     if (keep == null || keep.isArchived) return const <String>[];
@@ -204,7 +204,7 @@ class WindowRegistry {
     return victims;
   }
 
-  /// 直接把一批「恢复出来的」标签装进注册表（0.7.2 冷启动用）。
+  /// 直接把一批“恢复出来的”标签装进注册表（0.7.2 冷启动用）。
   ///
   /// [tabs] 的 id / createdAt / tabState 都按原样收下，只把内部序号接上，
   /// 避免之后 `open()` 生成的新 id 与恢复出来的撞车。
@@ -230,7 +230,7 @@ class WindowRegistry {
       final m = RegExp(r'w(\d+)$').firstMatch(t.id);
       final n = m == null ? 0 : (int.tryParse(m.group(1)!) ?? 0);
       if (n > maxSeq) maxSeq = n;
-      // 恢复出来的标签也算「刚用过一次」，按数组顺序排先后
+      // 恢复出来的标签也算“刚用过一次”，按数组顺序排先后
       _lastUsed[t.id] = ++_useSeq;
     }
     _seq = maxSeq;
@@ -282,7 +282,7 @@ class WindowRegistry {
     _groups.clear();
     _windows.clear();
     _activeId = null;
-    // 0.8.0：「标签数恒 ≥1」——主界面就是标签，全关掉等于没有页面可画。
+    // 0.8.0：“标签数恒 ≥1”——主界面就是标签，全关掉等于没有页面可画。
     // 留一个空白首页标签，调用方不需要处理空态。
     _ensureOne();
     return ids;
@@ -290,7 +290,7 @@ class WindowRegistry {
 
   /// 保证至少有一个活动标签（0.8.0 的不变量）。
   ///
-  /// 没有就补一个空白首页标签并激活它。调用方在「可能把活动标签清空」的
+  /// 没有就补一个空白首页标签并激活它。调用方在“可能把活动标签清空”的
   /// 动作之后统一调一次：`close` / `closeAll` / `closeGroup` / `closeOthers`。
   void _ensureOne() {
     if (activeWindows.isNotEmpty) {
@@ -301,7 +301,7 @@ class WindowRegistry {
       return;
     }
     // 归档区里还有标签：把它们里的第一个取回来当活动标签。
-    // 全是归档也不该让「一个活动标签都没有」——那会导致界面无从画起。
+    // 全是归档也不该让“一个活动标签都没有”——那会导致界面无从画起。
     if (archivedWindows.isNotEmpty) {
       final back = archivedWindows.first;
       final i = _windows.indexWhere((w) => w.id == back.id);
@@ -370,7 +370,7 @@ class WindowRegistry {
 
   /// 记下滚动位置，冻结 / 唤醒时用来滚回去。
   ///
-  /// 负数与 NaN 直接忽略：那不是「滚到顶部」，是取错了值——
+  /// 负数与 NaN 直接忽略：那不是“滚到顶部”，是取错了值——
   /// 记成 0 会把用户原来的位置抹掉。
   bool setScrollY(String id, double y) {
     if (y.isNaN || y.isInfinite || y < 0) return false;
@@ -438,14 +438,14 @@ class WindowRegistry {
     for (final id in ids) {
       close(id);
     }
-    // 组一定要删掉：哪怕这组原本是空的，用户点「关闭分组」就是在删它
+    // 组一定要删掉：哪怕这组原本是空的，用户点“关闭分组”就是在删它
     _groups.removeWhere((g) => g.id == groupId);
     _ensureOne();
     return ids;
   }
 
-  /// 只删组、留下标签（标签回到未分组）。界面上「删除分组」走这条，
-  /// 「关闭分组」走 [closeGroup]——两者不能混，否则删个组会连页面一起关掉。
+  /// 只删组、留下标签（标签回到未分组）。界面上“删除分组”走这条，
+  /// “关闭分组”走 [closeGroup]——两者不能混，否则删个组会连页面一起关掉。
   bool deleteGroupKeepTabs(String groupId) => removeGroup(groupId);
 
   // ---- 归档（0.7.3）----

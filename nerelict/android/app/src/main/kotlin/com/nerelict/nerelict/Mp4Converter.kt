@@ -13,9 +13,9 @@ import java.nio.ByteBuffer
  * TS -> MP4 无重编码转封装（MediaExtractor + MediaMuxer）。
  *
  * 只搬运已编码的 H.264 / HEVC + AAC 样本，不重新编码，速度快、不损失画质。
- * 针对 HLS（m3u8 分片合并出来的 TS）常见的「转出来打不开 / 播放卡顿」做了五件事：
+ * 针对 HLS（m3u8 分片合并出来的 TS）常见的“转出来打不开 / 播放卡顿”做了五件事：
  *  1. 时间轴重建：先试读一段样本判断该轨是否带 B 帧。带 B 帧时解码顺序的 PTS 会周期性回退，
- *     MediaMuxer 实测并不能保住这种回退（它会把时间戳顶成「上一帧 + 最小间隔」，
+ *     MediaMuxer 实测并不能保住这种回退（它会把时间戳顶成“上一帧 + 最小间隔”，
  *     产物里 46% 的相邻帧显示时长为 0，剩下的帧间隔翻倍，播放就是掉帧、卡顿）。
  *     所以这里按解码顺序重建等间隔网格：帧间隔取源的中位帧间隔，
  *     帧序仍是正确的解码顺序，时间轴均匀，播放才平滑。
@@ -23,7 +23,7 @@ import java.nio.ByteBuffer
  *     否则写出的 esds 非法，播放器无法创建音频解码器；
  *  3. 视频从第一个关键帧开始写，避免开头缺参考帧导致黑屏 / 花屏；
  *  4. 产物用系统解码器校验（时长 + 首帧），再抽查时间轴是否塌陷，
- *     不合格直接判失败并删掉产物，不留下「能打开但卡」的坏文件；
+ *     不合格直接判失败并删掉产物，不留下“能打开但卡”的坏文件；
  *  5. 分片缺段 / 广告插播造成的 PTS 大跳会被计入网格缺口，避免整段被压缩后音画错位。
  */
 object Mp4Converter {
@@ -45,7 +45,7 @@ object Mp4Converter {
     /**
      * TS -> MP4 转封装。
      *
-     * [audioPath] 非空表示这是一条「音轨被拆成独立流」的视频：视频轨与音轨
+     * [audioPath] 非空表示这是一条“音轨被拆成独立流”的视频：视频轨与音轨
      * 分别落在两个文件里，此时不能按单文件那套逻辑直接返回，必须走双输入归并。
      */
     fun convert(inputPath: String, audioPath: String? = null): String {
@@ -107,7 +107,7 @@ object Mp4Converter {
      * 把一条轨道的原始 PTS 转成可写入 MP4 的时间轴。
      *
      * MediaMuxer 收到回退的 PTS 并不会写 ctts 表达显示顺序，而是把时间戳顶成
-     * 「上一帧 + 最小间隔」——实测产物里 46% 的相邻帧显示时长为 0，其余帧间隔翻倍，
+     * “上一帧 + 最小间隔”——实测产物里 46% 的相邻帧显示时长为 0，其余帧间隔翻倍，
      * 播放表现就是卡顿。所以带 B 帧的视频必须自己重建时间轴：
      * [Mode.GRID] 按解码序号 × 帧间隔铺成等间隔网格，帧序仍是正确解码顺序，
      * 时间轴均匀；[Mode.STRICT] 用于音频与本身就单调的轨道，只做必要的防回退。
@@ -200,7 +200,7 @@ object Mp4Converter {
 
             // AAC 在 TS 里是 ADTS 封装：每个样本可能包含多帧、且以 7/9 字节 ADTS 头开头。
             // MP4 的 esds 只声明 AudioSpecificConfig，样本必须是裸 AAC 帧，
-            // 否则解码器按 ASC 解析 ADTS 数据必然失败（表现就是「有画面没声音」）。
+            // 否则解码器按 ASC 解析 ADTS 数据必然失败（表现就是“有画面没声音”）。
             val isAdtsAac = audioMime == AAC
             val audioSampleRate = if (audioTrack >= 0) {
                 runCatching {
@@ -857,7 +857,7 @@ object Mp4Converter {
     /**
      * TS 里的 AAC 轨道 csd-0 常带 ADTS 头（0xFF 0xF1 ...）。
      * MP4 的 esds 需要的是 2 字节 AudioSpecificConfig，混入 ADTS 头会让
-     * 播放器无法解析音频配置，表现为「有画面没声音」或直接打不开。
+     * 播放器无法解析音频配置，表现为“有画面没声音”或直接打不开。
      */
     private fun fixAacCsd(format: MediaFormat) {
         val csd = format.getByteBuffer("csd-0") ?: return
@@ -916,7 +916,7 @@ object Mp4Converter {
     }
 
     /**
-     * 抽查前 120 个视频样本的时间轴是否「塌陷」。
+     * 抽查前 120 个视频样本的时间轴是否“塌陷”。
      *
      * 注意不能要求 PTS 严格递增：合规的带 B 帧 MP4 里，解码顺序的 PTS 本来就会
      * 回退（显示顺序由 ctts 表达）。旧实现把回退压平后，会出现大量**相同**的

@@ -1,6 +1,6 @@
 // 运行：dart run tool/verify_cookie_probe.dart
 //
-// 0.8.3：探针以前是「一个静态 `_reader` + 一槽读数」——每个标签都来 attach
+// 0.8.3：探针以前是“一个静态 `_reader` + 一槽读数”——每个标签都来 attach
 // 自己的读法，**任意**标签 dispose 就 attach(null)、**任意**页面开始加载就
 // clear()，多标签下等于废掉。现在读法由调用方带进来，读数按 host 存，
 // 换页只作废当前 host。这里覆盖新的语义（纯 Dart）。

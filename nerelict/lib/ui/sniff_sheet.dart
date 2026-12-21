@@ -68,7 +68,7 @@ void downloadFromMedia(
   ));
 }
 
-/// 由 ⋮ 菜单的「嗅探资源」打开（0.9.14 起地址栏不再有 ⚡ 角标）。
+/// 由 ⋮ 菜单的“嗅探资源”打开（0.9.14 起地址栏不再有 ⚡ 角标）。
 ///
 /// 底部横幅已移除，这里展示全部聚合结果；面板默认占 82% 并上拖到 95%，
 /// 头部可在 82% / 95% 间切换；点条目打开操作面板，长按进入多选。
@@ -153,18 +153,18 @@ class SniffSheet extends StatefulWidget {
 
   /// 这份面板要展示的嗅探结果（0.8.3）。
   ///
-  /// 以前读 `state.sniffed`——那是「活动会话」的 store，而活动会话曾经永远停在
+  /// 以前读 `state.sniffed`——那是“活动会话”的 store，而活动会话曾经永远停在
   /// 第一个建 WebView 的标签上，于是切标签后列表串台。现在由打开面板的一方
-  /// 直接把当前标签的 store 递进来，数据与「我打开的是哪个标签」强绑定。
+  /// 直接把当前标签的 store 递进来，数据与“我打开的是哪个标签”强绑定。
   final SniffStore store;
   final Future<void> Function(SniffedMedia media) onPlay;
   final void Function(String url) onOpenPage;
   final bool hasPlayer;
 
-  /// 「播放全部」（0.9.3）：按当前筛选顺序建一条播放队列，交给宿主开播。
+  /// “播放全部”（0.9.3）：按当前筛选顺序建一条播放队列，交给宿主开播。
   final void Function(List<SniffedMedia> items) onPlayAll;
 
-  /// 「重新嗅探」：重置点击捕获 + 全量重扫（0.8.5）。由宿主提供，面板只负责触发。
+  /// “重新嗅探”：重置点击捕获 + 全量重扫（0.8.5）。由宿主提供，面板只负责触发。
   final Future<void> Function() onResniff;
 
   /// 嗅探结果存在每个标签自己的 `SniffStore` 里，变化只通知到宿主，
@@ -193,7 +193,7 @@ class SniffSheetState extends State<SniffSheet> {
   bool _resniffing = false;
   SniffGroup? _group;
 
-  /// 只看「点击后浮层播放」的捕获结果
+  /// 只看“点击后浮层播放”的捕获结果
   bool _overlayOnly = false;
 
   /// 当前筛选范围：默认只列非广告，疑似广告默认折叠。
@@ -344,7 +344,7 @@ class SniffSheetState extends State<SniffSheet> {
       );
     }
     Navigator.of(context).pop();
-    // 0.9.0：批量下载是「做完就离开现场」的动作，给一个回下载页的出口
+    // 0.9.0：批量下载是“做完就离开现场”的动作，给一个回下载页的出口
     widget.state.showToast(
       '已加入 ${items.length} 个下载任务',
       actionLabel: '查看任务',
@@ -536,8 +536,8 @@ class SniffSheetState extends State<SniffSheet> {
         report.regularCount == 0 &&
         report.adCount > 0;
     final message = onlyAdsHidden
-        ? '未发现主要视频；只嗅探到 ${report.adCount} 个疑似广告，点「疑似广告」可查看'
-        : (_overlayOnly ? '还没有捕获到浮层播放的视频' : '当前筛选下没有资源');
+        ? '没有发现主要视频，只嗅探到 ${report.adCount} 个疑似广告，点“疑似广告”可查看'
+        : (_overlayOnly ? '还没有捕获到浮层播放的视频' : '没有符合当前筛选条件的资源');
     final resettable = _scope != _SniffScope.regular ||
         _group != null ||
         _overlayOnly ||
@@ -615,7 +615,7 @@ class SniffSheetState extends State<SniffSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      all.isEmpty ? '嗅探资源' : '已聚合 ${all.length} 个资源',
+                      all.isEmpty ? '嗅探资源' : '共 ${all.length} 个资源',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -638,7 +638,7 @@ class SniffSheetState extends State<SniffSheet> {
               ),
               if (all.isNotEmpty) ...<Widget>[
                 IconButton(
-                  tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（含重置点击捕获）',
+                      tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（同时重置点击捕获）',
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                   constraints:
@@ -758,7 +758,7 @@ class SniffSheetState extends State<SniffSheet> {
                     decoration: InputDecoration(
                       isDense: true,
                       border: InputBorder.none,
-                      hintText: '搜索资源名或地址',
+                      hintText: '搜索资源名称或地址',
                       hintStyle: TextStyle(fontSize: 12, color: p.textDisabled),
                     ),
                   ),
@@ -887,7 +887,7 @@ class SniffSheetState extends State<SniffSheet> {
     );
   }
 
-  /// 跨域 iframe 播放器：拿不到里面的视频地址，只能提供「打开它继续嗅探」。
+  /// 跨域 iframe 播放器：拿不到里面的视频地址，只能提供“打开它继续嗅探”。
   Widget _hintCard(AppPalette p, List<ClickSniffEvent> hints) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -987,7 +987,7 @@ class SniffSheetState extends State<SniffSheet> {
       verdict.reason,
       if (m.clickLabel.isNotEmpty) m.clickLabel,
       if (m.clickHits > 1) '捕获 ${m.clickHits} 次',
-      // 鉴权头只在内存里、不落盘，这里只提示「带了头」，不暴露名字之外的内容
+      // 鉴权头只在内存里、不落盘，这里只提示“带了头”，不暴露名字之外的内容
       if (m.requestHeaders.isNotEmpty) '已带鉴权头',
       m.kindLabel,
       m.source,

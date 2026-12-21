@@ -4,7 +4,7 @@
 // 背景见 docs/SPECS/v0.4.12-download-auth-recap.md。这里锁三件事：
 // 1. 头映射只补浏览器必带的项，且不碰 UA / Referer / Cookie / Range（否则会覆盖真实会话）；
 // 2. Sec-Fetch-Site 的推导与浏览器一致（同源 / 跨站 / 直接访问）；
-// 3. 403 的三种情况能翻译成互不相同的文案，不再一律「Cookie 未取到」。
+// 3. 403 的三种情况能翻译成互不相同的文案，不再一律“Cookie 未取到”。
 import 'dart:io';
 
 import 'package:nerelict/services/browser_headers.dart';
@@ -108,7 +108,7 @@ void main() {
   check(noCookieNoPage.cookieLabel.contains('页面也没有可见 Cookie'),
       '页面也没有 Cookie 时单独成一种');
   check(noCookieNoPage.hint.contains('播放十几秒') || noCookieNoPage.hint.contains('重新登录'),
-      '给出的建议是「先在页面里把挑战过掉」');
+      '给出的建议是“先在页面里把挑战过掉”');
 
   final httpOnly = describeAuthFailure(
     cookieSent: false,
@@ -119,9 +119,9 @@ void main() {
   check(httpOnly.cookieLabel.contains('88'), '页面有可见 Cookie 时把长度报出来');
   check(httpOnly.hint.contains('HttpOnly'), '指向 HttpOnly：这是要上浏览器代取的那种');
   check(httpOnly.cookieLabel != noCookieNoPage.cookieLabel,
-      '两种「没取到 Cookie」不会混成一句');
+      '两种“没取到 Cookie”不会混成一句');
 
-  // 同上，但区分「这 9 项里有没有通行证」：这是两条完全不同的修法，
+  // 同上，但区分“这 9 项里有没有通行证”：这是两条完全不同的修法，
   // 一条去代取凭证，一条去解决 TLS 指纹。
   final noPass = describeAuthFailure(
     cookieSent: true,
@@ -132,7 +132,7 @@ void main() {
   );
   check(noPass.cookieLabel.contains('缺 cf_clearance'),
       '缺通行证时在标签里点明');
-  check(noPass.hint.contains('WebView'), '缺通行证指向「WebView 代取」');
+  check(noPass.hint.contains('WebView'), '缺通行证指向“WebView 代取”');
   final triedPass = describeAuthFailure(
     cookieSent: true,
     cookieCount: 9,
@@ -143,7 +143,7 @@ void main() {
     captureGotCookie: true,
   );
   check(triedPass.hint.contains('已代取到通行证仍被拒'),
-      '代取过还说「去代取」= 让用户重复同一步');
+      '代取过还说“去代取”= 让用户重复同一步');
   check(triedPass.hint != noPass.hint, '代取前 / 代取后文案不同');
   final triedEmpty = describeAuthFailure(
     cookieSent: true,
@@ -154,7 +154,7 @@ void main() {
     captureTried: true,
     captureGotCookie: false,
   );
-  check(triedEmpty.hint.contains('没拿到'), '代取没拿到 → 指向「先过验证」');
+  check(triedEmpty.hint.contains('没拿到'), '代取没拿到 → 指向“先过验证”');
   check(triedEmpty.hint != triedPass.hint, '没拿到 ≠ 拿到仍被拒');
   final withNote = describeAuthFailure(
     cookieSent: true,
@@ -175,7 +175,7 @@ void main() {
     minimalTried: true,
   );
   check(minimalTried.hint.contains('精简请求头'),
-      '降级到播放器请求头仍被拒时说明「这招试过了」');
+      '降级到播放器请求头仍被拒时说明“这招试过了”');
   final withPass = describeAuthFailure(
     cookieSent: true,
     cookieCount: 9,
@@ -200,9 +200,9 @@ void main() {
     challenged: false,
   );
   check(unknown.cookieLabel.contains('不可用'),
-      '读数拿不到时明说「不可用」，不冒充 0');
+      '读数拿不到时明说“不可用”，不冒充 0');
 
-  // 分片常挂在独立 CDN 域上：那时「页面可见 Cookie」量的是页面那个域，
+  // 分片常挂在独立 CDN 域上：那时“页面可见 Cookie”量的是页面那个域，
   // 对分片域没有参考价值，必须单独成一种，不能被误判成 HttpOnly。
   final crossHostReport = describeAuthFailure(
     cookieSent: false,
@@ -211,13 +211,13 @@ void main() {
     challenged: false,
     crossHost: true,
   );
-  check(crossHostReport.cookieLabel.contains('不同域'), '跨域单独成一种（不混进「读数不可用」）');
+  check(crossHostReport.cookieLabel.contains('不同域'), '跨域单独成一种（不混进“读数不可用”）');
   check(crossHostReport.cookieLabel != unknown.cookieLabel, '跨域与读数不可用文案不同');
   check(!crossHostReport.hint.contains('HttpOnly'),
       '跨域不指向 HttpOnly（页面读数不适用于该域）');
-  check(crossHostReport.hint.contains('单独取凭证'), '跨域给的是「按该域单独取凭证」');
+  check(crossHostReport.hint.contains('单独取凭证'), '跨域给的是“按该域单独取凭证”');
 
-  // 跨域最容易误读：一味说「要按该域单独取凭证」，会让人以为还没试过。
+  // 跨域最容易误读：一味说“要按该域单独取凭证”，会让人以为还没试过。
   // 试过什么要摊开说，否则用户只能重复同一步。
   final crossTried = describeAuthFailure(
     cookieSent: false,
@@ -232,7 +232,7 @@ void main() {
       '提示里带上实际请求头名字（证明精简模式到底发了什么）');
   check(crossTried.hint != crossHostReport.hint, '试过与没试过文案不同');
   check(!crossTried.hint.contains('这类站点要按该域单独取凭证'),
-      '已经试过就不要再劝一次「去取凭证」');
+      '已经试过就不要再劝一次“去取凭证”');
 
   final crossCapture = describeAuthFailure(
     cookieSent: false,

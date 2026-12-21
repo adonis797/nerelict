@@ -2,7 +2,7 @@
 // 不依赖 Flutter，可直接 `dart run tool/verify_hls_audio.dart`。
 //
 // 锁四件事：
-// 1. 主播放列表里的 AUDIO rendition 能被认出来，并且「带 URI 才算独立」；
+// 1. 主播放列表里的 AUDIO rendition 能被认出来，并且“带 URI 才算独立”；
 // 2. 默认音轨的选择顺序固定（DEFAULT → 中文 → 第一条），不按声道数乱挑；
 // 3. 双轨任务的进度分母是两段之和，且旧任务缺字段也能安全恢复；
 // 4. 关键实现点没被改回去——音轨失败要删无声成品，双轨必须强制合并一次。
@@ -142,7 +142,7 @@ void main() {
   check(downloader.contains('preferredAudioFor(chosen)'),
       '下载器按解析层的选轨结果取音轨');
   check(!downloader.contains('当前版本无法与画面合并'),
-      '旧的「直接拒绝」文案已彻底移除');
+      '旧的“直接拒绝”文案已彻底移除');
 
   final appState = read('lib/state/app_state.dart');
   check(appState.contains('final mustMux = task.needsAudioMux'),

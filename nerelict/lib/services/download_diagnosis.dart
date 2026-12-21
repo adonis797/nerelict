@@ -1,6 +1,6 @@
-/// 把「Cookie 可见性 + 响应特征」翻译成用户能照着做的一句话。
+/// 把“Cookie 可见性 + 响应特征”翻译成用户能照着做的一句话。
 ///
-/// 之前所有 401/403 都收敛成一句「Cookie 未取到」，把三种完全不同的故障混在一起：
+/// 之前所有 401/403 都收敛成一句“Cookie 未取到”，把三种完全不同的故障混在一起：
 /// 该域没有 Cookie、Cookie 是 HttpOnly 读不到、带了 Cookie 仍被判自动化。
 /// 判读表见 `docs/SPECS/v0.4.12-download-auth-recap.md` §4。
 ///
@@ -24,7 +24,7 @@ class AuthFailureReport {
   String toString() => '$cookieLabel：$hint';
 }
 
-/// Cloudflare 通行证类 Cookie 的名字：缺少它时，403 的成因与「有它但仍被拒」完全不同。
+/// Cloudflare 通行证类 Cookie 的名字：缺少它时，403 的成因与“有它但仍被拒”完全不同。
 const Set<String> kClearanceCookieNames = <String>{
   'cf_clearance',
   '__cf_bm',
@@ -46,7 +46,7 @@ bool hasClearanceCookie(String rawCookie) {
   return false;
 }
 
-/// 关键凭证是不是 HttpOnly —— 也就是「该走浏览器代取」的那种情况。
+/// 关键凭证是不是 HttpOnly —— 也就是“该走浏览器代取”的那种情况。
 ///
 /// 判定条件：我们一条 Cookie 都没带上，但页面自己有可见 Cookie。
 bool looksHttpOnlyOnly({
@@ -65,15 +65,15 @@ bool looksHttpOnlyOnly({
 /// - [pageCookieLength]：`document.cookie.length`，`null` 表示读不到；
 /// - [challenged]：是否命中人机验证特征（`cf-mitigated` / 挑战页正文等）；
 /// - [clearanceSent]：带的 Cookie 里有没有 Cloudflare 的通行证（`cf_clearance`）。
-///   `null` 表示没带上 Cookie、无从判断。这一位是「去代取凭证」还是「去解决指纹」的分水岭：
-///   带了 9 项 Cookie 却没带 `cf_clearance` 和「带了仍然被拒」是两件完全不同的事。
-/// - [captureTried]：是否已经用 WebView 代取过一次。代取过还说「去代取」，
+///   `null` 表示没带上 Cookie、无从判断。这一位是“去代取凭证”还是“去解决指纹”的分水岭：
+///   带了 9 项 Cookie 却没带 `cf_clearance` 和“带了仍然被拒”是两件完全不同的事。
+/// - [captureTried]：是否已经用 WebView 代取过一次。代取过还说“去代取”，
 ///   等于让用户重复同一步，所以这两种要分开说；
-/// - [captureGotCookie]：代取那次到底拿到 Cookie 没有。「没拿到」多半是页面还没过验证，
-///   「拿到了仍被拒」才是凭证与请求绑定不符——两者的下一步完全不同。
+/// - [captureGotCookie]：代取那次到底拿到 Cookie 没有。“没拿到”多半是页面还没过验证，
+///   “拿到了仍被拒”才是凭证与请求绑定不符——两者的下一步完全不同。
 /// - [crossHost]：被拒的地址与当前页面是否不同域。分片常挂在独立 CDN 域名上，
-///   此时「页面可见 Cookie」量的是页面那个域，对分片域没有参考价值，
-///   必须单独成一种情况，否则会把「跨域」误判成「HttpOnly」。
+///   此时“页面可见 Cookie”量的是页面那个域，对分片域没有参考价值，
+///   必须单独成一种情况，否则会把“跨域”误判成“HttpOnly”。
 AuthFailureReport describeAuthFailure({
   required bool cookieSent,
   required int cookieCount,
@@ -84,7 +84,7 @@ AuthFailureReport describeAuthFailure({
   bool captureGotCookie = false,
   String captureNote = '',
   bool minimalTried = false,
-  /// 这次实际发出去的头名字（不含值）。用来证明「精简模式」到底精简了什么。
+  /// 这次实际发出去的头名字（不含值）。用来证明“精简模式”到底精简了什么。
   String headerNames = '',
   bool crossHost = false,
 }) {
@@ -128,8 +128,8 @@ AuthFailureReport describeAuthFailure({
   }
 
   if (crossHost) {
-    // 跨域是最容易被误读的一种：一味说「要按该域单独取凭证」，会让用户以为
-    // 还没试过。这里把「试过什么」逐项摊开，下一步做什么才不重复。
+    // 跨域是最容易被误读的一种：一味说“要按该域单独取凭证”，会让用户以为
+    // 还没试过。这里把“试过什么”逐项摊开，下一步做什么才不重复。
     final tried = <String>[];
     if (minimalTried) {
       final where = headerNames.isEmpty ? '' : '（实际只发了 $headerNames）';

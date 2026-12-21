@@ -13,11 +13,11 @@ import 'site_icon.dart';
 ///
 /// 自上而下三段：
 /// - 顶部动作行：`+` 新建 / `[N]` 标签数 / 网格-列表切换 / `⋮`；
-/// - 「搜索标签页」输入框：按标题与域名实时过滤；
+/// - “搜索标签页”输入框：按标题与域名实时过滤；
 /// - 2 列卡片网格（可切成单列列表）。
 ///
 /// 卡片内容区优先显示缩略图（切走标签时 `RepaintBoundary.toImage()` 截的快照，
-/// 可行性见 `docs/SPECS/v0.7.0-tab-thumbnails.md`），取不到就退化成「站点主色 + 首字」，
+/// 可行性见 `docs/SPECS/v0.7.0-tab-thumbnails.md`），取不到就退化成“站点主色 + 首字”，
 /// 不会因为一张图把整个标签页搞崩。
 class TabGridView extends StatefulWidget {
   const TabGridView({
@@ -83,7 +83,7 @@ class TabGridView extends StatefulWidget {
   /// 整组关闭（连标签一起关）。
   final void Function(String groupId)? onCloseGroup;
 
-  /// 只删分组，标签回到未分组。
+/// 只删除分组，标签回到未分组。
   final void Function(String groupId)? onDeleteGroup;
 
   /// 收进归档 / 从归档取回。
@@ -98,11 +98,11 @@ class TabGridView extends StatefulWidget {
   final bool autoArchive;
   final void Function(bool enabled)? onToggleAutoArchive;
 
-  /// 「最近关闭」入口（0.7.9）。
+  /// “最近关闭”入口（0.7.9）。
   final VoidCallback? onShowClosedTabs;
   final int closedTabCount;
 
-  /// 「关闭其他标签」（0.7.10）：只留当前活动标签，归档区不动。
+  /// “关闭其他标签”（0.7.10）：只留当前活动标签，归档区不动。
   final VoidCallback? onCloseOthers;
 
   @override
@@ -149,7 +149,7 @@ class _TabGridViewState extends State<TabGridView> {
     return list;
   }
 
-  /// 按组把可见标签归拢；折叠的组只留一个「组头」标记。
+  /// 按组把可见标签归拢；折叠的组只留一个“组头”标记。
   List<TabGroupBucket> get _buckets {
     final visible = _visible;
     return bucketize(
@@ -205,7 +205,7 @@ class _TabGridViewState extends State<TabGridView> {
                   if (groups.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Text('还没有分组 · 点右上角「新建」把标签归拢起来',
+          child: Text('还没有分组 · 点右上角“新建”给标签分组',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 12.5, color: p.textFaint)),
                     )
@@ -241,7 +241,7 @@ class _TabGridViewState extends State<TabGridView> {
                             } else if (value == 'close') {
                               final ok = await _confirm(
                                 ctx2,
-                                '关闭分组「${g.name}」',
+                                '关闭分组“${g.name}”',
                                 '组里的标签会一起关闭，页面与进度不保留。',
                               );
                               if (ok != true) return;
@@ -249,8 +249,8 @@ class _TabGridViewState extends State<TabGridView> {
                             } else if (value == 'delete') {
                               final ok = await _confirm(
                                 ctx2,
-                                '删除分组「${g.name}」',
-                                '组里的标签会回到「未分组」，标签本身保留。',
+                                '删除分组“${g.name}”',
+                                '组里的标签会回到“未分组”，标签本身保留。',
                               );
                               if (ok != true) return;
                               widget.onDeleteGroup?.call(g.id);
@@ -262,9 +262,9 @@ class _TabGridViewState extends State<TabGridView> {
                             PopupMenuItem<String>(
                                 value: 'rename', child: Text('重命名')),
                             PopupMenuItem<String>(
-                                value: 'close', child: Text('关闭分组（连标签）')),
+                                value: 'close', child: Text('关闭分组及其中标签')),
                             PopupMenuItem<String>(
-                                value: 'delete', child: Text('只删分组')),
+                                value: 'delete', child: Text('只删除分组')),
                           ],
                         ),
                       ),
@@ -442,7 +442,7 @@ class _TabGridViewState extends State<TabGridView> {
   }
 
   /// 主体：有分组时按组分段（折叠的组只出一张组头），没有分组时沿用原来的平铺。
-  /// 同标题标签的区分说明（0.9.2）：标题归一后重复的才给，值形如「3 分钟前」。
+  /// 同标题标签的区分说明（0.9.2）：标题归一后重复的才给，值形如“3 分钟前”。
   ///
   /// `lastUsedAt` 早就落盘了，这里只改显示层——加新字段要动持久化与回滚，不值。
   Map<String, String> _titleNotes() {
@@ -544,7 +544,7 @@ class _TabGridViewState extends State<TabGridView> {
             thumbnail: widget.thumbnails[items[i].id],
             sniffCount: widget.sniffCounts[items[i].id] ?? 0,
             note: notes[items[i].id],
-            // 0.9.2：列表行补「⋯」——同一对象在两种视图下能力要一致
+            // 0.9.2：列表行补“⋯”——同一对象在两种视图下能力要一致
             groups: widget.groups,
             onSetGroup: widget.onSetGroup == null
                 ? null
@@ -660,13 +660,13 @@ class _TopRow extends StatelessWidget {
   final int count;
   final bool listMode;
 
-  /// 「最近关闭」入口（0.7.9）。为 null 时不显示这一项。
+  /// “最近关闭”入口（0.7.9）。为 null 时不显示这一项。
   final VoidCallback? onShowClosed;
 
   /// 最近关闭有几条：显示在菜单文案里，0 条时置灰。
   final int closedCount;
 
-  /// 「关闭其他标签」（0.7.10）。
+  /// “关闭其他标签”（0.7.10）。
   final VoidCallback? onCloseOthers;
 
   /// 达到上限时为 null：`+` 禁用并由调用方提示，不静默失败。
@@ -690,7 +690,7 @@ class _TopRow extends StatelessWidget {
             icon: Icon(
               Icons.add,
               size: 22,
-              // 满额时置灰：只靠 tooltip 说不清「点了没反应」是为什么
+              // 满额时置灰：只靠 tooltip 说不清“点了没反应”是为什么
               color: onNew == null ? p.textDisabled : p.textSub,
             ),
             onPressed: onNew,
@@ -756,7 +756,7 @@ class _TopRow extends StatelessWidget {
                   value: 'closed',
                   enabled: closedCount > 0,
                   child: Text(
-                    closedCount > 0 ? '最近关闭 ($closedCount)' : '最近关闭',
+        closedCount > 0 ? '最近关闭（$closedCount）' : '最近关闭',
                   ),
                 ),
               // 0.7.10：只留当前标签；归档区不动
@@ -877,7 +877,7 @@ class _TabCard extends StatelessWidget {
               ),
             ),
             Expanded(
-              // 冻结的标签降饱和：一眼能看出「点它要等一下」
+              // 冻结的标签降饱和：一眼能看出“点它要等一下”
               child: window.isFrozen
                   ? Opacity(
                       opacity: 0.45,
@@ -1090,7 +1090,7 @@ class _TabRow extends StatelessWidget {
   }
 }
 
-/// 卡片内容区：优先缩略图，取不到退化成「站点主色 + 首字」。
+/// 卡片内容区：优先缩略图，取不到退化成“站点主色 + 首字”。
 class _TabPreview extends StatelessWidget {
   const _TabPreview({required this.window, this.thumbnail});
 
@@ -1181,7 +1181,7 @@ class _NoMatch extends StatelessWidget {
         children: <Widget>[
           Icon(Icons.search_off, size: 40, color: p.textFaint),
           const SizedBox(height: 12),
-          Text('没有匹配「$query」的标签',
+          Text('没有匹配“$query”的标签',
               style: TextStyle(color: p.textSub, fontSize: 13.5)),
           const SizedBox(height: 6),
           Text('标题和域名都找不到，清空搜索框即可恢复',
@@ -1192,13 +1192,13 @@ class _NoMatch extends StatelessWidget {
   }
 }
 
-/// 域名行：同标题时补「· 3 分钟前」这类区分说明（0.9.2）。
+/// 域名行：同标题时补“· 3 分钟前”这类区分说明（0.9.2）。
 String _hostLabel(String host, String? note) {
   final base = host.isEmpty ? '首页' : host;
   return note == null ? base : '$base · $note';
 }
 
-/// 同标题标签的区分说明：优先「最近使用」，没有记录时退回 id 尾号。
+/// 同标题标签的区分说明：优先“最近使用”，没有记录时退回 id 尾号。
 String _ageNote(BrowserWindow w) {
   final ms = w.lastUsedAt;
   if (ms <= 0) {
@@ -1228,7 +1228,7 @@ Color _siteColor(String host) {
   return palette[hash % palette.length];
 }
 
-/// 分组条：一排可点的组（含「未分组」「全部」），最右是组管理入口。
+/// 分组条：一排可点的组（含“未分组”“全部”），最右是组管理入口。
 class _GroupBar extends StatelessWidget {
   const _GroupBar({
     required this.p,
@@ -1466,7 +1466,7 @@ class ArchiveSection extends StatelessWidget {
   }
 }
 
-/// 卡片右上角的「更多」：移到分组 / 收进归档（0.7.3）。
+/// 卡片右上角的“更多”：移到分组 / 收进归档（0.7.3）。
 class _CardMenu extends StatelessWidget {
   const _CardMenu({
     required this.p,
@@ -1520,7 +1520,7 @@ class _CardMenu extends StatelessWidget {
                     shape: BoxShape.circle,
                   ),
                 ),
-                title: Text('移到「${g.name}」',
+                title: Text('移到“${g.name}”',
                     style: TextStyle(fontSize: 13, color: p.text)),
                 trailing: window.groupId == g.id
                     ? Icon(Icons.check, size: 16, color: p.accent)

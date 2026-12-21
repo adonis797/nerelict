@@ -34,7 +34,7 @@ void main() {
   check(TabGroup.fromJson(<String, Object?>{'name': '没有 id'}) == null,
       '缺 id 的组被跳过');
   check(TabGroup.fromJson(<String, Object?>{'id': 'g2', 'name': ''})!.name ==
-      '未命名分组', '空名字回落成「未命名分组」');
+      '未命名分组', '空名字回落成“未命名分组”');
   check(TabGroup.fromJson(<String, Object?>{'id': 'g3'})!.color ==
       kTabGroupColors.first, '缺颜色时取第一个预设色');
   check(kTabGroupColors.length >= 4, '至少 4 个可选组色');
@@ -109,14 +109,14 @@ void main() {
   check(reg.byId(tab2.id!)!.groupId == null, '移出后 group 为 null');
 
   reg.moveToGroup(tab2.id!, g1.id);
-  // 再开一个空组，验证「关闭分组」连空组一起删掉
+  // 再开一个空组，验证“关闭分组”连空组一起删掉
   final emptyGroup = reg.addGroup('空组');
   check(reg.closeGroup(emptyGroup.id).isEmpty, '关闭一个空组不关任何标签');
   check(!reg.groups.any((g) => g.id == emptyGroup.id), '空组也被删掉了');
   final closed = reg.closeGroup(g1.id);
   check(closed.length == 2, '整组关闭关掉两个标签');
   check(!reg.groups.any((g) => g.id == g1.id), '整组关闭时那个组被删掉');
-  // 0.8.0：「标签数恒 ≥1」——整组关完也要留一个首页标签
+  // 0.8.0：“标签数恒 ≥1”——整组关完也要留一个首页标签
   check(reg.count == 1 && reg.active!.isHome, '整组关闭后仍有 1 个首页标签');
   stdout.writeln('=== 4. 归档判定 ===');
   final now = DateTime(2026, 12, 5, 12);

@@ -16,10 +16,10 @@ class WebFavorite {
   final String title;
   final int addedAt;
 
-  /// 分类名；空字符串表示「未分类」
+  /// 分类名；空字符串表示“未分类”
   final String category;
 
-  /// 是否放进首页「快速访问」
+  /// 是否放进首页“快速访问”
   final bool quickAccess;
 
   /// 收藏时从页面 <link rel="icon"> 自动识别到的图标地址

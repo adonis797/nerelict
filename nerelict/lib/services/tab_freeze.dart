@@ -1,11 +1,11 @@
 /// 标签容量与冻结策略（纯 Dart，不碰 WebView）。
 ///
-/// 0.7.1 把「标签数」与「活 WebView 数」解耦：
+/// 0.7.1 把“标签数”与“活 WebView 数”解耦：
 /// - 标签可以开到 [maxTabs] 个，每个只占一份快照（url / title / icon / scrollY / 缩略图）；
 /// - 真正持有 WebView 的最多 [maxLive] 个，超出的按**最久未用**冻结。
 ///
 /// 冻结与关闭标签走同一条卸载路径（换 `NavigationDelegate` 再载 `about:blank`），
-/// 区别只在「标签还在不在」。所以策略层只回答两个问题：现在该冻谁、还能不能新建。
+/// 区别只在“标签还在不在”。所以策略层只回答两个问题：现在该冻谁、还能不能新建。
 ///
 /// 放在这里而不是 UI 里的原因：凑不出 20 个真 WebView 也能用 `dart run` 验。
 library;
@@ -43,8 +43,8 @@ class FreezePlan {
 /// `WindowRegistry.leastRecentlyUsed`）。[protectedIds] 是不许冻的标签
 /// （正在播放、正在加载、当前活动标签）。
 ///
-/// [incoming] 是这次要让「活」的数量增加几个（新建 1 个、唤醒 1 个）。
-/// 返回值里的 `toFreeze` 保证让「活」的数量不超过 [maxLive]。
+/// [incoming] 是这次要让“活”的数量增加几个（新建 1 个、唤醒 1 个）。
+/// 返回值里的 `toFreeze` 保证让“活”的数量不超过 [maxLive]。
 FreezePlan planFreeze({
   required List<String> liveIds,
   required Set<String> protectedIds,

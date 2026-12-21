@@ -21,7 +21,7 @@ class WebProbe {
 
   static const MethodChannel _channel = MethodChannel('com.nerelict/webprobe');
 
-  /// 抓一次目标地址的请求头，连同「为什么没抓到」的诊断一起返回。
+  /// 抓一次目标地址的请求头，连同“为什么没抓到”的诊断一起返回。
   static Future<WebProbeResult?> capture(
     String url, {
     String? userAgent,

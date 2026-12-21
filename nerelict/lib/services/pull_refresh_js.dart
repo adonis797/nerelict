@@ -8,7 +8,7 @@
 /// post 一条 `pull`，由 Dart 侧 `controller.reload()`。
 ///
 /// 已知限制：`touchmove` 是 passive，拦不住页面自身的回弹，下拉时内容会跟着动一点。
-/// 这是这条路径能做到的上限，不做「完全阻断」的假象。
+/// 这是这条路径能做到的上限，不做“完全阻断”的假象。
 library;
 
 const String kPullRefreshJs = r'''
@@ -18,7 +18,7 @@ const String kPullRefreshJs = r'''
 
   // 触发阈值（CSS px）。太小学会误触，太大要拖很久才有反馈。
   var THRESHOLD = 72;
-  // 提示条存在时间：松手后先显示「正在刷新」，再淡出
+  // 提示条存在时间：松手后先显示“正在刷新”，再淡出
   var HIDE_DELAY = 600;
 
   var startY = null;
@@ -27,7 +27,7 @@ const String kPullRefreshJs = r'''
   var bar = null;
   var hideTimer = null;
 
-  // 从触摸起点向上逐层看：任何一层已经滚走了，就不算「在顶部」。
+  // 从触摸起点向上逐层看：任何一层已经滚走了，就不算“在顶部”。
   //
   // 只看 `document.scrollingElement.scrollTop` 是不够的：不少站点用
   // `body{overflow:hidden}` + 内层 `div{overflow:auto}` 做滚动，文档级滚动量恒为 0，

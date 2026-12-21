@@ -4,7 +4,7 @@ import 'playlist_rewriter.dart' show stableCacheKey;
 ///
 /// 为什么需要：一部分站点的播放地址不是靠 Cookie 鉴权，而是靠
 /// `Authorization: Bearer …` 或自定义的 `X-*` 头。页面脚本能拿到这些头，
-/// 但播放器与下载器只带 UA / Referer / Cookie，于是「网页里能播、Nerelict 报 403」。
+/// 但播放器与下载器只带 UA / Referer / Cookie，于是“网页里能播、Nerelict 报 403”。
 ///
 /// 采集与回放分两处：
 /// - `sniffer_js.dart` 在包装 fetch / XHR 时按同一套规则挑头；
@@ -90,7 +90,7 @@ class HeaderPolicy {
     return sanitize(<String, String>{...base, ...incoming});
   }
 
-  /// 代理地址里的令牌：由目标地址派生，用于把「这批头属于哪个地址」
+  /// 代理地址里的令牌：由目标地址派生，用于把“这批头属于哪个地址”
   /// 传给本地代理，而不把头的值写进 URL（会被日志与截图看到）。
   static String tokenFor(String url) {
     final key = stableCacheKey(url);

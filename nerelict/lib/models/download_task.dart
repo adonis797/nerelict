@@ -13,7 +13,7 @@ enum TaskStatus {
   canceled,
 }
 
-/// 「一键转换为 mp4」的状态
+/// “一键转换为 mp4”的状态
 enum ConversionState { idle, converting, done, failed }
 
 extension TaskStatusLabel on TaskStatus {
@@ -72,7 +72,7 @@ class DownloadTask {
   /// 分片组资源：一组已聚合的分片 URL，作为单个下载对象按序下载合并
   List<String>? segments;
 
-  /// 转换产物（仅在开启「一键转换为 mp4」并手动执行后才有值）
+  /// 转换产物（仅在开启“一键转换为 mp4”并手动执行后才有值）
   String? mp4Path;
   ConversionState conversion = ConversionState.idle;
   String? conversionError;
@@ -82,7 +82,7 @@ class DownloadTask {
   bool exported = false;
 
   /// 音轨被拆成独立流时多出来的一条轨：下载完成后停在分轨状态，
-  /// 必须再转封装一次才能得到「有声的 MP4」。
+  /// 必须再转封装一次才能得到“有声的 MP4”。
   bool get needsAudioMux =>
       audioPath != null && audioPath!.trim().isNotEmpty;
 
@@ -118,7 +118,7 @@ class DownloadTask {
   String? subtitleNote;
 
   /// 独立音轨的子播放列表地址（`#EXT-X-MEDIA` 的 AUDIO 组带 URI）。
-  /// 非空表示这次下载取了「视频轨 + 音轨」两条，转封装时才合成有声文件。
+  /// 非空表示这次下载取了“视频轨 + 音轨”两条，转封装时才合成有声文件。
   String? audioUrl;
 
   /// 音轨的语言 / 名称，用于任务卡片说明是哪一条音轨
@@ -127,7 +127,7 @@ class DownloadTask {
   /// 音轨分轨产物（合并后、转封装前的中间文件）
   String? audioPath;
 
-  /// 档位被自动调整时的说明，例如「最高清晰度音轨独立，已自动改用 720p」。
+  /// 档位被自动调整时的说明，例如“最高清晰度音轨独立，已自动改用 720p”。
   /// 让降级是可见的，而不是静默发生。
   String? variantNote;
 
@@ -148,7 +148,7 @@ class DownloadTask {
   /// 任务已从列表移除：后台协程不得再刷新 UI
   bool detached = false;
 
-  /// 正在等旧协程退出以便续传：防止暂停后连续点「继续」产生多个续传协程。
+  /// 正在等旧协程退出以便续传：防止暂停后连续点“继续”产生多个续传协程。
   /// 纯运行期标志，不持久化。
   bool resumeRequested = false;
 
@@ -226,7 +226,7 @@ class DownloadTask {
         'segments': segments,
       };
 
-  /// 从磁盘恢复：下载中的任务一律降级为「已暂停」，
+  /// 从磁盘恢复：下载中的任务一律降级为“已暂停”，
   /// 由启动流程决定是否自动继续，避免恢复瞬间并发抢带宽。
   static DownloadTask? fromJson(Object? raw) {
     if (raw is! Map) return null;

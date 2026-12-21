@@ -6,9 +6,9 @@ import '../state/app_state.dart';
 import 'app_theme.dart';
 import 'file_manager_sheet.dart';
 
-/// 「下载」分支：队列、暂停/继续、失败重试与已完成记录都在这里。
+/// “下载”分支：队列、暂停/继续、失败重试与已完成记录都在这里。
 ///
-/// 从「文件」页顶部菜单进入；文件列表只展示下载目录，本页只管理任务，
+/// 从“文件”页顶部菜单进入；文件列表只展示下载目录，本页只管理任务，
 /// 两者分开后，已完成的文件不会再被任务卡片“藏起来”。
 class DownloadTasksPage extends StatelessWidget {
   const DownloadTasksPage({super.key});
@@ -39,10 +39,10 @@ class DownloadTasksPage extends StatelessWidget {
               onPressed: () {
                 final count = finished.length;
                 state.clearFinished();
-                state.showToast('已清除 $count 个已结束任务，文件仍保留在「文件」页');
+    state.showToast('已清除 $count 个已结束任务，下载的文件仍保留在“文件”页');
               },
             ),
-          // 扫把仍是「清除已完成」；残留分片清理放这里，避免两个扫把混淆
+          // 扫把仍是“清除已完成”；残留分片清理放这里，避免两个扫把混淆
           PopupMenuButton<String>(
             tooltip: '更多操作',
             icon: const Icon(Icons.more_vert, size: 20),
@@ -159,7 +159,7 @@ class _DownloadEmpty extends StatelessWidget {
           Text('还没有下载任务', style: TextStyle(color: p.textFaint)),
           const SizedBox(height: 6),
           Text(
-            '在「浏览器」里播放视频后点「下载当前视频」\n完成后文件会出现在「文件」页',
+            '在“浏览器”里播放视频后点“下载当前视频”，\n完成后文件会出现在“文件”页',
             textAlign: TextAlign.center,
             style: TextStyle(color: p.textFaint, fontSize: 12, height: 1.5),
           ),
@@ -206,7 +206,7 @@ class _TaskCard extends StatelessWidget {
     final done = task.status == TaskStatus.done;
     final p = paletteOf(context);
 
-    // 转换入口始终可用（设置里的开关只决定「下载完成后自动转换」）
+    // 转换入口始终可用（设置里的开关只决定“下载完成后自动转换”）
     final showConvert = task.canConvert;
 
     final playable = task.playablePath;
@@ -499,7 +499,7 @@ class _TaskCard extends StatelessWidget {
       confirmDismiss: (direction) async {
         if (direction == DismissDirection.startToEnd) {
           // 右滑只做暂停/继续/重试，不真正移除，松手后卡片回弹。
-          // 暂停请求尚未收敛时也算「已暂停」，否则连滑两下会重复暂停。
+          // 暂停请求尚未收敛时也算“已暂停”，否则连滑两下会重复暂停。
           if (failed) {
             state.retryTask(task);
           } else if (task.pauseRequested || task.status == TaskStatus.paused) {
@@ -517,7 +517,7 @@ class _TaskCard extends StatelessWidget {
             backgroundColor: p.surface,
             title: Text('删除任务', style: TextStyle(fontSize: 16, color: p.text)),
             content: Text(
-              '「${task.title}」将从列表移除，已下载的文件保留在下载目录。',
+              '“${task.title}”将从列表移除，已下载的文件保留在下载目录。',
               style: TextStyle(fontSize: 12.5, color: p.textSub, height: 1.5),
             ),
             actions: <Widget>[

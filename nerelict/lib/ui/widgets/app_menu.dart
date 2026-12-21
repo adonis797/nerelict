@@ -23,7 +23,7 @@ class AppMenuItem<T> {
   final String label;
   final IconData? icon;
 
-  /// 右侧补充说明（例如「当前」「推荐」），可为空
+  /// 右侧补充说明（例如“当前”“推荐”），可为空
   final String? trailingText;
 
   /// 危险操作：文字用警示色

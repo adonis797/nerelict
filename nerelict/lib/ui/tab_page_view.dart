@@ -1,11 +1,11 @@
 /// 一个标签的页面视图（0.8.0 抽出）。
 ///
 /// 0.7.x 之前主界面（`browser_tab.dart`）与标签页（`browser_windows_page.dart`）
-/// 各写了一份「WebView + 首页 + 错误页 + 浮标」，两边能力还不一样：
-/// 主界面的错误卡片有「改用 HTTP」与地址显示，标签页的没有；浮标文案两套。
+/// 各写了一份“WebView + 首页 + 错误页 + 浮标”，两边能力还不一样：
+/// 主界面的错误卡片有“改用 HTTP”与地址显示，标签页的没有；浮标文案两套。
 /// 这一份取两边能力更全的那份统一，两处共用后不会再各改各的。
 ///
-/// 刻意**不含**顶栏与底栏：那两处仍然由调用方按「首页形态 / 网页形态」决定，
+/// 刻意**不含**顶栏与底栏：那两处仍然由调用方按“首页形态 / 网页形态”决定，
 /// 这里只负责内容区——顶栏样式在两边差别大（主界面地址栏带返回框、标签页带底部条），
 /// 一起抽进来会让这个组件的参数膨胀到难以维护。
 library;
@@ -51,16 +51,16 @@ class TabPageView extends StatelessWidget {
   /// 首页搜索框 / 联想候选提交：打开一个地址或搜索词。
   final void Function(String) onOpen;
 
-  /// 首页「常用功能」宫格的动作。
+  /// 首页“常用功能”宫格的动作。
   final void Function(HomeActionId id)? onAction;
 
-  /// 首页「常用站点」的空状态入口。
+  /// 首页“常用站点”的空状态入口。
   final VoidCallback? onAddSite;
 
   /// 主框架加载失败的提示；为 null 时不盖错误卡片。
   final String? error;
 
-  /// 失败的那个地址（显示在卡片上，也用来判断能不能「改用 HTTP」）。
+  /// 失败的那个地址（显示在卡片上，也用来判断能不能“改用 HTTP”）。
   final String errorUrl;
 
   final VoidCallback? onRetry;
@@ -103,7 +103,7 @@ class TabPageView extends StatelessWidget {
             ),
           // 加载失败：用应用自己的错误卡片盖住 WebView 的错误页。
           // WebView 的错误页只有一行 `net::ERR_*`，没有重试入口，
-          // 用户只能手动点地址栏——这正是「网页打不开」的体感来源。
+          // 用户只能手动点地址栏——这正是“网页打不开”的体感来源。
           if (error != null)
             Positioned.fill(
               child: TabLoadErrorCard(
@@ -253,8 +253,8 @@ class TabLoadErrorCard extends StatelessWidget {
 
 /// 长按网页视频后出现的浮标：只提供一个明确的手动接管入口。
 ///
-/// [overlay] 为 true 时表示这条来自「点击后浮层播放」的捕获，
-/// 文案换成「浮层视频已捕获」，让用户明白这次不是长按触发的。
+/// [overlay] 为 true 时表示这条来自“点击后浮层播放”的捕获，
+/// 文案换成“浮层视频已捕获”，让用户明白这次不是长按触发的。
 class VideoFloatEntry extends StatelessWidget {
   const VideoFloatEntry({
     super.key,

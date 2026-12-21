@@ -59,7 +59,7 @@ void main() {
   final click = ClickSniffEvent.parse(json(<String, Object?>{
     't': 'click',
     'id': 3,
-    'label': 'div.thumb 「第 3 集」',
+    'label': 'div.thumb “第 3 集”',
     'tag': 'div',
     'x': 120,
     'y': 340,
@@ -79,7 +79,7 @@ void main() {
     'from': 'fetch',
     'delay': 420,
     'score': 80,
-    'label': 'div.thumb 「第 3 集」',
+    'label': 'div.thumb “第 3 集”',
   }));
   check(hit != null && hit.type == ClickEventType.hit, 'hit 事件可解析');
   check(hit!.url.contains('index.m3u8'), '媒体地址透传');
@@ -146,7 +146,7 @@ void main() {
     attribution: const ClickAttribution(
       sessionId: 3,
       overlayScore: 80,
-      label: 'div.thumb 「第 3 集」',
+      label: 'div.thumb “第 3 集”',
     ),
   );
   check(attributed.changed && attributed.item != null, '归因命中返回变更');
@@ -232,7 +232,7 @@ void main() {
   check(kClickSniffJs.contains("addEventListener('click'"), 'click 兜底');
   check(kClickSniffJs.contains('capture: true, passive: true'),
       '监听为捕获阶段且 passive');
-  // 只允许两处阻止默认行为，两处都必须是「我们得接管」的场景：
+  // 只允许两处阻止默认行为，两处都必须是“我们得接管”的场景：
   // 1. 刚识别出广告遮挡层的那一次点击在 document 捕获阶段掐掉，
   //    否则它仍会触发广告层自己的跳转；普通点击全程 passive。
   // 2. `target="_blank"` 的链接：WebView 没有 onCreateWindow，开不出新窗口，
@@ -293,7 +293,7 @@ void main() {
   check(!appState.contains('void notifySniffUpdated') &&
       read('lib/ui/sniff_sheet.dart')
           .contains('Listenable.merge(<Listenable>[widget.state, widget.ticker])'),
-      '嗅探变化靠作用域化监听刷新面板，不再有「全局 notify」死接口');
+      '嗅探变化靠作用域化监听刷新面板，不再有“全局 notify”死接口');
   final store = read('lib/services/sniff_store.dart');
   check(store.contains(r'点击/${event.from.isEmpty'), '归因来源可区分');
   check(store.contains('_hints.clear()'), '换页清空跨域候选');

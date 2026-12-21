@@ -1,5 +1,5 @@
-// 主机端行为测试：真实跑一遍「主播放列表选流 / Cookie 鉴权 /
-// 字节区间分片 / 片段断点」，不依赖 Flutter 引擎 / 真机 / 公网。
+// 主机端行为测试：真实跑一遍“主播放列表选流 / Cookie 鉴权 /
+// 字节区间分片 / 片段断点”，不依赖 Flutter 引擎 / 真机 / 公网。
 //
 //   dart run tool/verify_v042.dart
 //
@@ -234,7 +234,7 @@ Future<void> main() async {
 
     stdout.writeln('=== 3. 音轨独立成流时的处理（不再静默下出无声文件）===');
     // 默认落到最高档，而最高档音轨独立：自动退到第一个音轨内嵌的档位并说明，
-    // 而不是让「点下载直接失败」变成新的坑
+    // 而不是让“点下载直接失败”变成新的坑
     final autoTask = DownloadTask(
       id: 'v042_auto_fallback',
       url: '$base/master.m3u8',

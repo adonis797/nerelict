@@ -11,7 +11,7 @@ import 'app_theme.dart';
 /// 存储概览：总占用、按类型聚合、体积 Top 20。
 ///
 /// **数据全部来自 [FileIndex] 的常驻结果**，这一页不会发起任何扫描：
-/// 全盘遍历要几秒、几千次 stat，为了看一眼「空间都被什么占了」把用户
+/// 全盘遍历要几秒、几千次 stat，为了看一眼“空间都被什么占了”把用户
 /// 拖回转圈状态没有道理。索引还没结果时只给一句提示，让他回文件页扫一次。
 class StorageOverviewPage extends StatefulWidget {
   const StorageOverviewPage({
@@ -74,7 +74,7 @@ class _StorageOverviewPageState extends State<StorageOverviewPage> {
     );
     if (ok != true || !mounted) return;
     // 删除走统一的回收站路径：`FileTrash` 内部对跨挂载点的 rename 失败
-    // 保留了「复制 + 删源」退路，这里不要自己调 File.delete。
+    // 保留了“复制 + 删源”退路，这里不要自己调 File.delete。
     final trashed = await context.read<AppState>().deleteDownloadedFile(file.path);
     _index.applyMove(file.path, null);
     if (!mounted) return;
@@ -111,7 +111,7 @@ class _StorageOverviewPageState extends State<StorageOverviewPage> {
               p: p,
               text: _index.scanning
                   ? '正在读取已扫描的结果…'
-                  : '还没有扫描结果，回文件页扫一次后即可查看',
+              : '还没有扫描结果，请先到文件页扫描一次',
             )
           : overview.fileCount == 0
               ? _EmptyHint(p: p, text: '扫描结果里还没有文件')

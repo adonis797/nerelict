@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'file_kinds.dart';
 
-/// 递归扫描「整个内部存储」的结果。
+/// 递归扫描“整个内部存储”的结果。
 ///
 /// 与 [LocalFileScanResult]（下载目录、单层）分开：全盘扫描量级完全不同，
 /// 需要额外的上限、截断与取消语义，避免一次扫描把应用拖死。
@@ -44,7 +44,7 @@ class _ScanContext {
   /// 返回 true 表示要中止扫描
   final bool Function() cancel;
 
-  /// 增量回调：扫描过程中把「到目前为止的结果」交出去，界面可以先显示
+  /// 增量回调：扫描过程中把“到目前为止的结果”交出去，界面可以先显示
   /// 已扫到的部分，而不是等整轮结束。按 [kScanChunkIntervalMs] 节流。
   final void Function(List<LocalFile> partial)? onChunk;
 
@@ -84,21 +84,21 @@ class _ScanContext {
 }
 
 /// 增量结果的推送间隔。太密会让列表反复重排（几千条排序并不便宜），
-/// 太疏又看不出进展；400ms 大约每秒 2.5 次，视觉上像「慢慢填满」。
+/// 太疏又看不出进展；400ms 大约每秒 2.5 次，视觉上像“慢慢填满”。
 const int kScanChunkIntervalMs = 400;
 
 /// 全盘递归扫描的默认上限。
 ///
 /// 内部存储动辄几万文件，全列出来既慢又没意义；超过就截断并明确提示，
-/// 让用户知道「只显示了前 N 个」，而不是以为漏扫了。缓存与分片已经先被
-/// 过滤掉，这个上限现在主要用来挡住「真的有几万张照片」的极端情况。
+/// 让用户知道“只显示了前 N 个”，而不是以为漏扫了。缓存与分片已经先被
+/// 过滤掉，这个上限现在主要用来挡住“真的有几万张照片”的极端情况。
 const int kStorageScanMaxFiles = 12000;
 
 /// 递归最大深度。内部存储根算 1 层，`Android/` 这类系统目录会整体跳过，
 /// 真正需要深入的目录很少超过 8 层，设上限防止遇到循环链接或超深目录。
 const int kStorageScanMaxDepth = 8;
 
-/// 同一目录里出现多少个「纯数字段号」媒体文件，就认定整个目录是分片缓存。
+/// 同一目录里出现多少个“纯数字段号”媒体文件，就认定整个目录是分片缓存。
 ///
 /// 取 3 而不是 1：`2024.mp4`、`1.mp4` 这类正常命名不该被误杀，
 /// 而真正的 HLS 缓存目录动辄几十上百个段。
@@ -140,13 +140,13 @@ const List<String> kStoragePriorityDirs = <String>[
 /// 这样 `tool/verify_*` 能用 `dart run` 直接断言；外部存储根从哪来
 /// 是 `StorageAccess` 的职责，不在这里。
 ///
-/// [includeNoise] 为 true 时关闭「缓存目录 / 分片」过滤，把原始文件也列出来，
-/// 供用户排查「我的文件怎么不见了」；默认 false。
+/// [includeNoise] 为 true 时关闭“缓存目录 / 分片”过滤，把原始文件也列出来，
+/// 供用户排查“我的文件怎么不见了”；默认 false。
 ///
 /// [extraRoots] 是**额外要扫的目录**，通常传本应用的下载目录。
 /// 它在 `Android/data/<包名>/files/` 下面，而 [kStorageSkipDirs] 会把
 /// `Android` 整个跳过（普通应用也读不到别人的私有目录），所以下载成品
-/// 在「全部文件」里一直是隐形的。这里显式补扫，并在结果里按路径去重。
+/// 在“全部文件”里一直是隐形的。这里显式补扫，并在结果里按路径去重。
 ///
 /// [onChunk] 见 [_ScanContext.onChunk]：扫描过程中的增量结果，可用来
 /// 渐进填充界面。
@@ -221,7 +221,7 @@ Future<void> _walk(
     ctx.noiseDirs++;
     return;
   }
-  // 带 .nomedia 的目录等于「声明此处不是媒体」——缓存、缩略图、解密前的
+  // 带 .nomedia 的目录等于“声明此处不是媒体”——缓存、缩略图、解密前的
   // 私有素材都会这么标；系统媒体库同样不索引，这里保持一致。
   if (depth > 1 && !includeNoise && await _hasNoMediaMarker(dir)) {
     ctx.noiseDirs++;
@@ -272,7 +272,7 @@ Future<void> _walk(
       continue;
     }
     // 0.9.2：设备根目录下 `uiautomator` 产出的 ui.xml 不是用户文档。
-    // 只按「根目录（depth <= 1）+ 文件名精确匹配」排除——用户文档目录里的
+    // 只按“根目录（depth <= 1）+ 文件名精确匹配”排除——用户文档目录里的
     // 同名或其它 XML 照旧列出，不做扩展名一刀切。
     if (depth <= 1 && itemName.toLowerCase() == 'ui.xml') {
       ctx.ignoredSegments++;

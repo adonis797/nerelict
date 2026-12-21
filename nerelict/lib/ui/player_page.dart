@@ -70,7 +70,7 @@ class PlayerPanel extends StatefulWidget {
   final GestureDragEndCallback? onDragEnd;
 
   /// 系统画中画窗口里：整块区域只画画面，不要标题栏、控制条与浮层提示。
-  /// 换形态（mini / panel / fullscreen）会重建布局，而 PiP 只是「换个渲染方式」，
+  /// 换形态（mini / panel / fullscreen）会重建布局，而 PiP 只是“换个渲染方式”，
   /// 播放内核、进度、轨道选择都不受影响。
   final bool pip;
 
@@ -114,7 +114,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
   // ---- 定时关闭 ----
   //
-  // 按「截止时刻」而不是「累计秒数」计时：切到后台、悬浮小窗接手播放时，
+  // 按“截止时刻”而不是“累计秒数”计时：切到后台、悬浮小窗接手播放时，
   // 本机内核会 pause，若按播放时间累加就等于定时器也跟着停了；
   // 用户设置了 30 分钟，30 分钟之后就一定该关。
   SleepTimerMode _sleepMode = SleepTimerMode.off;
@@ -126,13 +126,13 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   bool _inBackground = false;
 
   /// 浮层内嵌面板（倍速 / 画质 / 音轨 / 字幕 / 截图 / 收藏）。
-  /// 不用 Navigator 弹窗，避免被「始终置顶」的播放器自己盖住。
+  /// 不用 Navigator 弹窗，避免被“始终置顶”的播放器自己盖住。
   Widget? _inlinePanel;
 
   PlayerMode _lastMode = PlayerMode.panel;
 
   /// 播放器出现的时刻：350ms 内的点击不算用户操作。
-  /// 网页上「封面/浮层」被点开的同一串触摸事件，可能会落到刚弹出的播放器上，
+  /// 网页上“封面/浮层”被点开的同一串触摸事件，可能会落到刚弹出的播放器上，
   /// 结果是刚打开就被自己的手指点成暂停（或把控制条点没）。
   final DateTime _openedAt = DateTime.now();
 
@@ -177,7 +177,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     if (mode == PlayerMode.fullscreen) _showControls();
   }
 
-  /// 切后台 / 回前台时在「原生悬浮窗」与「本机内核」之间交接播放。
+  /// 切后台 / 回前台时在“原生悬浮窗”与“本机内核”之间交接播放。
   ///
   /// 为什么交接而不是让本机内核继续播：Activity 一停，Flutter 的纹理就被系统收走，
   /// 画面不可能再画到别的应用上面。要让用户切出去还能看见小窗，只能起一层
@@ -199,14 +199,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 现在是否在前台。
   ///
   /// 用自己记的标志，不读 `WidgetsBinding.instance.lifecycleState`：
-  /// 后者在这一轮的实测里与「刚收到 paused」不一致（进入后台后仍报 resumed），
-  /// 会让快速折返的检查误判成「已经回来了」，把刚起好的小窗立刻收掉。
+  /// 后者在这一轮的实测里与“刚收到 paused”不一致（进入后台后仍报 resumed），
+  /// 会让快速折返的检查误判成“已经回来了”，把刚起好的小窗立刻收掉。
   /// 这个标志由 `didChangeAppLifecycleState` 维护，与触发交接的是同一个信号。
   bool get _isForegroundNow => !_inBackground;
 
   /// 切后台：**先接后放**。
   ///
-  /// 0.5.2 的做法是「起窗 → 立刻 pause 本机」，而 `showFloating` 返回时新实例
+  /// 0.5.2 的做法是“起窗 → 立刻 pause 本机”，而 `showFloating` 返回时新实例
   /// 只是 prepare 过、还没出帧，于是黑窗 + 断音能拖一两秒。现在改成：
   /// 本机继续播 → 悬浮窗报告首帧 → 按**就绪时刻**的位置对齐 → 原生恢复音量并淡入
   /// → 本机才让位。三态里的 `timeout` / `failed` 处置相反，见 [floatingEnterSteps]。
@@ -244,7 +244,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     }
     _floating = true;
     // await 期间用户可能已经切回前台（首帧就绪要几十到几百毫秒，双击 Home 就能踩到）。
-    // 这时不能再按「切后台」往下走：那样前台画面会停在暂停状态、小窗压在应用上面。
+    // 这时不能再按“切后台”往下走：那样前台画面会停在暂停状态、小窗压在应用上面。
     // 直接按回前台的顺序把小窗收掉，画面与进度都交回本机。
     if (_isForegroundNow) {
       logD('Player', 'foreground returned during handoff, abort to in-app');
@@ -258,7 +258,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       await core.pause();
       return;
     }
-    // 就绪：用「现在」的位置对齐（差值就是 prepare 期间播掉的时长），
+    // 就绪：用“现在”的位置对齐（差值就是 prepare 期间播掉的时长），
     // 原生在 align 里恢复音量并 150ms 淡入；之后本机才暂停
     await platform.alignFloating(core.position.inMilliseconds);
     logD('Player', 'floating ready @${core.position.inSeconds}s');
@@ -270,7 +270,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   ///
   /// 顺序写死在 [kFloatingExitSteps]：取小窗进度 → 本机 seek 并等缓冲 →
   /// 静音起播 → 小窗淡出收掉 → 恢复本机音量 → 落播放记忆。
-  /// 先收窗再起本机，中间那段就是用户说的「黑一下再亮」。
+  /// 先收窗再起本机，中间那段就是用户说的“黑一下再亮”。
   Future<void> _exitFloating() async {
     if (!_floating) return;
     final core = _core;
@@ -296,7 +296,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         await platform.hideFloating();
       } finally {
         // 原样恢复：用户把内核音量按到 0 也要恢复成 0，
-        // 这里只负责把「交接期间的静音」还原，不改用户的选择
+        // 这里只负责把“交接期间的静音”还原，不改用户的选择
         await core.setVolume(volume);
       }
       logD('Player',
@@ -402,7 +402,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
               !canProxy ||
               alreadyLocal ||
               !_fallback.canUseProxy)) {
-        _fail('自动采集的鉴权请求只能经本地代理播放');
+    _fail('自动采集的鉴权请求只能通过本地代理播放');
         return;
       }
       if (!_source.local &&
@@ -464,7 +464,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
       if (resumeAt != null) _toast('已从 ${_fmt(resumeAt)} 继续播放');
       if (_probe.hasDrm) {
-        _toast('检测到加密流，系统解码器可能不支持播放');
+      _toast('检测到加密流，系统解码器可能无法播放');
       }
       _showGestureTipIfNeeded();
       _tick = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -495,12 +495,12 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return false;
     }
     // 后台播放保活：挂一个 mediaPlayback 前台服务，切后台时解码与音频继续。
-    // 与「媒体控制」设置无关——关掉通知栏控制也照样要能后台播。
+    // 与“媒体控制”设置无关——关掉通知栏控制也照样要能后台播。
     platform.onPipChanged = (inPip) {
       if (!mounted) return;
       context.read<AppState>().setPipActive(inPip);
     };
-    // 悬浮窗的 × 与失败回落：和「媒体通知控制」开不开无关，必须常挂
+    // 悬浮窗的 × 与失败回落：和“媒体通知控制”开不开无关，必须常挂
     platform.onFloatingClosed = () {
       if (!mounted || _disposed) return;
       logD('Player', 'floating closed by user');
@@ -510,7 +510,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       if (!mounted || _disposed) return;
       logD('Player', 'floating failed, resume in-app');
       // 不直接 play 本机：小窗还在（只是解码失败），按回前台的顺序
-      // 「本机先起、再收窗」，否则中间会黑一下
+      // “本机先起、再收窗”，否则中间会黑一下
       unawaited(_exitFloating());
     };
     await platform.keepAlive(true);
@@ -558,7 +558,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 重建播放内核再试一次：换掉可能已失效的握手 / 连接，保留进度与轨道选择。
   ///
   /// [retryProxy] 为真表示这是**用户点重试**：上次若已因代理失败回退直连，这次重新尝试
-  /// 代理（「边下边播缓存」类能力不至于因为一次偶发失败在本场会话里永久失效）。
+  /// 代理（“边下边播缓存”类能力不至于因为一次偶发失败在本场会话里永久失效）。
   Future<void> _retry({bool retryProxy = false}) async {
     final retryRun = ++_initRun;
     if (retryProxy) _fallback.manualRetry();
@@ -588,7 +588,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         ? null
         : StreamingProxy.instance.errorForSession(sessionId);
     // 代理失败先别急着报错：这个域的 Dart 侧可能被拦（站点按 TLS 指纹识别客户端），
-    // 而 ExoPlayer 直连是通的。自动换直连再试一次，别让「开缓存」变成「播不了」。
+    // 而 ExoPlayer 直连是通的。自动换直连再试一次，别让“开缓存”变成“播不了”。
     if (_fallback.onFailure(liveProxyError: liveProxyError) ==
         PlaybackFallbackAction.fallbackDirect) {
       logD(
@@ -604,7 +604,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     var friendly = playbackErrorSummary(message);
     // 播放内核只会甩一句 Source error，真正的原因在代理那一层：
     // 可能是 m3u8 被 403、分片防盗链、或站点回了 HTML 防盗页。
-    // 回退直连之后也要保留代理那一步的原因，否则卡片又变成一句没头绪的「打不开」。
+    // 回退直连之后也要保留代理那一步的原因，否则卡片又变成一句没头绪的“打不开”。
     friendly = _fallback.formatError(friendly, liveProxyError: liveProxyError);
     final clipped = friendly.length > PlayerErrorCard.maxMessageChars
         ? '${friendly.substring(0, PlayerErrorCard.maxMessageChars - 1)}…'
@@ -631,7 +631,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return;
     }
     final v = core.values.value;
-    // 「播完当前」只看播放位置与总时长：起播时记下的时长在直播、
+    // “播完当前”只看播放位置与总时长：起播时记下的时长在直播、
     // 变码率与分段流上都不可靠，拿它硬算会提前把播放停掉。
     if (_sleepMode == SleepTimerMode.endOfCurrent &&
         sleepReachedTail(v.position, v.duration)) {
@@ -723,7 +723,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         break;
       case 'stop':
         // 系统侧 stop（通知栏被滑掉、音频焦点被抢、会话被停）不应该把迷你小窗顶掉：
-        // 小窗是「后台播放」形态，这里只暂停；浮层形态才按关闭处理。
+        // 小窗是“后台播放”形态，这里只暂停；浮层形态才按关闭处理。
         if (context.read<AppState>().playerMode == PlayerMode.mini) {
           core.pause();
           break;
@@ -795,7 +795,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return;
     }
     if (minutes == null) {
-      // 「播完当前」交给位置监听，不需要计时器
+      // “播完当前”交给位置监听，不需要计时器
       _toast('当前视频播完后关闭');
       return;
     }
@@ -819,7 +819,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
   /// 关掉播放并清空档位。
   ///
-  /// 悬浮窗在播时本机内核是「暂停待命」的，直接 `core.pause()` 只会停掉
+  /// 悬浮窗在播时本机内核是“暂停待命”的，直接 `core.pause()` 只会停掉
   /// 一个已经在待命的播放器，原生小窗那边还在出声——所以先把画面收回来。
   Future<void> _fireSleepTimer() async {
     logD(
@@ -995,7 +995,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         headers: headers,
       );
       // 不切页、不关闭播放器：只在底部给一个约 0.5 秒的悬停提示
-      // 0.9.0：给一个「查看任务」出口（播放器层在 Navigator 之上，借用通知点击那条钩子）
+      // 0.9.0：给一个“查看任务”出口（播放器层在 Navigator 之上，借用通知点击那条钩子）
       state.showToast(
         label == null ? '已加入下载队列' : '已加入下载队列 · $label',
         actionLabel: '查看任务',
@@ -1074,7 +1074,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   ///
   /// 每次给面板一个按标题区分的 key：内嵌面板是同一个位置上的同类型组件，
   /// 不给 key 的话 Element 会被复用，上一个面板滚到哪、新的就接着从哪开始——
-  /// 从滚到底的「更多」点进「定时关闭」，标题会被顶出可视区。
+  /// 从滚到底的“更多”点进“定时关闭”，标题会被顶出可视区。
   void _openMenu(String title, List<Widget> rows) {
     _openInline(_InlineCard(
       key: ValueKey<String>('menu-$title'),
@@ -1116,7 +1116,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         ),
     ];
     if (items.length == 1 && _probe.variants.length < 2) {
-      _toast('当前内核未提供可选画质');
+      _toast('当前播放器暂不支持切换清晰度');
       return;
     }
     _openMenu(
@@ -1326,7 +1326,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         break;
       case _MoreAction.cast:
         final ok = await PlayerPlatform.instance.openCastSettings();
-        if (!ok) _toast('未找到系统投屏设置，此版本未接入投屏设备发现');
+      if (!ok) _toast('没有找到系统投屏设置；当前版本不支持搜索投屏设备');
         break;
       case _MoreAction.snapshot:
         await _snapshot();
@@ -1381,7 +1381,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
   Future<void> _snapshot() async {
     if (!_source.local) {
-      _toast('网络流暂不支持画面截图，下载到本地后可截取');
+      _toast('网络视频暂不支持截图，下载到本地后可以截取');
       return;
     }
     final path = await PlayerPlatform.instance.captureFrame(
@@ -1407,7 +1407,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-          child: Text('已保存到应用图片目录，不展示完整路径',
+          child: Text('已保存到应用图片目录',
               style:
                   TextStyle(fontSize: 11, color: paletteOf(context).textFaint)),
         ),
@@ -1449,8 +1449,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
           child: Text(
-            '「${plan.name}」${shareSizeText(plan.bytes)}，不在共享目录内，'
-            '需要先复制一份临时副本才能分享，可能要多等一会儿。',
+          '“${plan.name}”大小为 ${shareSizeText(plan.bytes)}，不在共享目录内。'
+          '需要先复制一份临时副本才能分享，可能要等一会儿。',
             style: TextStyle(fontSize: 11.5, color: p.textSub),
           ),
         ),
@@ -1583,7 +1583,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   Offset? _doubleTapPosition;
 
   /// 双击分区：左 1/3 快退、右 1/3 快进、中间暂停/播放。
-  /// 比原来「整块双击=暂停」更符合视频应用习惯，也避免想快进时误暂停。
+  /// 比原来“整块双击=暂停”更符合视频应用习惯，也避免想快进时误暂停。
   void _handleDoubleTap(double width) {
     if (_inputShielded) return;
     final pos = _doubleTapPosition;
@@ -1650,7 +1650,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 系统画中画窗口：只画画面。
   ///
   /// 不画标题栏、控制条与提示：PiP 的尺寸由系统决定，控件放不下也用不了；
-  /// 系统会在窗口上叠「展开 / 关闭」，所以这里只保留「单击暂停」。
+  /// 系统会在窗口上叠“展开 / 关闭”，所以这里只保留“单击暂停”。
   Widget _buildPip() {
     final core = _core;
     final error = _error;
@@ -1935,9 +1935,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     final glassBorder = p.glassBorder;
 
     // 0.9.0：菜单开着时把这一层撑到整屏。
-    // 以前 `_inlineOverlay` 的 `Positioned.fill` 只铺满「面板那块区域」（竖屏 16:9 约 402dp），
+    // 以前 `_inlineOverlay` 的 `Positioned.fill` 只铺满“面板那块区域”（竖屏 16:9 约 402dp），
     // 10 项菜单被截成 4 项、第 4 项压到 54px——看着像渲染故障。
-    // 父级只把高度夹到「屏幕 − 顶部位置」，所以请求 screen.height 就能拿到接近整屏。
+    // 父级只把高度夹到“屏幕 − 顶部位置”，所以请求 screen.height 就能拿到接近整屏。
     final body = ConstrainedBox(
       // 顶部标题栏（含关闭按钮）永远在可视区内，竖屏视频只收窄不撑高。
       constraints: BoxConstraints(maxHeight: size.height * 0.72),
@@ -2080,7 +2080,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
             _barIcon(
               Icons.close,
               widget.onClose,
-              tooltip: '关闭 Nerelict',
+        tooltip: '关闭 Nerelict 播放器',
               iconSize: 19,
               color: p.textSub,
             ),
@@ -2186,7 +2186,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
               const SizedBox(height: 2),
               // 单行布局：播放三键定宽，右侧胶囊用 Flexible + FittedBox 弹性缩放。
               // 不用横向滚动列表——滚动容器会和按钮抢手势，稍微带一点位移的点击
-              // 就变成「滚动」，按钮彻底收不到 tap，这是「按不准」的主要来源；
+              // 就变成“滚动”，按钮彻底收不到 tap，这是“按不准”的主要来源；
               // 也不用 Wrap——真实浮层里它的可用宽度会被上层约束压窄，
               // 结果胶囊竖着排成一列盖在画面上（实测踩到）。
               Row(
@@ -2204,7 +2204,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                     Icons.replay_10,
                     () => core
                         .seekTo(value.position - const Duration(seconds: 10)),
-                    tooltip: '后退 10 秒',
+        tooltip: '快退 10 秒',
                   ),
                   _barIcon(
                     value.isPlaying ? Icons.pause_circle : Icons.play_circle,
@@ -2217,7 +2217,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                     Icons.forward_10,
                     () => core
                         .seekTo(value.position + const Duration(seconds: 10)),
-                    tooltip: '前进 10 秒',
+        tooltip: '快进 10 秒',
                   ),
                   if (context.read<AppState>().playlistActive)
                     _barIcon(
@@ -2276,7 +2276,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     // 只展示真正有用的状态提示；画质档位 / 音轨数量不再在这里显示
     final status = _source.local ? '' : _statusLine();
     // 0.9.0：错误文案只留居中卡片那一处。
-    // 以前同一句「Nerelict 无法直接播放该内容…」在居中卡与这条红色横幅各出现一次。
+    // 以前同一句“Nerelict 无法直接播放该内容…”在居中卡与这条红色横幅各出现一次。
     if (status.isEmpty) {
       return const SizedBox.shrink();
     }
@@ -2319,7 +2319,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 触控目标下限（dp）。Material 建议 48、iOS 44，这里取下限 44。
   ///
   /// 播放器过去用 `VisualDensity.compact`，实际命中区只有 28~34dp，
-  /// 手指稍偏就点空——在「页面广告盖过来、只能凭手感找按钮」的场景里，
+  /// 手指稍偏就点空——在“页面广告盖过来、只能凭手感找按钮”的场景里，
   /// 点空一次就可能点到网页上的广告并跳走。
   static const double kMinTap = kPlayerMinTap;
 
@@ -2352,7 +2352,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 统一的胶囊尺寸：宽 50dp、高 44dp。
   ///
   /// 倍速胶囊过去按文字宽度自适应（1x 只有两个字、1.25x 是五个字符），
-  /// 和旁边「画质 / 音轨 / 字幕」并排时高矮宽窄都不一致，看着像没对齐。
+  /// 和旁边“画质 / 音轨 / 字幕”并排时高矮宽窄都不一致，看着像没对齐。
   /// 现在四个胶囊同宽、文字等宽数字居中，切换倍速时也不会让整行抖动。
   static const double kChipWidth = 50;
 

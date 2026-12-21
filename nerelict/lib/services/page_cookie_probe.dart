@@ -1,4 +1,4 @@
-/// 「页面可见 Cookie」探针。
+/// “页面可见 Cookie”探针。
 ///
 /// 只回答一个问题：同一个域，`CookieManager.getCookie(url)` 读不到东西时，
 /// 页面上到底有没有 Cookie。用来区分两种完全不同的故障：
@@ -11,7 +11,7 @@
 /// 刻意保持极简且无副作用：不参与鉴权判断、不缓存 Cookie 值、不落盘。
 /// 纯 Dart（无 Flutter 依赖），下载器可以在同步的错误文案里直接读 [lastLength]。
 ///
-/// 0.8.3：以前这里是「一个静态 `_reader` + 一槽读数」，每个标签 view 都来 `attach`
+/// 0.8.3：以前这里是“一个静态 `_reader` + 一槽读数”，每个标签 view 都来 `attach`
 /// 自己的读法（最后一个赢），而**任意**一个标签销毁就 `attach(null)`、
 /// **任意**页面开始加载就 `clear()`——多标签下探针基本等于废掉。
 /// 现在读法由调用方每次自己带进来，读数按 host 存，换页只作废当前页面那个 host。
@@ -21,8 +21,8 @@ class PageCookieProbe {
   /// 每个 host 最近一次的读数（host 一律小写）。
   ///
   /// 0.8.6：加 32 条上限，按写入顺序淘汰最早的。这张表只服务 403 诊断文案，
-  /// 32 个 host 足够覆盖一次会话里能同时开的站点数；再留着「只增不减」的容器，
-  /// 和旁边「刻意保持极简」的说法自相矛盾。
+  /// 32 个 host 足够覆盖一次会话里能同时开的站点数；再留着“只增不减”的容器，
+  /// 和旁边“刻意保持极简”的说法自相矛盾。
   static final Map<String, int> _byHost = <String, int>{};
   static const int _maxHosts = 32;
 
@@ -35,7 +35,7 @@ class PageCookieProbe {
   /// 刷新一次读数。`reader` 由调用方（某个标签的 view）提供自己的读法——
   /// 不再有一个全局的单例读法可以被别人踩掉。
   ///
-  /// 失败时保留旧值，不把「读不到」当成「没有 Cookie」。
+  /// 失败时保留旧值，不把“读不到”当成“没有 Cookie”。
   static Future<void> refresh(
     String host,
     Future<int?> Function() reader,

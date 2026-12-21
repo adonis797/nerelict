@@ -155,7 +155,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('嗅探资源'), findsOneWidget);
     expect(find.text('重新嗅探'), findsOneWidget);
-    expect(find.text('搜索资源名或地址'), findsNothing);
+    expect(find.text('搜索资源名称或地址'), findsNothing);
     expect(find.text('全部'), findsNothing);
     expect(find.text('主要视频'), findsNothing);
     expect(find.textContaining('全部 0'), findsNothing);

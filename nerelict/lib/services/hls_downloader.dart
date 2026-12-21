@@ -41,7 +41,7 @@ class HlsDownloader {
               maxRedirects: 8,
               responseType: ResponseType.bytes,
               // 这里只放兜底 UA。**不要**再塞 `Accept`：它会被合并进每一个请求，
-              // 让「精简模式」（对齐播放器的那套头）名不副实——播放代理从不发 Accept，
+              // 让“精简模式”（对齐播放器的那套头）名不副实——播放代理从不发 Accept，
               // 下载却发了，站点的 WAF 一眼就能分出这两个客户端。
               headers: {
                 'User-Agent': UserAgent.kFallback,
@@ -65,26 +65,26 @@ class HlsDownloader {
 
   /// 这次带的 Cookie 里有没有 Cloudflare 通行证。
   ///
-  /// 只存布尔：判断「缺凭证」还是「有凭证仍被拒」，是两条完全不同的修法。
+  /// 只存布尔：判断“缺凭证”还是“有凭证仍被拒”，是两条完全不同的修法。
   bool? _lastClearanceSent;
 
   /// 最近一次响应是否带 `cf-mitigated`。
   ///
   /// 只认这个头：`server: cloudflare` 太宽——任何挂在 Cloudflare 后面的站点
-  /// 普通防盗链 403 都会带它，据此判定「人机验证」会误导排查方向。
+  /// 普通防盗链 403 都会带它，据此判定“人机验证”会误导排查方向。
   bool _lastCfMitigated = false;
 
   /// 最近一次请求**实际**带的头名字（不含值）。
   ///
-  /// 「已经用最小头了为什么还被拒」这种问题，唯一可信的证据是实际发出去的东西。
+  /// “已经用最小头了为什么还被拒”这种问题，唯一可信的证据是实际发出去的东西。
   /// 这台 ROM 会过滤第三方日志，所以把它带进错误提示，而不是只在日志里。
   String _lastHeaderNames = '';
 
   /// 最近一次出站请求的地址。
   ///
-  /// 403 时用户只会看到「服务器拒绝」，但拒绝的可能是一条 m3u8、一个分片或
+  /// 403 时用户只会看到“服务器拒绝”，但拒绝的可能是一条 m3u8、一个分片或
   /// 一个 AES key —— 三者的处理方式完全不同。这里记住最后一个地址，让错误
-  /// 提示能说清「哪一步被拒」，不必让用户反复试。
+  /// 提示能说清“哪一步被拒”，不必让用户反复试。
   String _lastRequestUrl = '';
 
   String get _lastRequestPath {
@@ -102,7 +102,7 @@ class HlsDownloader {
   ///
   /// 很多站点的分片需要登录态，只带 Referer 会直接 403；而 WebView 播放
   /// 是通的，因为浏览器自己带 Cookie。注入后用同一身份下载。
-  /// 由调用方注入是为了让主机验证脚本能替换成假实现，并且让「读不到」
+  /// 由调用方注入是为了让主机验证脚本能替换成假实现，并且让“读不到”
   /// 可以安全降级成不带 Cookie 的请求。
   final Future<String?> Function(String url)? resolveCookie;
 
@@ -115,20 +115,20 @@ class HlsDownloader {
 
   /// 走 WebView 上下文代取一次 Cookie（含 HttpOnly 的 `cf_clearance`）。
   ///
-  /// 只在「403 + 命中人机验证 + 这次没带上通行证」时调用：`CookieManager` 看不到
+  /// 只在“403 + 命中人机验证 + 这次没带上通行证”时调用：`CookieManager` 看不到
   /// HttpOnly，唯一的办法是让 WebView 自己发一次请求，读它的真实出站头。
   /// 由调用方注入，主机端验证脚本可传 null。
   final Future<WebProbeResult?> Function(String url)? captureProbe;
 
-  /// 该 host 改用「与播放器相同的最小请求头」重试。
+  /// 该 host 改用“与播放器相同的最小请求头”重试。
   ///
   /// 实测依据：浮层播放器只发 `User-Agent` + `Referer` 就能 200 播，
   /// 而下载带 Cookie / `Sec-Fetch-*` / `Accept-Language` 却 403。
-  /// 签名直链的 WAF 常把「带 Cookie 的下载」当成非播放器行为拒掉，
+  /// 签名直链的 WAF 常把“带 Cookie 的下载”当成非播放器行为拒掉，
   /// 所以 403 先降级到播放器那套头试一次，比去猜凭证便宜得多。
   final Set<String> _minimalHosts = <String>{};
 
-  /// 已经降级过头的 host：提示里要说明「这招试过了」。
+  /// 已经降级过头的 host：提示里要说明“这招试过了”。
   final Set<String> _minimalTriedHosts = <String>{};
 
   /// 用 Android 自带 HTTP 栈取字节（与 ExoPlayer 同一条链路）。
@@ -143,7 +143,7 @@ class HlsDownloader {
 
   /// 代取失败的说明（按 host 存）：直接进错误提示。
   ///
-  /// 这台 ROM 会过滤第三方应用的 `Log.d`，靠日志问用户「卡在哪」不现实，
+  /// 这台 ROM 会过滤第三方应用的 `Log.d`，靠日志问用户“卡在哪”不现实，
   /// 所以把诊断写进用户能看到的那句话里。
   final Map<String, String> _captureNotes = <String, String>{};
 
@@ -153,10 +153,10 @@ class HlsDownloader {
   /// 上一个 403 是否值得去代取一次（由 `_onRequestRejected` 标记）。
   String? _captureTarget;
 
-  /// 已经代取过的 host：代取完仍失败时，文案要说「已试过」，不能再劝用户重复同一步。
+  /// 已经代取过的 host：代取完仍失败时，文案要说“已试过”，不能再劝用户重复同一步。
   final Set<String> _captureTriedHosts = <String>{};
 
-  /// 代取真的拿到 Cookie 的 host。「没拿到」和「拿到仍被拒」要分开说。
+  /// 代取真的拿到 Cookie 的 host。“没拿到”和“拿到仍被拒”要分开说。
   final Set<String> _captureGotCookieHosts = <String>{};
 
   /// 按任务保存所有在途请求的 CancelToken，暂停/删除时立刻全部中断。
@@ -264,7 +264,7 @@ class HlsDownloader {
       }
       tick();
 
-      // 分片组资源：把聚合后的全部分片作为「一个视频」下载并合并
+      // 分片组资源：把聚合后的全部分片作为“一个视频”下载并合并
       final segs = task.segments;
       if (segs != null && segs.isNotEmpty) {
         final media = HlsMediaPlaylist(
@@ -287,7 +287,7 @@ class HlsDownloader {
 
       final playlistUri = Uri.parse(task.url);
       // DASH（.mpd）是 XML 清单，HLS 解析器读不懂：直接说清楚，
-      // 别让它落到「播放列表里没有分片」这种误导性错误上。
+      // 别让它落到“播放列表里没有分片”这种误导性错误上。
       if (playlistUri.path.toLowerCase().endsWith('.mpd')) {
         throw Exception('暂不支持下载 DASH（.mpd）视频，可直接在线播放');
       }
@@ -359,7 +359,7 @@ class HlsDownloader {
           } catch (e) {
             if (canceled()) rethrow;
             // 音轨失败时把刚落地的无声视频删掉：留着它只会让用户
-            // 以为「下完了就是没声音」，比明确报错更难排查。
+            // 以为“下完了就是没声音”，比明确报错更难排查。
             await _deleteQuietly(task.filePath);
             task.filePath = null;
             task.audioPath = null;
@@ -527,7 +527,7 @@ class HlsDownloader {
         await sink.close();
       }
       if (canceled()) throw const CanceledException();
-      // 已知长度时必须收满：连接中途断开却仍走「完成」，会让合并出的文件
+      // 已知长度时必须收满：连接中途断开却仍走“完成”，会让合并出的文件
       // 看似成功、实际尾部缺失，自动转换还会把坏文件发给用户。
       if (total != null && received != total) {
         throw Exception('下载不完整（已收 $received / $total 字节）');
@@ -557,7 +557,7 @@ class HlsDownloader {
 
   /// 按一份 media playlist 下载全部分片并合并成一个文件。
   ///
-  /// [isAudio] 为 true 时这是「音轨独立流」里的那一条音轨：分片落独立临时目录、
+  /// [isAudio] 为 true 时这是“音轨独立流”里的那一条音轨：分片落独立临时目录、
   /// 产物命名为 `<标题>.audio.<ext>`，进度按 [progressOffset] / [progressTotal]
   /// 并入视频那一段的分母，不把任务的完成状态提前置成 done。
   ///
@@ -609,7 +609,7 @@ class HlsDownloader {
     final root = await (resolveTempDir?.call() ??
         Future<Directory>.value(Directory.systemTemp));
     // 音轨走子目录：两段的分片文件名各自按 URL 摘要，混在一起会互相覆盖，
-    // 续传时的「清理不属于本轮 playlist 的分片」也会把另一段误删。
+    // 续传时的“清理不属于本轮 playlist 的分片”也会把另一段误删。
     final tmp = Directory(isAudio
         ? joinPath(joinPath(root.path, 'ss_${task.id}'), 'audio')
         : joinPath(root.path, 'ss_${task.id}'));
@@ -700,7 +700,7 @@ class HlsDownloader {
         await _writeAtomic(initFile, bytes);
         initPaths[key] = initFile.path;
       }
-      // 合并时按分片切换 init，不存在「只有一个 init」的假设
+      // 合并时按分片切换 init，不存在“只有一个 init”的假设
 
       final keyCache = <String, Uint8List>{};
       var cursor = 0;
@@ -741,8 +741,8 @@ class HlsDownloader {
             );
           }
 
-          // 先写 .tmp 再 rename：进程被杀 / 写满时不会留下一个「看起来
-          // 完整」的残缺分片被下次续传复用。
+          // 先写 .tmp 再 rename：进程被杀 / 写满时不会留下一个“看起来
+          // 完整”的残缺分片被下次续传复用。
           final part = File(joinPath(tmp.path, _partName(seg)));
           await _writeAtomic(part, data);
           partPaths[idx] = part.path;
@@ -819,7 +819,7 @@ class HlsDownloader {
     }
   }
 
-  /// 分片文件名由「URL + 加密方式 + 密钥 / IV + 字节区间」摘要决定，
+  /// 分片文件名由“URL + 加密方式 + 密钥 / IV + 字节区间”摘要决定，
   /// 与播放列表中的位置无关。
   ///
   /// 滑动窗口变化后只有同一 URL 的分片才会被续传复用，避免串片；
@@ -864,7 +864,7 @@ class HlsDownloader {
   }
 
   /// 原子写：先落 .tmp 再改名，中途被杀只会留下会被续传清理的临时文件，
-  /// 不会留下一个「看起来完整」的残缺分片。
+  /// 不会留下一个“看起来完整”的残缺分片。
   Future<void> _writeAtomic(File target, Uint8List data) async {
     final staging = File('${target.path}.tmp');
     await staging.writeAsBytes(data, flush: true);
@@ -948,7 +948,7 @@ class HlsDownloader {
   ///
   /// 只统计，不记录名字与值：这个模块必须保持纯 Dart（`app_log` 依赖 Flutter，
   /// 引进来会让 `verify_download` / `verify_v042` 编译不过）。条数已经够诊断——
-  /// 真正要区分的是「有没有带上」，名字留给需要深挖时由调用方自己看。
+  /// 真正要区分的是“有没有带上”，名字留给需要深挖时由调用方自己看。
   int _countCookies(String raw) {
     return raw
         .split(';')
@@ -1013,7 +1013,7 @@ class HlsDownloader {
       //
       // 依据：同一个地址、同样只剩 UA + Referer 的头，播放代理（`StreamingProxy`
       // 用的就是 HttpClient）能取到，Dio 却一直 403。差异只可能在客户端本身
-      // （连接复用、头处理）。这里直接复用「已经跑通」的那套实现，不再调整头。
+      // （连接复用、头处理）。这里直接复用“已经跑通”的那套实现，不再调整头。
       final alt = await _fetchTextFallback(url, referer);
       if (alt != null) return alt;
       rethrow;
@@ -1230,7 +1230,7 @@ class HlsDownloader {
       final master = parseMasterPlaylistFull(body, base);
       return master.isEmpty ? null : master;
     } catch (_) {
-      // 探测失败就按「没有可选清晰度」处理，下载仍走原有链路
+      // 探测失败就按“没有可选清晰度”处理，下载仍走原有链路
       return null;
     }
   }
@@ -1311,7 +1311,7 @@ class HlsDownloader {
   /// 不失效的话，三次重试实际都在用同一份旧凭证，全部失败。
   void _onRequestRejected(Object error, String url) {
     if (error is! DioException) return;
-    // 先把能说明「为什么被拒」的响应特征留下来，错误文案要用
+    // 先把能说明“为什么被拒”的响应特征留下来，错误文案要用
     _lastCfMitigated = error.response?.headers.value('cf-mitigated') != null;
     if (error.response?.statusCode != 403) return;
     invalidateCookie?.call(url);
@@ -1322,7 +1322,7 @@ class HlsDownloader {
       _minimalHosts.add(host);
       return;
     }
-    // 已经是精简头还被拒：这才轮到「缺凭证」的假设，去 WebView 代取一次
+    // 已经是精简头还被拒：这才轮到“缺凭证”的假设，去 WebView 代取一次
     final missingClearance = _lastCookiePresent && (_lastClearanceSent == false);
     final noCookieAtAll = !_lastCookiePresent;
     if ((missingClearance || noCookieAtAll) && captureProbe != null) {
@@ -1390,7 +1390,7 @@ class HlsDownloader {
 
   /// 是否被 Cloudflare 一类的人机验证拦下。
   ///
-  /// 这类 403 与「没登录」「防盗链」不是一回事：页面是挑战页，重试和改 Cookie
+  /// 这类 403 与“没登录”“防盗链”不是一回事：页面是挑战页，重试和改 Cookie
   /// 都未必有用，提示必须说清楚，否则用户会一直在网页里反复播放。
   bool _isBotChallenge(DioException e) {
     // 先用 _onRequestRejected 留下的响应特征：正文可能被截断或换成二进制，
@@ -1399,9 +1399,9 @@ class HlsDownloader {
     final response = e.response;
     final headers = response?.headers;
     if (headers != null) {
-      // 只看明确的挑战信号。以前「server 含 cloudflare 就算被挑战」是误判：
+      // 只看明确的挑战信号。以前“server 含 cloudflare 就算被挑战”是误判：
       // 任何挂在 Cloudflare 后面的站点，普通防盗链 403 都会带这个头，
-      // 结果把「多带了 Cookie 被拒」误诊成「人机验证」。
+      // 结果把“多带了 Cookie 被拒”误诊成“人机验证”。
       if (headers.value('cf-mitigated') != null) return true;
     }
     final snippet = _responseSnippet(response?.data) ?? '';
@@ -1442,7 +1442,7 @@ class HlsDownloader {
               cookieSent: _lastCookiePresent,
               cookieCount: _lastCookieCount,
               // 跨域时 lengthFor 会返回 null（那是页面那个域的读数），
-              // 但文案要靠 crossHost 说清「是跨域」，不能含糊成「读数不可用」
+              // 但文案要靠 crossHost 说清“是跨域”，不能含糊成“读数不可用”
               pageCookieLength: PageCookieProbe.lengthFor(host),
               challenged: challenged,
               clearanceSent: _lastClearanceSent,
@@ -1457,8 +1457,8 @@ class HlsDownloader {
             // 诊断只增不改：文案仍以用户能照做的事开头，细节放后半段
             if (challenged) {
               // master 播放列表常是站点的入口页，规则比实际 media 播放列表更严。
-              // 但换源只能绕过「入口页更严」这一层，Cookie 缺失这条仍在——
-              // 所以措辞不能写成「换那条就能过」。
+              // 但换源只能绕过“入口页更严”这一层，Cookie 缺失这条仍在——
+              // 所以措辞不能写成“换那条就能过”。
               final isMaster = _lastRequestUrl.toLowerCase().contains('playlist');
               final alt = isMaster
                   ? '换 video.m3u8 只能绕过入口页更严的规则，Cookie 这条仍然存在；'

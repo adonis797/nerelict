@@ -21,7 +21,7 @@ class ApkInstaller {
   /// 选择本应用的更新包并安装：能静默就静默，否则打开系统安装器。
   ///
   /// 只接受包名等于本应用的 APK，其它安装包会被拒绝。
-  /// 系统安装页的确认由用户点击，或交给独立的「安装确认」Skill 处理。
+  /// 系统安装页的确认由用户点击，或交给独立的“安装确认”Skill 处理。
   static Future<InstallResult> pickAndInstall() async {
     try {
       final res =
@@ -76,7 +76,7 @@ class ApkInstaller {
     }
   }
 
-  /// 打开「安装未知应用」授权页
+  /// 打开“安装未知应用”授权页
   static Future<void> openUnknownSourcesSettings() async {
     try {
       await _channel.invokeMethod<bool>('openUnknownSources');

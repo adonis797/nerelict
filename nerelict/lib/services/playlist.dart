@@ -1,12 +1,12 @@
 /// 播放列表（0.9.0）。
 ///
-/// 只做一件事：**记住「接下来该放哪一条」**。队列本身不进盘——它是一次会话里的
-/// 临时意图（「把这一页搜到的都放一遍」），重启后继续播单集才是合理预期。
+/// 只做一件事：**记住“接下来该放哪一条”**。队列本身不进盘——它是一次会话里的
+/// 临时意图（“把这一页搜到的都放一遍”），重启后继续播单集才是合理预期。
 /// 纯 Dart，可 `dart run` 测。
 library;
 
 /// 队列里的一项。与 `PlayerRequest` 的区别：打开时才转成请求，
-/// 队列里只留「重开这一条需要的最小信息」。
+/// 队列里只留“重开这一条需要的最小信息”。
 import '../models/media_format_hint.dart';
 
 class PlaylistItem {
@@ -41,7 +41,7 @@ class PlaylistItem {
 class Playlist {
   Playlist();
 
-  /// 上限：50 条足够覆盖「一页几十个资源」的常见场景，也避免一次播放全部时
+  /// 上限：50 条足够覆盖“一页几十个资源”的常见场景，也避免一次播放全部时
   /// 把几十个带鉴权的地址长期留在内存里。
   static const int maxItems = 50;
 
@@ -65,7 +65,7 @@ class Playlist {
   bool get hasNext => _cursor >= 0 && _cursor + 1 < _items.length;
   bool get hasPrev => _cursor > 0;
 
-  /// 整队替换：用于「播放全部」。重复 url 保留第一次出现的位置。
+  /// 整队替换：用于“播放全部”。重复 url 保留第一次出现的位置。
   ///
   /// [startAt] 是**替换后**的游标（默认 0）。它按过滤后的顺序计算，
   /// 所以调用方要先把自己的条目列表去重规整好，别传一个越界的下标。
@@ -89,7 +89,7 @@ class Playlist {
     _cursor = startAt.clamp(0, _items.length - 1);
   }
 
-  /// 追加一条（「加入播放列表」）。已存在则不动游标、返回 false。
+  /// 追加一条（“加入播放列表”）。已存在则不动游标、返回 false。
   bool add(PlaylistItem item) {
     if (item.url.isEmpty) return false;
     if (_items.any((e) => e.url == item.url)) return false;

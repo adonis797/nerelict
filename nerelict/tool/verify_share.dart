@@ -57,7 +57,7 @@ void main() {
       '大小写不同仍然命中（Android 路径不保证大小写）');
   check(!isUnderDeclaredRoot('', cacheShared), '空路径一律不命中');
   check(!isUnderDeclaredRoot('/storage/emulated/0/x', ''),
-      '空根不能被当成「全部命中」');
+      '空根不能被当成“全部命中”');
 
   stdout.writeln('=== 2. 分享路由 ===');
   check(

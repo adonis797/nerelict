@@ -80,7 +80,7 @@ class FloatingPlayer(
      * 首帧回调。
      *
      * `Player.STATE_READY` 只代表能播了，窗口里还是黑帧；`onRenderedFirstFrame`
-     * 才是「画面真的出现了」。交接就等这一个信号，Dart 侧据此决定何时让位。
+     * 才是“画面真的出现了”。交接就等这一个信号，Dart 侧据此决定何时让位。
      */
     var onFirstFrame: (() -> Unit)? = null
 
@@ -100,8 +100,8 @@ class FloatingPlayer(
      * 打开悬浮窗并起播。
      *
      * 只把窗口与播放器准备好（窗口 `alpha = 0`、`player.volume = 0`），
-     * 真正的「可以接手了」由 [onFirstFrame] 报告——Dart 侧收到之后再
-     * [align] 对齐进度、恢复音量、淡入。这样交接顺序是「先接后放」，
+     * 真正的“可以接手了”由 [onFirstFrame] 报告——Dart 侧收到之后再
+     * [align] 对齐进度、恢复音量、淡入。这样交接顺序是“先接后放”，
      * 本机内核在首帧出现之前一直出声，不会出现黑窗 + 静音。
      *
      * @param uriString http(s) 地址或 `file://` 本地文件
@@ -144,7 +144,7 @@ class FloatingPlayer(
     /**
      * 对齐到本机当前进度，然后恢复音量并 150ms 淡入。
      *
-     * 必须由 Dart 在收到「首帧就绪」之后调用：那时本机还在播，传入的位置
+     * 必须由 Dart 在收到“首帧就绪”之后调用：那时本机还在播，传入的位置
      * 才是这一秒真正的播放位置；用发起交接时的快照会整体落后 prepare 的耗时。
      */
     fun align(positionMs: Long): Boolean {
@@ -234,8 +234,8 @@ class FloatingPlayer(
     /**
      * 真正把窗口与播放器收掉（可重复调用）。
      *
-     * 淡出与直接关闭走同一条收尾路径，保证不会留下「一块只有画面没有声音的
-     * 空窗」或者释放一半的 ExoPlayer。
+     * 淡出与直接关闭走同一条收尾路径，保证不会留下“一块只有画面没有声音的
+     * 空窗”或者释放一半的 ExoPlayer。
      */
     private fun teardown() {
         stopTicker()
@@ -709,7 +709,7 @@ class FloatingPlayer(
              * 首帧真的画出来了。
              *
              * 交接就等这个信号：`STATE_READY` 时窗口里可能还是黑的，
-             * 这时候让本机暂停就是「黑窗 + 断音」。
+             * 这时候让本机暂停就是“黑窗 + 断音”。
              */
             override fun onRenderedFirstFrame() {
                 if (firstFrameShown) return
@@ -736,7 +736,7 @@ class FloatingPlayer(
 
             override fun onPlayerError(error: PlaybackException) {
                 // 悬浮窗播不了（常见是换客户端后被防盗链拦住）：**不在这里直接收窗**。
-                // 交给 Dart 按「本机先起、再收窗」的顺序收尾，否则中间会黑一下；
+                // 交给 Dart 按“本机先起、再收窗”的顺序收尾，否则中间会黑一下；
                 // 位置上还是小窗停住的那一刻，交回去正好接上。
                 handler.post { onFailed() }
             }

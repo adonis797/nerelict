@@ -7,14 +7,14 @@
 ///
 /// 所以分享分两条路：
 /// - 文件落在声明目录内 → 直接把 `content://` 交给 `ACTION_SEND`；
-/// - 落在声明目录外（用户在「下载位置」里自选了目录、或从全盘浏览里分享）
+/// - 落在声明目录外（用户在“下载位置”里自选了目录、或从全盘浏览里分享）
 ///   → 先复制到 `cache/shared`，分享临时副本，下次回到应用时清理。
 library;
 
 /// 复制前需要用户确认的体积门槛（300 MB）。
 ///
 /// 复制是整份拷贝：一张 4K 长片复制一遍要几十秒、还要临时占双份空间，
-/// 不提示就直接卡住会被当成「点了没反应」。
+/// 不提示就直接卡住会被当成“点了没反应”。
 const int kShareCopyConfirmBytes = 300 * 1024 * 1024;
 
 /// 分享走哪条路。
@@ -37,12 +37,12 @@ bool isUnderDeclaredRoot(String path, String root) {
   while (r.endsWith('/')) {
     r = r.substring(0, r.length - 1);
   }
-  // 空字符串是「根」的意思——绝不能当成「全都命中」
+  // 空字符串是“根”的意思——绝不能当成“全都命中”
   if (r.isEmpty) return false;
   return p == r || p.startsWith('$r/');
 }
 
-/// 判定分享路径。任何一个声明根都算「直接分享」。
+/// 判定分享路径。任何一个声明根都算“直接分享”。
 ShareRoute shareRouteFor({
   required String path,
   required List<String> declaredRoots,
@@ -55,7 +55,7 @@ ShareRoute shareRouteFor({
 
 /// 是否要先提示体积再复制。
 ///
-/// 只对「需要复制」的文件提示：声明目录内的文件是零拷贝直传，
+/// 只对“需要复制”的文件提示：声明目录内的文件是零拷贝直传，
 /// 2 GB 也不该多问一次。
 bool shareNeedsSizeConfirm({
   required int bytes,
@@ -74,7 +74,7 @@ String shareCopyName(String name, {int? millis}) {
 
 /// 给 `ACTION_SEND` 用的 MIME。
 ///
-/// 国产 ROM 的分享面板对 `application/octet-stream` 往往只给「保存到文件」，
+/// 国产 ROM 的分享面板对 `application/octet-stream` 往往只给“保存到文件”，
 /// 能认出来的类型才会有微信 / 相册 / 播放器这些入口。
 String shareMimeFor(String name) {
   final lower = name.toLowerCase();

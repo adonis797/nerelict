@@ -29,7 +29,7 @@ Git 仓库根是仓库根目录，Flutter 工程在子目录 `nerelict/`。
 | Gradle | 9.3.1（wrapper） |
 
 - `flutter` / `dart` / `adb` 不保证在 `PATH` 中；需要时用绝对路径，或先加载本机环境脚本（不入库）。
-- 本机工具链固定位置：Flutter `C:\tools\flutter`、JDK 17 `C:\tools\jdk17`、Android SDK `C:\tools\android-sdk`；构建前先设 `JAVA_HOME` 与 `ANDROID_HOME`，否则 Gradle 报「JAVA_HOME is not set」「No Android SDK found」。MuMu 模拟器装在 `C:\Program Files\Netease\MuMu`（adb 在 `nx_main\adb.exe`，RPC 端口 16384）。
+- 本机工具链固定位置：Flutter `C:\tools\flutter`、JDK 17 `C:\tools\jdk17`、Android SDK `C:\tools\android-sdk`；构建前先设 `JAVA_HOME` 与 `ANDROID_HOME`，否则 Gradle 报“JAVA_HOME is not set”“No Android SDK found”。MuMu 模拟器装在 `C:\Program Files\Netease\MuMu`（adb 在 `nx_main\adb.exe`，RPC 端口 16384）。
 - `nerelict/android/local.properties` 由 `flutter pub get` 生成，含本机路径，已忽略，**不要提交、不要手改**。
 - `nerelict/android/key.properties` 指向本机 keystore，已忽略，**不要提交**；缺失时自动回退 debug 签名。
 - 本机已知问题：`flutter test` 曾因 `flutter_tester` WebSocket 连接失败而不可用；Android 原生改动只能靠真实构建 + 真机验证确认。
@@ -71,7 +71,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 | `verify_playback.dart` | 播放代理链路：302 回源、最终 URI、m3u8 改写、MIME、缓存键 |
 | `verify_p0.dart` | 重定向 base、直播标记、续传不串片、直链 `If-Range` |
 | `verify_p1.dart` | `ss_*` 残留清理、直链背压写盘、中途暂停状态收敛 |
-| `verify_v042.dart` | 本地 HTTP 服务跑「选流 / Cookie 鉴权 / 字节区间 / 断点」真实下载（不依赖公网） |
+| `verify_v042.dart` | 本地 HTTP 服务跑“选流 / Cookie 鉴权 / 字节区间 / 断点”真实下载（不依赖公网） |
 | `verify_windows.dart` | 多窗口：地址归一化、去重键、状态隔离、去重与上限、生命周期与资源释放护栏（纯 Dart） |
 | `verify_storage_scan.dart` | 文件类型 MIME 嗅探（魔数）与全盘递归扫描：深度/系统目录/隐藏项/半成品/缓存与分片过滤、`includeNoise` 开关、用户目录优先、取消、上限截断（纯 Dart） |
 | `verify_mp4_timeline.dart` | 转封装时间轴算法：B 帧重排识别、等间隔网格重建、缺段缺口（纯算法，不依赖设备） |
@@ -107,15 +107,15 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 
 ## 代码约定
 
-- **对外品牌统一为 `Nerelict`**：播放器在设置里叫「Nerelict 播放器」，源码注释、
-  文案、缓存目录、通知渠道与持久化键一律不用历史代号。旧键只能以「迁移常量」形式出现，
+- **对外品牌统一为 `Nerelict`**：播放器在设置里叫“Nerelict 播放器”，源码注释、
+  文案、缓存目录、通知渠道与持久化键一律不用历史代号。旧键只能以“迁移常量”形式出现，
   `verify_v35.dart` 第 23 节会扫描并阻止回归。
 - **状态管理用 `provider` + `ChangeNotifier`**（`lib/state/` 下 `AppState` / `SettingsState` / `HistoryState` / `WebFavoritesState`），不引入其他状态库。
 - **JS 注入脚本与 Dart 通信走 `JavaScriptChannel`**：`SniffChannel`（嗅探）、`PlayerChannel`（可播放视频探测与接管）、`FloatChannel`（网页 `<video>` 长按浮标）。三个脚本各自包一层 `fetch` / `XHR` / `media src`，链式调用必须互不干扰。
 - **原生能力走 `MethodChannel`，两端名字必须同步改**：`com.nerelict/mp4`、`com.nerelict/storage`、`com.nerelict/player`、`com.nerelict/screen`、`com.nerelict/install`、`com.nerelict/network`、`com.nerelict/cookie`、`com.nerelict/external`（含 `open` / `share`）、`com.nerelict/media`、`com.nerelict/notify`。Dart 端在 `lib/services/*.dart`，Kotlin 端在 `MainActivity.kt` 注册。
 - **回源请求的身份要一致**：UA 统一读 `UserAgent.current`（WebView 建好后采纳真实 UA），
   浏览器等效头统一走 `lib/services/browser_headers.dart`。下载器与播放代理必须用同一份，
-  否则同一个地址在站点眼里是两个客户端——这就是 0.4.4 之前「能播不能下」的根因。
+  否则同一个地址在站点眼里是两个客户端——这就是 0.4.4 之前“能播不能下”的根因。
   方案与取舍见 `nerelict/docs/SPECS/v0.4.12-download-auth-recap.md`。
 - **路径一律走 `lib/services/app_paths.dart`**：`joinPath` 拼接、环境变量键 `NERELICT_DOWNLOAD_DIR` / `NERELICT_INSTALL_SKILL_DIR` / `NERELICT_PROJECT_ROOT` / `NERELICT_HLS_HOST` / `NERELICT_HLS_PORT`。**禁止硬编码盘符、`Directory.current` 或固定项目位置**；下载目录名统一用 `kDownloadDirName`（`Nerelict`）。
 - **MP4 转换只做无重编码转封装**（`MediaExtractor` + `MediaMuxer`，`Mp4Converter.kt`），不引入 FFmpeg；只搬 H.264/HEVC + AAC 样本，其它编码明确报不支持。
@@ -125,7 +125,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   切标签（`_onActiveWindowChanged`）与会话就绪（`_onSessionReady`）两处都要调，
   否则 `AppState.sniffed` 会一直读第一个建 WebView 的标签——⚡ 面板串台。
   判定在 `lib/state/active_session_rule.dart`（纯 Dart，可 `dart run` 测）。
-  面板取数一律用「打开它的那个会话的 `store`」，**不要读 `AppState.sniffed`**。
+  面板取数一律用“打开它的那个会话的 `store`”，**不要读 `AppState.sniffed`**。
 - **多窗口与主界面能力对等（0.6.0）**：每个窗口一个 `BrowserSession`
   （`lib/services/browser_session.dart`）：controller + 四个 JS 通道（Sniff / Player / Float / Click）
   + 注入 + 一份 `SniffStore`。**不要再往 `AppState` 塞全局嗅探表**——0.5.3 的
@@ -139,13 +139,13 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   `BrowserHost.decideOpen`（同址复用 / 满 5 个在当前窗口打开并提示）。`ClickChannel` 的
   `blank` / `attach` 在 `BrowserSession` 里就被分走，**不进嗅探状态机**，否则一次开窗会把
   本页资源列表也改掉。
-- 切窗口的主路径是「点底部窗口按钮 → 选卡片」；窗口按钮**长按**只是回上一个的快捷方式。
-  **不要加边缘横滑**：Android 手势导航会把最外侧 24dp 当「返回」吃掉（实测过），
+- 切窗口的主路径是“点底部窗口按钮 → 选卡片”；窗口按钮**长按**只是回上一个的快捷方式。
+  **不要加边缘横滑**：Android 手势导航会把最外侧 24dp 当“返回”吃掉（实测过），
   6.0 做过一版又按用户意见撤掉了，别再往回加。
 - **首页只有一个输入焦点**：地址栏在 `_hasPage == false` 时收起，换成 `_buildHomeHeader`
   （品牌 + 窗口 / 嗅探 / 更多）；**不要再往首屏加第二个输入框**。多窗口入口就是这个标题栏图标
   （`_openWindows`），和三点菜单里的同名项并存，上限文案取 `WindowRegistry.maxWindows`。
-- **首页内容分三段**：「继续上次」（`_ContinueCard`，只在有历史时出现）→ 常用站点 4 列宫格
+- **首页内容分三段**：“继续上次”（`_ContinueCard`，只在有历史时出现）→ 常用站点 4 列宫格
   （`_ShortcutSection`）→ 分段控件内容卡（`_HomeContent`：快速访问 / 收藏 / 历史，各自只列 4 条）。
   间距与圆角只从 `_kHomePad` / `_kHomeGap` / `_kHomeRadius` 取值，**不要再散落 10/14/18/22/24**；
   空状态用 `_DashedHint`（虚线细条），不要给空列表套一张和真实内容同款的白卡。
@@ -153,8 +153,8 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - **网页加载失败不许只弹 toast**：主框架失败统一走 `_onLoadFailed` + `_LoadErrorCard`
   （重试 / 改用 HTTP / 回到首页），并挂 25 秒看门狗 `_armLoadWatchdog`。
   `onWebResourceError` 只能忽略 `isForMainFrame == false`——**不能写成 `!= true`**，
-  部分回调路径里它是 `null`，会把主框架失败静默吞掉（表现就是「白屏 + 进度条一直转」）。
-  HTTP 状态错误（4xx/5xx）不走这个回调，靠 `onPageFinished` 读到标题「网页无法打开」后
+  部分回调路径里它是 `null`，会把主框架失败静默吞掉（表现就是“白屏 + 进度条一直转”）。
+  HTTP 状态错误（4xx/5xx）不走这个回调，靠 `onPageFinished` 读到标题“网页无法打开”后
   经 `_reportErrorPage` 兜底；这类错误页不进浏览历史。异步回调必须带 `_loadToken` 校验，
   否则 https 失败回退 http 时，旧页面的错误卡片会盖在新页面上。
 - **补 scheme 的规则**：地址栏输入不带 scheme 时补 `https://` 并记 `_autoScheme`；
@@ -182,7 +182,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   `PlaybackService`（`PlayerPlatform.setKeepAlive` ← Dart 侧 `keepAlive(true)` 在
   `_preparePlatform`、`dispose` 里 `keepAlive(false)`）。切后台不改变界面形态，
   回来时小窗与进度原样接上；后台看不到画面是系统限制。
-  **不要在 `onUserLeaveHint` 里进 PiP**：那会让「去登录 / 去安装」这类切走动作被锁成小窗。
+  **不要在 `onUserLeaveHint` 里进 PiP**：那会让“去登录 / 去安装”这类切走动作被锁成小窗。
   PiP 只保留播放器菜单里的手动入口，`AppState.pipActive` 仍由 `onPictureInPictureModeChanged`
   回报并在 `closePlayer()` 复位；PiP 里 `_PlayerLayer` 用 `Offstage` 收起页面（**保留 State**）、
   `PlayerPanel(pip: true)` 只画画面，**不要加标题栏或控制条**。
@@ -198,7 +198,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   `showFloating` 返回 `ready` / `timeout` / `failed` 三态，**timeout 要暂停本机、failed 绝不能暂停**；
   回前台反过来：`floatingState()` 取进度 → 本机 seek 并等缓冲（≤800ms）→ 静音起播 →
   小窗淡出收窗 → 恢复本机音量。顺序写死在 `lib/services/floating_handoff.dart`，
-  改反了就是用户说的「黑一下再亮」。悬浮窗解码失败同样走这条顺序，不要在原生里直接 `release()`。
+  改反了就是用户说的“黑一下再亮”。悬浮窗解码失败同样走这条顺序，不要在原生里直接 `release()`。
   `SYSTEM_ALERT_WINDOW` 只能用户手动授予：`showFloating` 前**每次**都要 `hasOverlayPermission()`，
   不许缓存结果；没授权就当后台出声，不要弹任何提示。悬浮窗期间 Dart 侧的
   `updateSession` 由原生丢弃（`_publishSession` 里 `if (_floating) return`），媒体按键走
@@ -212,60 +212,60 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   倍率与位置存 `nerelict_floating` 的 `scale` / `x` / `y`。
 - **标签页交互**（0.8.0：对齐 Chrome Android）：**主界面就是标签 #1**——根路由不再自建
   WebView，直接渲染当前活动标签（`TabBrowserHost(showGridInitially: false)`）。
-  **顶部只有一条地址栏，右上角固定是「方框数字 + ⋮」，没有底部工具条、顶栏也没有 `+`**：
+  **顶部只有一条地址栏，右上角固定是“方框数字 + ⋮”，没有底部工具条、顶栏也没有 `+`**：
   后退交给系统返回；前进不做（Chrome 也没有）；新建标签只在切换器顶栏（`tab_grid.dart` 的
   `_TopRow`）；下载进行中的小圆点挂在标签数按钮上（`TabCountButton.hasActiveDownload`）。
   **标签数恒 ≥1**：关到 0 会自动补一个首页标签（`WindowRegistry._ensureOne`），
   因此**根路由里绝不能 `Navigator.pop()`**——会把整个页面弹掉、界面变黑（踩过）。
-  新建标签直接 `openBlank()` 落到首页（`BrowserHomeView`），不要退回「弹对话框要网址」。
+  新建标签直接 `openBlank()` 落到首页（`BrowserHomeView`），不要退回“弹对话框要网址”。
   首页由 UI 层画，`BrowserWindow.isHome` 即 `url == null`；回首页 / 关闭标签都会载
   `about:blank`，导航回调必须对 `about:blank` 短路（`_isBlank`），否则标签会被写成
-  「正在加载 about:blank」，首页状态被覆盖。
+  “正在加载 about:blank”，首页状态被覆盖。
   **页面能力只有一份实现**（`browser_windows_page.dart` 的 `BrowserWindowView` +
   `sniff_sheet.dart` + `tab_page_view.dart`）：广告跳转拦截、https 失败自动回退 HTTP、
   25 秒加载看门狗、HTTP 状态错误兜底、播放期弹窗守卫、完整嗅探面板都在这里，
-  `browser_tab.dart` 已在 0.8.0 删除——**不要为了「主界面」再写第二套**。
+  `browser_tab.dart` 已在 0.8.0 删除——**不要为了“主界面”再写第二套**。
   **返回键只有一个调度者**（0.8.1）：顺序写在 `lib/services/back_router.dart` 的两个纯函数里
   （壳层 `resolveShellBack` / 页面层 `resolvePageBack`），标签宿主用
   `AppState.addBackInterceptor` 登记、在 `dispose` 里注销，由 `HomeScreen` 统一调用。
-  **同一路由里绝不能再挂第二个 `PopScope`**：框架把「被拦下的返回」广播给该路由注册的
-  每一个 `PopEntry`，两处都会执行（0.8.0 就是这样出现「后退一页 + 再按一次退出」，
+  **同一路由里绝不能再挂第二个 `PopScope`**：框架把“被拦下的返回”广播给该路由注册的
+  每一个 `PopEntry`，两处都会执行（0.8.0 就是这样出现“后退一页 + 再按一次退出”，
   连按两次直接退出 App）。**切换器是独立路由**（0.8.4）：`Navigator.push` 一条
   `PageRouteBuilder(opaque: false)`，页面作为下层路由继续存活，返回由 `Navigator` 自己 pop
-  ——所以判定表里**没有**「总览」这一维，不要再把 `gridShown` 加回来。
+  ——所以判定表里**没有**“总览”这一维，不要再把 `gridShown` 加回来。
   两条底线：**不要写回 `body: _showGrid ? grid : page`**（那会把活的 WebView 整棵下树，
   回页面必然 reload）；**`_closeGrid()` 必须先判 `_gridOpen` 与 `canPop`**，
   它被点卡片 / 新建 / 关闭其他 / 关闭全部多处调用，判错一次就把根路由弹掉（整屏黑）。
   路由的 `builder` 只跑一次，内容重建靠 `_gridListenable`
   （`Listenable.merge([_windows, _app, _settings, _gridTicker])`），
   缩略图这类宿主内部变化要 `_gridTicker.tick()`，否则切换器停在打开那一刻的图。
-  **但「一条链」只覆盖根路由**（0.8.2）：`Navigator.maybePop` 只问栈顶路由的
+  **但“一条链”只覆盖根路由**（0.8.2）：`Navigator.maybePop` 只问栈顶路由的
   `popDisposition`（`navigator.dart` 里的 `lastEntry`），根路由的 `PopScope`
-  在 push 出来的页面上**根本不参与**——所以 `AppState` 拦截器只对「根路由是栈顶」时有效。
+  在 push 出来的页面上**根本不参与**——所以 `AppState` 拦截器只对“根路由是栈顶”时有效。
   **push 出来的页面有子状态要退，就自己挂 `PopScope(canPop: !hasSubState)`**，
   不要指望 `addBackInterceptor`（`FilesTab` 就这么白挂了一条自 0.7.0 起的死代码，
   而 `verify_v35` 的 `contains('_handleSystemBack')` 一直绿着——源码断言防不了这个）。
 - **页面层消费返回之后，退出武装作废**（0.8.2）：`exitArmAfterPageBack` 是纯函数。
-  「再按一次退出」只对同一种情境的连续两次有效，中间夹了一次后退 / 回首页 / 收总览，
+  “再按一次退出”只对同一种情境的连续两次有效，中间夹了一次后退 / 回首页 / 收总览，
   第二次按下的语义就不是退出。
 - **文件页默认全盘、下载目录进菜单**：`lib/ui/files_tab.dart` 默认递归扫描整个内部存储
-  （`_view == _FilesView.storage`，走 `lib/services/storage_scanner.dart`），下载目录是「更多」
+  （`_view == _FilesView.storage`，走 `lib/services/storage_scanner.dart`），下载目录是“更多”
   菜单里的入口（`_view == _FilesView.downloads` → `AppState.localFiles`）。
   **全盘与下载目录都可以重命名 / 删除**：两者共用 `showFileManagerSheet`（`onMoved` 把结果回写
   全盘快照，避免改个名字就重扫整个存储）；删除先进回收站，`FileTrash` 用 `.origin` 旁注记下原路径，
   撤销时回到删除前的目录。类型识别分两级：扩展名映射 `kExtKinds` 优先，无/未知扩展名
   读文件头魔数 `sniffKind` 兜底；`file_kinds.dart` 与 `storage_scanner.dart` 都保持纯 Dart
   （`LocalFile` 已挪进 `file_kinds.dart`），能被 `dart run` 直接断言。全盘扫描需
-  `MANAGE_EXTERNAL_STORAGE`（「所有文件访问权限」），未授权显示引导卡。
-- **全盘扫描必须过滤缓存与分片**（对齐系统 MediaStore，也是夸克 / 迅雷文件管理「识别正常」的原因）：
+  `MANAGE_EXTERNAL_STORAGE`（“所有文件访问权限”），未授权显示引导卡。
+- **全盘扫描必须过滤缓存与分片**（对齐系统 MediaStore，也是夸克 / 迅雷文件管理“识别正常”的原因）：
   - 任意层级跳过 `kStorageSkipDirs`（`Android`、`LOST.DIR` 等）与 `kNoiseDirNames`
     （`cache` / `thumbnails` / `tmp` / `logs` / `trash` 等），带 `.nomedia` 标记的目录整体跳过；
-  - 同一目录内「纯数字段号 + 媒体扩展名」（`253.ts`、`0012.m4s`）达到 `kSegmentGroupMin = 3`
+  - 同一目录内“纯数字段号 + 媒体扩展名”（`253.ts`、`0012.m4s`）达到 `kSegmentGroupMin = 3`
     个，才整组判为 HLS 缓存分片；**不要改成单文件判定**，否则 `2024.mp4` 这类正常命名会被误杀；
   - `seg_<hash>.bin` / `*.part` / `*.tmp` 是下载半成品，任何情况都不列；
   - 用户目录（`kStoragePriorityDirs`：Download / DCIM / Movies / Pictures / Music …）优先扫描，
     避免文件数上限（`kStorageScanMaxFiles`）先被冷门目录吃光；
-  - 过滤是固定策略：**界面上不再有「显示缓存与视频分片」开关，也不弹「忽略了 N 个」横幅**；
+  - 过滤是固定策略：**界面上不再有“显示缓存与视频分片”开关，也不弹“忽略了 N 个”横幅**；
     `scanAllStorage` 的 `includeNoise` 只留给回归脚本验证过滤本身。
 - 注释与文档用简体中文，全角标点，引号用“”，不用直角引号；代码标识符用反引号。
 - 换行符按 `.gitattributes`：文本 LF，`*.bat` CRLF。`gradlew` 必须保持 LF，否则 Linux/CI 无法执行。
@@ -274,7 +274,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 
 - **定时关闭按截止时刻计时**（`lib/services/sleep_timer.dart` + `player_page.dart`）：分钟档存 `DateTime`
   截止时刻，不累加播放时间——切后台、悬浮小窗接手时本机内核会 `pause`，按播放时间累加等于定时器也停了。
-  `Timer` 必须在 `dispose` 里 `cancel`，否则会在别的页面把播放暂停掉；「播完当前」只看播放位置与时长
+  `Timer` 必须在 `dispose` 里 `cancel`，否则会在别的页面把播放暂停掉；“播完当前”只看播放位置与时长
   （`sleepReachedTail`，容差 900ms），不要用起播时记下的时长硬算。到点时若悬浮窗在播，
   先 `hideFloating()` 把画面收回来再 `pause()`。
 - **分享只走 FileProvider 声明目录**：`file_paths.xml` 只有 `cache/shared` 与 `external-files-path Nerelict/`，
@@ -282,7 +282,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   （`share_policy.dart` 判定，复制前达到 300MB 要确认体积），分享完在回到前台时清理副本。
 - **存储概览只读 `FileIndex`**：`storage_overview_page.dart` 不许调 `scanAllStorage` / `ensureFresh`，
   入口只有文件页筛选行右侧一个（不要再往设置页加第二个）；删除走 `AppState.deleteDownloadedFile`
-  （→ `FileTrash`，保留 Android 11+ 跨挂载点的「复制 + 删源」退路）。
+  （→ `FileTrash`，保留 Android 11+ 跨挂载点的“复制 + 删源”退路）。
 - **下载完成通知要合并**：`AppState` 把一批完成 / 失败在 1.5 秒窗口里合并成一次
   `DownloadNotify.notifyBatch`（渠道 `nerelict_downloads`、ID 8802，与播放器媒体通知分开）；
   全部完成且应用在前台时不发；文案只给数量，不写路径与地址。
@@ -313,8 +313,8 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 
 以下事项用户已明确决定不做或暂缓，**不要在没有再次确认的情况下动手**，也不要在计划文档里把它们排进版本。
 
-- **直播追片 / 边播边录**（2026-12-03 决定暂缓）：实现要改三处相互牵连的链路——进度口径（无法按字节百分比，得改成「已录 N 分钟」）、录制期间保活、停止后立即转封装，风险与本版收益不匹配。现状保持「直播流只保存当前 playlist 窗口的分片，下载完成时给出提示」。要重启必须先问用户。
-- **播放器内切音轨**（同上）：`video_player` 不暴露轨道选择，要切轨就得接原生 media3 `TrackSelector` 或自换播放内核，回归面覆盖后台保活、悬浮窗、截帧、进度记忆。下载侧选音轨（`preferredAudioFor`）已满足需求；若只是「记住上次选的音轨语言」，属于可单列的小改动，不与切轨混谈。
+- **直播追片 / 边播边录**（2026-12-03 决定暂缓）：实现要改三处相互牵连的链路——进度口径（无法按字节百分比，得改成“已录 N 分钟”）、录制期间保活、停止后立即转封装，风险与本版收益不匹配。现状保持“直播流只保存当前 playlist 窗口的分片，下载完成时给出提示”。要重启必须先问用户。
+- **播放器内切音轨**（同上）：`video_player` 不暴露轨道选择，要切轨就得接原生 media3 `TrackSelector` 或自换播放内核，回归面覆盖后台保活、悬浮窗、截帧、进度记忆。下载侧选音轨（`preferredAudioFor`）已满足需求；若只是“记住上次选的音轨语言”，属于可单列的小改动，不与切轨混谈。
 - **字幕闭环**（0.5.0 时决定不做）：字幕只做识别与展示，不随视频下载、不做同名自动匹配。
 - **文档内置预览**：不做。将来若要补，只走系统 `ACTION_VIEW` 把文件外派给别的 App，不自研渲染。
 
@@ -325,12 +325,12 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
   目测换算会偏几十到上百像素，轻则点空，重则点到相邻控件——本项目曾因此误删用户的一个成品视频。
 - vivo 百度输入法会把 `adb shell input text` 的 ASCII 当拼音；可临时 `ime disable` / `ime enable` 恢复，用完必须还原。
 - **`shouldInterceptRequest` 的 `requestHeaders` 里没有 `Cookie`**（Android 安全设计，cookie 在网络栈注入）。
-  「用隐藏 WebView 抓真实出站头拿 HttpOnly 凭证」这条路从根上不成立；`CookieManager.getCookie()`
-  又能读到该域的一部分 cookie，所以「读不到」和「没下发」是两件事，别混。
+  “用隐藏 WebView 抓真实出站头拿 HttpOnly 凭证”这条路从根上不成立；`CookieManager.getCookie()`
+  又能读到该域的一部分 cookie，所以“读不到”和“没下发”是两件事，别混。
 - **`evaluateJavascript` 对 Promise 只回 `{}`**。要拿异步结果必须让 JS 写进 `window.xxx`，下一轮再读。
   诊断写了却不生效时，先怀疑测量工具本身。
 - **Cloudflare 这类站点按 TLS / HTTP 栈识别客户端，不按请求头**：同一个地址、同样只剩 UA + Referer，
-  ExoPlayer 直连能过，Dart 的 `dart:io` 一律被拒。排查「能播不能下」时，**先确认播放走的是直连还是代理**
+  ExoPlayer 直连能过，Dart 的 `dart:io` 一律被拒。排查“能播不能下”时，**先确认播放走的是直连还是代理**
   ——`playerStreamingCache` 打开时 HLS 会改走 `StreamingProxy`（dart:io），关掉才是 ExoPlayer 直连。
   下载同理：优先用 `com.nerelict/nativehttp` 的 `HttpURLConnection`，别在请求头上继续加东西。
 - `adb reverse` 不跨命令持久，需与设备操作放在同一条命令里；PC 侧访问 `adb forward` 端口要加 `--noproxy '*'`。

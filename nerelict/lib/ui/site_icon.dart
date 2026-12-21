@@ -4,7 +4,7 @@ import 'app_theme.dart';
 
 /// 网站图标：优先用收藏时自动识别到的 <link rel="icon">，
 /// 其次尝试站点根目录的 favicon.ico / apple-touch-icon.png，
-/// 全部失败时退化成「首字母 + 主题色」的色块，不会出现破图。
+/// 全部失败时退化成“首字母 + 主题色”的色块，不会出现破图。
 class SiteIcon extends StatefulWidget {
   const SiteIcon({
     super.key,

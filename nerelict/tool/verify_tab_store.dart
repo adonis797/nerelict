@@ -1,7 +1,7 @@
 // 运行：dart run tool/verify_tab_store.dart
 // 覆盖 0.7.2 的标签落盘（纯 Dart，不依赖 Flutter 引擎与设备）：
 // 编解码往返、脏数据、上限截断、空列表不落盘、冻结态不写进 JSON、
-// 冷启动「前 5 个活」的预算。
+// 冷启动“前 5 个活”的预算。
 import 'dart:convert';
 import 'dart:io';
 

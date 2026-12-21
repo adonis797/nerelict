@@ -15,13 +15,13 @@ enum MediaKind {
 
 /// 浮层判定阈值：页面脚本 `OVERLAY_MIN` 与这里的值必须一致。
 ///
-/// 50 分对应「固定定位 + 铺满屏幕 + 类名像弹窗」或「点击后新插入的视频容器」，
+/// 50 分对应“固定定位 + 铺满屏幕 + 类名像弹窗”或“点击后新插入的视频容器”，
 /// 普通内联播放器一般停在 30~45，不会被误标成浮层。
 const int kOverlayThreshold = 50;
 
 /// 一次点击捕获带来的归因信息。
 ///
-/// 只描述「这次命中和哪次点击有关、当时浮层置信多少」，
+/// 只描述“这次命中和哪次点击有关、当时浮层置信多少”，
 /// 不参与聚合去重，聚合仍然按地址与目录分组。
 class ClickAttribution {
   const ClickAttribution({
@@ -35,7 +35,7 @@ class ClickAttribution {
   final int sessionId;
   final int overlayScore;
 
-  /// 点击目标描述，例如 `div.thumb 「第 3 集」`
+  /// 点击目标描述，例如 `div.thumb “第 3 集”`
   final String label;
 
   /// 命中时页面已经有活动播放器 / 起播证据（0.9.14，用于列表标注主要视频）
@@ -161,7 +161,7 @@ class SniffedMedia {
   final Set<String> _variants = <String>{};
   final Set<String> _segments;
 
-  /// 点击归因：被「点开才加载」的播放器捕获过几次
+  /// 点击归因：被“点开才加载”的播放器捕获过几次
   int _clickHits = 0;
   int _overlayScore = 0;
   String _clickLabel = '';
@@ -201,7 +201,7 @@ class SniffedMedia {
   /// 点击捕获过
   bool get clickCaptured => _clickHits > 0;
 
-  /// 属于「点击后浮层弹窗播放」的那一类
+  /// 属于“点击后浮层弹窗播放”的那一类
   bool get overlayPlay => _overlayScore >= kOverlayThreshold;
 
   /// HLS 播放列表与有证据的渐进地址都能直接交给 Nerelict。
@@ -228,7 +228,7 @@ class SniffedMedia {
   /// 记一次点击归因，返回是否带来了新信息（用于决定是否刷新界面）。
   ///
   /// 同一会话可能补报多次（浮层分数在容器动画结束后才越线），
-  /// 所以捕获次数按「会话」去重，不按消息条数累加。
+  /// 所以捕获次数按“会话”去重，不按消息条数累加。
   bool noteAttribution(ClickAttribution attribution) {
     final hadScore = _overlayScore;
     final hadHits = _clickHits;

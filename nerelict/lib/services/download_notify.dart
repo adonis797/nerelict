@@ -3,9 +3,9 @@ import 'package:flutter/services.dart';
 /// 下载完成通知的 Dart 侧封装。
 ///
 /// 原生侧是一个独立渠道（`nerelict_downloads`）：与播放器的媒体通知分开，
-/// 用户可以在系统设置里单独关掉「下载完成」而不影响通知栏播放控制。
+/// 用户可以在系统设置里单独关掉“下载完成”而不影响通知栏播放控制。
 ///
-/// 这里只做三件事：权限、发一条汇总通知、把「用户点了通知」转回界面。
+/// 这里只做三件事：权限、发一条汇总通知、把“用户点了通知”转回界面。
 /// 文案里**不出现路径与地址**——通知会出现在锁屏上。
 class DownloadNotify {
   DownloadNotify._() {
@@ -35,7 +35,7 @@ class DownloadNotify {
   /// Android 13+ 首次发通知前申请 `POST_NOTIFICATIONS`。
   ///
   /// 返回值是**申请后**的状态：系统对话框是异步的，这一轮常常还是 false，
-  /// 调用方不要把 false 当成「功能坏了」。
+  /// 调用方不要把 false 当成“功能坏了”。
   Future<bool> ensurePermission() async {
     if (!_asked) {
       _asked = true;

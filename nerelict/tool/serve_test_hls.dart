@@ -1,6 +1,6 @@
 // 真机验证辅助：起一个极小的 HLS 服务（取公开测试流前 2 个真实 TS 分片），
 // 配合 `adb reverse tcp:<port> tcp:<port>`，手机里访问 http://<host>:<port>/index.m3u8
-// 即可在几秒内跑完「嗅探 → 接管 → 下载 → 一键转 MP4 → 播放 MP4」全链路，
+// 即可在几秒内跑完“嗅探 → 接管 → 下载 → 一键转 MP4 → 播放 MP4”全链路，
 // 不必下载几百 MB 的完整视频。
 //
 //   dart run tool/serve_test_hls.dart

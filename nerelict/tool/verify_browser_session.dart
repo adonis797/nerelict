@@ -6,7 +6,7 @@ import 'package:nerelict/services/session_policy.dart';
 import 'package:nerelict/services/sniff_store.dart';
 import 'package:nerelict/state/window_registry.dart';
 
-/// 多窗口「能力对等」的纯逻辑断言（`dart run tool/verify_browser_session.dart`）。
+/// 多窗口“能力对等”的纯逻辑断言（`dart run tool/verify_browser_session.dart`）。
 ///
 /// 0.6.0 把嗅探状态从 `AppState` 的单例搬进每个窗口的 `SniffStore`，
 /// 并且让多窗口也能开新窗口、下载附件。这里钉住四件事：
@@ -77,7 +77,7 @@ void main() {
   f.acceptClick('{"t":"iframe","id":3,"url":"https://player.test/embed/1"}');
   check(f.hints.length == 1, '同址候选不重复');
   f.acceptRaw(sniff('https://cdn.test/latest.m3u8'));
-  check(f.latest != null, '有资源就有「最新一条」给横幅');
+  check(f.latest != null, '有资源就有“最新一条”给横幅');
   f.dismissBanner();
   check(f.latest == null && f.count == 1, 'dismiss 只收横幅、不动列表');
   f.clearHints();
@@ -118,7 +118,7 @@ void main() {
   check(g.revision > gBefore, '但会让 UI 重建一次（版本号前进）');
 
   stdout.writeln('=== 8. 窗口满额降级（走真实的 WindowRegistry）===');
-  // 这里刻意不再用一份「策略函数」自证：0.6.0 第一版写的 decideWindowOpen 没人调用，
+  // 这里刻意不再用一份“策略函数”自证：0.6.0 第一版写的 decideWindowOpen 没人调用，
   // 测试过了但线上不走那条路。现在直接断言真正执行的开窗入口。
   final registry = WindowRegistry();
   final first = registry.open('https://site.test/a.html');

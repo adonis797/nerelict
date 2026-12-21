@@ -8,7 +8,7 @@ library;
 
 /// 标签是否还持有 WebView。
 ///
-/// 0.7.1：标签数上限 20，同时「活」的只有 5 个；其余冻结——快照还在，
+/// 0.7.1：标签数上限 20，同时“活”的只有 5 个；其余冻结——快照还在，
 /// 但 WebView 被卸载了，点它要重新加载（见 `lib/services/tab_freeze.dart`）。
 enum TabState {
   /// 持有 WebView，切换过去是即时的。
@@ -48,7 +48,7 @@ enum WindowInputKind {
   invalid,
 }
 
-/// 一次「输入网址」的归一化结果。
+/// 一次“输入网址”的归一化结果。
 class WindowInput {
   const WindowInput._({
     required this.kind,
@@ -84,8 +84,8 @@ class WindowInput {
 /// 输入里没有 scheme 时，这个 host 该不该默认走 HTTP（0.9.0）。
 ///
 /// 本机与内网地址几乎不可能有有效 TLS：给 `127.0.0.1:8899` 补 `https://` 必然报
-/// `ERR_SSL_PROTOCOL_ERROR`，而错误卡那时又没有「改用 HTTP」的出口——用户看到的就是
-/// 「打不开」。这类 host 直接按 HTTP 打开。
+/// `ERR_SSL_PROTOCOL_ERROR`，而错误卡那时又没有“改用 HTTP”的出口——用户看到的就是
+/// “打不开”。这类 host 直接按 HTTP 打开。
 bool isLocalOrPrivateHost(String host) {
   final h = host.trim().toLowerCase();
   if (h.isEmpty) return false;
@@ -180,7 +180,7 @@ String windowUrlKey(String url) {
 }
 
 /// 一个窗口的状态快照。字段全部 `final`，更新时由 `WindowRegistry` 整体替换，
-/// 这样「改一个窗口不会影响另一个窗口」是数据结构层面的保证，而不是约定。
+/// 这样“改一个窗口不会影响另一个窗口”是数据结构层面的保证，而不是约定。
 class BrowserWindow {
   const BrowserWindow({
     required this.id,
@@ -208,8 +208,8 @@ class BrowserWindow {
   /// 这个标签是从哪个标签的链接打开的（0.9.1）。
   ///
   /// 搜索结果点进来经常是 `target=_blank`，我们会如实开一个新标签；新标签本身
-  /// 没有任何历史，按「没历史就回首页」处理会把人从搜索结果里甩出去。
-  /// 记下来源标签，返回时才知道「回到刚才那一页」。
+  /// 没有任何历史，按“没历史就回首页”处理会把人从搜索结果里甩出去。
+  /// 记下来源标签，返回时才知道“回到刚才那一页”。
   ///
   /// 只存在内存里，不进 `toJson`：跨重启的标签是新的起点，来源标签可能已经不在。
   final String? openerId;
@@ -229,7 +229,7 @@ class BrowserWindow {
   final String? error;
 
   /// 页面声明的站点图标（`<link rel="icon">` 等），标签卡片用；取不到时卡片退化成
-  /// 「站点主色 + 首字」。0.7.0 新增。
+  /// “站点主色 + 首字”。0.7.0 新增。
   final String? iconUrl;
 
   /// 是否还持有 WebView（0.7.1）。
@@ -238,7 +238,7 @@ class BrowserWindow {
   /// 切走时的页面滚动位置，唤醒后滚回去。0 表示顶部或没记过。
   final double scrollY;
 
-  /// 所属分组 id（0.7.3）；null 或空串是「未分组」。
+  /// 所属分组 id（0.7.3）；null 或空串是“未分组”。
   final String? groupId;
 
   /// 归档时刻（毫秒，0.7.3）；非空即在归档区。
@@ -255,12 +255,12 @@ class BrowserWindow {
 
   bool get hasGroup => groupId != null && groupId!.isNotEmpty;
 
-  /// 是不是停在首页（新窗口，或点了「首页」）。
+  /// 是不是停在首页（新窗口，或点了“首页”）。
   ///
   /// 首页由 UI 层画，不加载任何远端页面：地址为空即首页。
   bool get isHome => url == null || url!.isEmpty;
 
-  /// 窗口条与标题栏用的显示名：优先页面标题，其次域名，最后「新标签页」。
+  /// 窗口条与标题栏用的显示名：优先页面标题，其次域名，最后“新标签页”。
   String get displayTitle {
     final t = title?.trim();
     if (t != null && t.isNotEmpty) return t;
@@ -367,7 +367,7 @@ class BrowserWindow {
     return TabState.values[raw];
   }
 
-  /// 区分「不传这个参数」与「传 null 清空该字段」。
+  /// 区分“不传这个参数”与“传 null 清空该字段”。
   static const Object _kUnset = Object();
 }
 

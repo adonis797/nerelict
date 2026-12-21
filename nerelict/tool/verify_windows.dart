@@ -160,7 +160,7 @@ void main() {
       '活动窗口自动切到剩余窗口');
   final closed = r.closeAll();
   check(closed.isNotEmpty, 'closeAll 返回被关闭的 id');
-  // 0.8.0：「标签数恒 ≥1」——主界面就是标签，全关掉也要留一个首页标签
+  // 0.8.0：“标签数恒 ≥1”——主界面就是标签，全关掉也要留一个首页标签
   check(r.count == 1 && r.activeId != null, '全部关闭后仍有 1 个首页标签');
   check(r.active!.isHome, '留下的那个是首页形态');
   check(r.closeAll().length == 1, '再 closeAll 关掉的就是那一个（幂等）');
@@ -189,7 +189,7 @@ void main() {
           .displayTitle ==
       'a.example', '无标题时显示域名');
   check(BrowserWindow(id: 'x', createdAt: t).displayTitle == '新标签页',
-      '空白窗口显示「新标签页」');
+      '空白窗口显示“新标签页”');
   check(BrowserWindow(id: 'x', createdAt: t).isHome, '地址为空即首页');
   check(!BrowserWindow(id: 'x', createdAt: t, url: 'https://a.example').isHome,
       '有地址就不是首页');
@@ -252,12 +252,12 @@ void main() {
       '不调用 clearCache，避免清掉其它窗口的共享缓存');
   check(page.contains('bool get _alive'), '平台回调有生命周期守卫');
   check(page.contains('_released.add(controller)'), 'controller 释放按身份去重');
-  // 0.8.0 起每个标签都有自己的 BrowserSession + 注入，串扰靠「一标签一份 store」
-  // 解决，而不是靠「不注入」；0.8.5 的重新嗅探还会显式再跑一次 kSniffJs。
+  // 0.8.0 起每个标签都有自己的 BrowserSession + 注入，串扰靠“一标签一份 store”
+  // 解决，而不是靠“不注入”；0.8.5 的重新嗅探还会显式再跑一次 kSniffJs。
   check(page.contains('BrowserSession.attach(') && page.contains('store: _store'),
       '每个标签各自注入嗅探，串扰由会话隔离（一份 store + 四个通道）挡住');
   check(page.contains('_windows.openBlank()') && !page.contains('_showNewWindowDialog'),
-      '新建窗口直接落在首页，不再先弹「输入网址」对话框');
+      '新建窗口直接落在首页，不再先弹“输入网址”对话框');
   check(page.contains('BrowserHomeView('),
       '空白标签显示与主界面同一张首页（0.7.0 抽成共用组件）');
   check(read('lib/ui/tab_grid.dart').contains('class TabGridView') &&
@@ -269,7 +269,7 @@ void main() {
   // 0.8.0：底部工具条整段删除；后退交给系统返回，前进不做（与 Chrome Android 一致）
   check(!page.contains('_buildBottomBar') && !page.contains('_bottomButton'),
       '底部工具条已整段删除');
-  // 0.8.0：主界面就是标签 #1，没有「把地址带进多窗口页」这回事了——
+  // 0.8.0：主界面就是标签 #1，没有“把地址带进多窗口页”这回事了——
   // 打开地址就是当前标签导航，_blank 则是开一个新标签
   check(page.contains('void _loadInWindow(String id, String raw)'),
       '打开地址就是当前标签导航');

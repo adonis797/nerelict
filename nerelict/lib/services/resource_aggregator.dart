@@ -17,7 +17,7 @@ class SniffAcceptResult {
   final SniffedMedia? item;
 }
 
-/// 把嗅探到的地址收敛成「统一资源项」。
+/// 把嗅探到的地址收敛成“统一资源项”。
 ///
 /// - 规范化去重：同一个 m3u8 带不同签名 / query 只算一条；
 /// - 变体聚合：同目录下 master / 码率变体归为一个视频；
@@ -35,7 +35,7 @@ class ResourceAggregator {
   /// 返回是否需要刷新界面（分片计数做节流，避免频繁 rebuild）
   ///
   /// [attribution] 非空表示这条上报来自一次点击捕获：除了照常去重聚合，
-  /// 还会把「浮层置信分 / 点击描述」记到对应资源项上。
+  /// 还会把“浮层置信分 / 点击描述”记到对应资源项上。
   SniffAcceptResult accept({
     required String url,
     required String kind,
@@ -77,7 +77,7 @@ class ResourceAggregator {
     }
     if (item.noteFormatHint(formatHint)) changed = true;
     // 广告标记与归因互不影响：广告照样记进列表（可手动查看），
-    // 只是不参与自动接管、默认折叠在「疑似广告」里
+    // 只是不参与自动接管、默认折叠在“疑似广告”里
     final verdict = AdFilter.inspect(url);
     if (verdict.isAd && item.markSuspectAd(verdict.reason)) changed = true;
     if (attribution != null && item.noteAttribution(attribution)) {

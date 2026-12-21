@@ -1,12 +1,12 @@
 /// 广告识别：只看地址形态，不认站点。
 ///
-/// 目标不是「拦住所有广告」，而是在「点击后跳走 / 页面顶部混着广告媒体」这类
+/// 目标不是“拦住所有广告”，而是在“点击后跳走 / 页面顶部混着广告媒体”这类
 /// 场景里把明显是广告的地址挑出来，避免它抢走自动接管、占满嗅探列表。
 /// 因此规则刻意保守：
 ///
 /// - **高置信**：命中已知广告网络域名。这类域名只做广告，可以据此自动回退。
 /// - **中置信**：路径里有独占的广告段（`/ads/`、`/preroll/`、`vast` 等）。
-///   只按「整段」匹配，绝不按子串，`download`、`shadow`、`adapter` 这类不会被误伤。
+///   只按“整段”匹配，绝不按子串，`download`、`shadow`、`adapter` 这类不会被误伤。
 /// - 其余一律不判广告——宁可漏掉，也不要误杀真实视频。
 library;
 
@@ -150,7 +150,7 @@ class AdFilter {
         return AdVerdict(isAd: true, reason: '路径段 /$s');
       }
       for (final prefix in _adSegmentPrefixes) {
-        // 必须有分隔符或数字后缀，避免 legit「advertise.mp4」之外的东西也被吞掉
+        // 必须有分隔符或数字后缀，避免 legit“advertise.mp4”之外的东西也被吞掉
         if (s.startsWith(prefix) &&
             (s.length == prefix.length ||
                 !_isLetter(s.codeUnitAt(prefix.length)))) {

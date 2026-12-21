@@ -7,7 +7,7 @@ import '../models/sniffed_media.dart' show kOverlayThreshold;
 ///
 /// - [click]：页面某处被点了一下，归因窗口开启（只用于提示与序号）；
 /// - [hit]：窗口内捕获到一条媒体地址，可能来自播放列表 / 分片 / 直链；
-/// - [overlay]：播放器容器被判定为「点击后浮起的浮层」，带置信分；
+/// - [overlay]：播放器容器被判定为“点击后浮起的浮层”，带置信分；
 /// - [mse]：播放器走 MediaSource（blob 地址），真实地址在 JS 侧不可见；
 /// - [iframe]：跨域 iframe 播放器，只能拿到播放器所在地址。
 enum ClickEventType {
@@ -96,7 +96,7 @@ class ClickSniffEvent {
   /// 被判定为浮层的元素标签名
   final String overlayTag;
 
-  /// 点击目标描述，例如 `div.thumb 「第 3 集」`
+  /// 点击目标描述，例如 `div.thumb “第 3 集”`
   final String label;
 
   final String page;

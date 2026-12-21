@@ -25,11 +25,11 @@ import 'storage_overview_page.dart';
 /// 排序维度。`duration` 只对已探测过元数据的视频有意义，拿不到的排末尾。
 enum _SortBy { modified, name, size, duration }
 
-/// 「文件」标签页的当前视图。
+/// “文件”标签页的当前视图。
 enum _FilesView { storage, downloads }
 
-/// 「文件」标签页：默认递归扫描整个内部存储，统一分类管理所有文件；
-/// 下载目录的文件管理收进「更多」菜单里。
+/// “文件”标签页：默认递归扫描整个内部存储，统一分类管理所有文件；
+/// 下载目录的文件管理收进“更多”菜单里。
 ///
 /// 结构对齐系统文件管理器：分类宫格 → 最近播放 → 全部文件。
 /// 两条刻意的简化：
@@ -37,7 +37,7 @@ enum _FilesView { storage, downloads }
 /// - **视频不做独立页面**：点行直接进 Nerelict 播放器，播放失败由播放器自己报；
 /// - **列表行不放操作按钮**：所有管理动作收进行尾 `⋮`，避免一行四个图标。
 ///
-/// 安全边界：只有「下载目录」视图允许重命名 / 删除（那是本应用自己的产物目录）；
+/// 安全边界：只有“下载目录”视图允许重命名 / 删除（那是本应用自己的产物目录）；
 /// 全盘视图只做浏览、播放与查看信息，不放写操作——在系统任意目录放开 delete/rename，
 /// 一次误触就是别人的照片没了。
 class FilesTab extends StatefulWidget {
@@ -54,7 +54,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 当前视图：默认全盘扫描，下载目录是菜单里的一个入口
   _FilesView _view = _FilesView.storage;
 
-  /// 当前分类筛选；null 表示「全部」
+  /// 当前分类筛选；null 表示“全部”
   LocalFileKind? _filter;
 
   final TextEditingController _searchCtrl = TextEditingController();
@@ -70,7 +70,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   final FileIndex _index = FileIndex.instance;
 
   /// 应用下载目录。它在 `Android/data/<包名>/files/` 下，全盘遍历会跳过，
-  /// 必须作为额外根补扫——否则「全部文件」里永远看不到自己下载的东西。
+  /// 必须作为额外根补扫——否则“全部文件”里永远看不到自己下载的东西。
   String _downloadDir = '';
 
   String? _externalRoot;
@@ -115,7 +115,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     _ensureIndex();
   }
 
-  /// 这一页是否「没有子状态可退」——只有全退完了，返回键才该离开页面。
+  /// 这一页是否“没有子状态可退”——只有全退完了，返回键才该离开页面。
   ///
   /// 0.8.2：文件页从 0.7.0 起是 push 出来的路由，而全仓只有根路由挂 `PopScope`。
   /// 系统返回只问**栈顶路由**（`Navigator.maybePop` 里的 `lastEntry`），
@@ -127,7 +127,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       _view != _FilesView.downloads &&
       _filter == null;
 
-  /// 系统返回的优先级：退多选 → 退搜索 → 退「下载」视图 → 退筛选。
+  /// 系统返回的优先级：退多选 → 退搜索 → 退“下载”视图 → 退筛选。
   ///
   /// 都退完了就不再拦：`canPop` 为 true，路由自己 pop 回浏览器。
   /// （以前末尾还有一段 `Navigator.pop`，现在由 `canPop` 表达，不必再手写。）
@@ -182,13 +182,13 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     final opened = await StorageAccess.openSettings();
     if (!mounted) return;
     if (!opened) {
-      _app.showHint('请在系统设置里找到「所有文件访问权限」并允许');
+      _app.showHint('请在系统设置里找到“所有文件访问权限”并允许');
       return;
     }
     // 设置页回来后由 didChangeAppLifecycleState 重新检查
   }
 
-  /// 触发一次索引刷新。[force] 为 true 时忽略 TTL（菜单里的「重新扫描」）。
+  /// 触发一次索引刷新。[force] 为 true 时忽略 TTL（菜单里的“重新扫描”）。
   ///
   /// 没权限时退回只扫下载目录：至少自己的产物能看到，不至于整页空白。
   Future<void> _ensureIndex({bool force = false}) async {
@@ -244,7 +244,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 面板里改名 / 删除后，就地更新索引里的那一条。
   ///
   /// 不重扫整个存储：真机上一次全盘扫描要几秒，改个文件名不该等它；
-  /// 更早的条目已经不可信时，菜单里的「重新扫描」随时可以拉一次准确的。
+  /// 更早的条目已经不可信时，菜单里的“重新扫描”随时可以拉一次准确的。
   void _applyMoved(String from, String? to) {
     if (_view != _FilesView.storage) return;
     _index.applyMove(from, to);
@@ -362,7 +362,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     if (!mounted) return;
     if (result.ok) {
       _app.showHint(
-        result.silent ? result.message : '已打开系统安装器，请点「安装」确认',
+        result.silent ? result.message : '已打开系统安装器，请点“安装”确认',
       );
       return;
     }
@@ -465,7 +465,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   }
 
   /// 概览页回来时可能还停在多选态：直接清掉，避免出现
-  /// 「筛选了类型但底部还挂着批量条」的怪状态。
+  /// “筛选了类型但底部还挂着批量条”的怪状态。
   void _clearSelectionSilently() {
     _selecting = false;
     _selected.clear();
@@ -558,7 +558,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     _clearSelection();
     _onFilesChanged();
     if (!mounted) return;
-    // 删除先落回收站，给一次反悔的机会；误触的代价从「文件没了」降到「点一下撤销」
+    // 删除先落回收站，给一次反悔的机会；误触的代价从“文件没了”降到“点一下撤销”
     if (trashed.isEmpty) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -670,7 +670,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     final list = all.where((f) {
       if (_filter != null && f.kind != _filter) return false;
       if (q.isEmpty) return true;
-      // 除了文件名，也匹配类型词与扩展名：输「m3u8」「视频」都能命中
+      // 除了文件名，也匹配类型词与扩展名：输“m3u8”“视频”都能命中
       return f.name.toLowerCase().contains(q) ||
           f.typeLabel.toLowerCase().contains(q) ||
           f.kind.label.contains(q) ||
@@ -747,8 +747,8 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     // 这里**不能**用 context.watch<AppState>()：本页挂在 IndexedStack 上，
     // 即使正停在其他标签页也照样参与重建，而下载进度每秒会通知很多次，
-    // 一次重建就要重算几千个文件的分类计数并重排列表——正是「边下边播时
-    // 滑动发涩」的来源之一。只订阅真正影响本页结构的几个值（元组按值比较，
+    // 一次重建就要重算几千个文件的分类计数并重排列表——正是“边下边播时
+    // 滑动发涩”的来源之一。只订阅真正影响本页结构的几个值（元组按值比较，
     // 进度变化时这几个值不变就不会重建）：文件列表版本号、是否有未完成任务、
     // 上次扫描是否不完整、是否存在任何任务。
     final state = context.read<AppState>();
@@ -793,7 +793,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
           // 横幅自己订阅进度：只有这一小块按 8Hz 重建，列表不受影响
           if (anyActive) _ActiveDownloadsBanner(p: p, onOpen: _openDownloads),
           // 扫描有缓存结果时只留一条 2px 进度线：列表照常可看可点，
-          // 不再整屏转圈——这是「后台扫」的观感来源
+          // 不再整屏转圈——这是“后台扫”的观感来源
           if (scanning && files.isNotEmpty)
             LinearProgressIndicator(
               minHeight: 2,
@@ -868,7 +868,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
                             Icon(Icons.lock_outline,
                                 size: 44, color: p.textDisabled),
                             const SizedBox(height: 10),
-                            Text('需要「所有文件访问权限」才能扫描整个存储',
+                            Text('需要“所有文件访问权限”才能扫描整个存储',
                                 style: TextStyle(
                                     fontSize: 12.5, color: p.textFaint)),
                           ],
@@ -1051,7 +1051,7 @@ String _relativeDate(DateTime t) {
       '${t.day.toString().padLeft(2, '0')}';
 }
 
-/// 未授权时的引导卡：说清楚「为什么需要」和「开了能得到什么」，而不是只弹一个按钮。
+/// 未授权时的引导卡：说清楚“为什么需要”和“开了能得到什么”，而不是只弹一个按钮。
 class _AccessCard extends StatelessWidget {
   const _AccessCard({required this.p, required this.onGrant});
 
@@ -1082,7 +1082,7 @@ class _AccessCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '需要「所有文件访问权限」，开启后可自动识别、浏览与播放整个存储里的文件',
+                  '需要“所有文件访问权限”，开启后可自动识别、浏览与播放整个存储里的文件',
                   style: TextStyle(fontSize: 11, color: p.textFaint),
                 ),
               ],
@@ -1518,7 +1518,7 @@ class _FileRowState extends State<_FileRow> {
     final parts = <String>[file.typeLabel];
     final inline = meta?.inlineInfo ?? '';
     if (inline.isNotEmpty) parts.add(inline);
-    // 目录没有「大小」，别显示成一个破折号
+    // 目录没有“大小”，别显示成一个破折号
     if (!file.isDir) parts.add(file.sizeText);
     parts.add(_relativeDate(file.modifiedAt));
     final subtitle = parts.join(' · ');
@@ -1720,7 +1720,7 @@ class _ScanIncompleteBanner extends StatelessWidget {
   }
 }
 
-/// 顶部「有任务在跑」提示：不切页也能看到下载进度，点一下进下载分支。
+/// 顶部“有任务在跑”提示：不切页也能看到下载进度，点一下进下载分支。
 class _ActiveDownloadsBanner extends StatelessWidget {
   const _ActiveDownloadsBanner({
     required this.p,
@@ -1832,10 +1832,10 @@ class _EmptyState extends StatelessWidget {
         ? '没有扫描到文件'
         : (hasTasks ? '下载完成后文件会显示在这里' : '还没有文件');
     final hint = isStorage
-        ? '内部存储里没有可识别的文件，\n或权限尚未生效，可到「更多」里重新扫描'
+        ? '内部存储里没有可识别的文件，\n或权限尚未生效，可到“更多”里重新扫描'
         : (hasTasks
-            ? '任务还在进行，去「下载」查看进度；完成后无需手动刷新'
-            : '在「浏览器」里打开视频页面，\n用 Nerelict 播放后点「下载当前视频」即可');
+            ? '任务还在进行，去“下载”查看进度；完成后无需手动刷新'
+            : '在“浏览器”里打开视频页面，\n用 Nerelict 播放后点“下载当前视频”即可');
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 28),
@@ -1883,7 +1883,7 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
-/// 筛选或搜索无结果：与「整个目录为空」分开说，避免误导用户去下载。
+/// 筛选或搜索无结果：与“整个目录为空”分开说，避免误导用户去下载。
 class _FilterEmpty extends StatelessWidget {
   const _FilterEmpty({required this.p, this.kind, this.query = ''});
 
@@ -1905,12 +1905,12 @@ class _FilterEmpty extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            hasQuery ? '没有匹配「${query.trim()}」的文件' : '这个分类下还没有文件',
+            hasQuery ? '没有匹配“${query.trim()}”的文件' : '这个分类下还没有文件',
             style: TextStyle(fontSize: 12.5, color: p.textFaint),
           ),
           const SizedBox(height: 4),
           Text(
-            hasQuery ? '换个关键词，或清除搜索' : '点一下分类或「全部」查看其他文件',
+            hasQuery ? '换个关键词，或清除搜索' : '点一下分类或“全部”查看其他文件',
             style: TextStyle(fontSize: 11, color: p.textDisabled),
           ),
         ],
@@ -1953,7 +1953,7 @@ class _StorageIncompleteBanner extends StatelessWidget {
   }
 }
 
-/// 全盘扫描达到文件数上限：明确告知「只列了前 N 个」，而不是让用户以为漏扫。
+/// 全盘扫描达到文件数上限：明确告知“只列了前 N 个”，而不是让用户以为漏扫。
 class _StorageTruncatedBanner extends StatelessWidget {
   const _StorageTruncatedBanner({required this.p});
 

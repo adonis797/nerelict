@@ -352,7 +352,7 @@ bool isNewerVersion(String latest, String current) {
 
 /// 从 assets 里挑安装包：优先 arm64（本项目只发 arm64），否则第一个 `.apk`。
 ///
-/// 不用「取 assets.first」——Release 可能同时挂校验文件或源码包，
+/// 不用“取 assets.first”——Release 可能同时挂校验文件或源码包，
 /// 取错会把 zip 当 APK 下载下来，安装时才失败。
 ReleaseAsset? pickApkAsset(List<dynamic> assets) {
   final apks = <ReleaseAsset>[];
@@ -375,7 +375,7 @@ ReleaseAsset? pickApkAsset(List<dynamic> assets) {
 /// GitHub `releases/latest` 的 JSON → [ReleaseInfo]。
 ///
 /// 只要求 `tag_name` 能解析出版本；缺 `assets` / 缺 apk 都返回带空 asset 的对象，
-/// 由界面决定「去网页看看」，不把整个检查判成失败。
+/// 由界面决定“去网页看看”，不把整个检查判成失败。
 ReleaseInfo? parseReleaseJson(Map<String, dynamic> json) {
   final tag = json['tag_name'];
   if (tag is! String) return null;
@@ -395,7 +395,7 @@ ReleaseInfo? parseReleaseJson(Map<String, dynamic> json) {
 /// 距上次检查是否仍在节流窗口内。
 ///
 /// 匿名调用 GitHub API 每小时 60 次，设置页被反复打开很容易撞上；
-/// `lastMs` 为 0 或大于当前时间（改过系统时间）都视为「应当重新检查」。
+/// `lastMs` 为 0 或大于当前时间（改过系统时间）都视为“应当重新检查”。
 bool withinThrottle({
   required int lastMs,
   required int nowMs,

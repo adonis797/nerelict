@@ -95,7 +95,7 @@ class AppState extends ChangeNotifier {
   final Future<Offset?> Function()? loadPlayerOffset;
   final Future<void> Function(Offset)? savePlayerOffset;
 
-  /// 「下载完成后自动转 MP4」开关（由 main.dart 注入 SettingsState）
+  /// “下载完成后自动转 MP4”开关（由 main.dart 注入 SettingsState）
   final bool Function()? autoConvertMp4;
 
   /// 下载调度：并发上限 / 仅 Wi-Fi / 失败重试（同样由 SettingsState 注入）
@@ -138,7 +138,7 @@ class AppState extends ChangeNotifier {
   }
 
   /// 启动时恢复上次未完成 / 已完成的下载任务。
-  /// 已完成但产物已被删除的条目直接丢弃，避免出现「已完成但不可播放」。
+  /// 已完成但产物已被删除的条目直接丢弃，避免出现“已完成但不可播放”。
   Future<void> _restoreTasks() async {
     List<DownloadTask> restored;
     try {
@@ -173,10 +173,10 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 恢复出来的「下载中」任务会被自动继续：分片已在磁盘上，
+  /// 恢复出来的“下载中”任务会被自动继续：分片已在磁盘上，
   /// 续传只补缺失的部分，不会从头再下一次。
   void _resumeRecovered() {
-    // 只自动继续「上次正在下载」的任务；用户手动暂停的任务保持暂停
+    // 只自动继续“上次正在下载”的任务；用户手动暂停的任务保持暂停
     final pending = _tasks
         .where((t) =>
             t.recovered && t.savedActive && t.status == TaskStatus.paused)
@@ -200,7 +200,7 @@ class AppState extends ChangeNotifier {
   /// 没有任何标签挂上时的兜底嗅探状态。
   ///
   /// 0.8.0：主界面也是标签，嗅探只有一份口径——读**活动标签**的 store。
-  /// 这个 `_mainStore` 不再是「主界面那一份」，只在 `BrowserHost` 里一个 session
+  /// 这个 `_mainStore` 不再是“主界面那一份”，只在 `BrowserHost` 里一个 session
   /// 都没挂上时（例如启动头一帧）兜底，正常情况下永远读不到。
   final SniffStore _fallbackStore = SniffStore(label: 'fallback');
   final BrowserHost _browserHost = BrowserHost();
@@ -208,7 +208,7 @@ class AppState extends ChangeNotifier {
   /// 当前活动标签的嗅探状态（0.8.0）。
   ///
   /// 0.7.x 时主界面有一份自己的 `_mainStore`，标签页各有各的；
-  /// 主界面变成标签后「当前页面」只有一个，就是活动标签。
+  /// 主界面变成标签后“当前页面”只有一个，就是活动标签。
   SniffStore get _mainStore => _browserHost.active?.store ?? _fallbackStore;
 
   SniffStore get mainSessionStore => _mainStore;
@@ -227,10 +227,10 @@ class AppState extends ChangeNotifier {
 
   /// 进度通知合并窗口。
   ///
-  /// 下载器是按「网络分片」回调的，一个 4 连接的任务轻松每秒上百次；
+  /// 下载器是按“网络分片”回调的，一个 4 连接的任务轻松每秒上百次；
   /// 每来一次就 `notifyListeners()`，会让挂在同一个 provider 上的整棵树
   /// ——包括 `IndexedStack` 里根本没显示的文件页——每秒重建上百次，
-  /// 表现就是「边下边播时网页滑动发涩」。这里压到最多 8 次/秒，
+  /// 表现就是“边下边播时网页滑动发涩”。这里压到最多 8 次/秒，
   /// 状态切换（开始 / 合并 / 完成 / 失败）仍走即时通知，不受影响。
   static const Duration _progressNotifyGap = Duration(milliseconds: 120);
   Timer? _progressTimer;
@@ -342,7 +342,7 @@ class AppState extends ChangeNotifier {
 
   DownloadTask? _nextQueued() {
     final now = DateTime.now();
-    // 列表是「新任务在前」，倒序即先来先下
+    // 列表是“新任务在前”，倒序即先来先下
     for (final task in _tasks.reversed) {
       if (task.detached || task.status != TaskStatus.queued) continue;
       if (_running.containsKey(task.id)) continue;
@@ -411,7 +411,7 @@ class AppState extends ChangeNotifier {
     });
   }
 
-  /// 有任务处于「重试冷却」时，到点再调度一次
+  /// 有任务处于“重试冷却”时，到点再调度一次
   void _armRetryTimer() {
     DateTime? earliest;
     for (final t in _tasks) {
@@ -482,7 +482,7 @@ class AppState extends ChangeNotifier {
   /// 兼容旧调用
   void showHint(String text) => showToast(text);
 
-  /// 错误提示：除了展示原因，附带「复制」动作，方便把完整错误贴出来。
+  /// 错误提示：除了展示原因，附带“复制”动作，方便把完整错误贴出来。
   void showError(String message, {Object? detail, Duration? duration}) {
     final full = detail == null ? message : '$message\n$detail';
     showToast(
@@ -520,16 +520,16 @@ class AppState extends ChangeNotifier {
   List<LocalFile> get localFiles => List.unmodifiable(_localFiles);
 
   /// 扫描序号：下载完成、转换结束、清理任务、切回页面都会触发重扫。
-  /// 只接受最新一次的结果，避免慢的旧扫描把列表回退成「文件还没出现」的快照。
+  /// 只接受最新一次的结果，避免慢的旧扫描把列表回退成“文件还没出现”的快照。
   int _scanSeq = 0;
   bool _disposed = false;
 
   /// 文件列表版本号。每次扫描结果落地都会变，界面据此用 `select` 精准订阅，
-  /// 不再因为「下载进度跳了一下」把整张文件列表跟着重建。
+  /// 不再因为“下载进度跳了一下”把整张文件列表跟着重建。
   int get filesRevision => _scanSeq;
 
   /// 上次扫描是否不完整（目录枚举或读取出错）。此时保留旧列表，
-  /// 不让「部分结果」把已经显示出来的文件抹掉，并由界面给出提示。
+  /// 不让“部分结果”把已经显示出来的文件抹掉，并由界面给出提示。
   bool _lastScanIncomplete = false;
   bool get lastScanIncomplete => _lastScanIncomplete;
 
@@ -537,8 +537,8 @@ class AppState extends ChangeNotifier {
 
   Future<void> refreshLocalFiles({bool filesChanged = false}) async {
     // 下载完成、改名、删除这类真改了磁盘的操作，把全盘索引标记为过期：
-    // 下次进「全部文件」会重扫一次，而不是等到 10 分钟的 TTL 兜底。
-    // 单纯切视图调用时不要置脏——那会变成「每次切页都重扫」。
+    // 下次进“全部文件”会重扫一次，而不是等到 10 分钟的 TTL 兜底。
+    // 单纯切视图调用时不要置脏——那会变成“每次切页都重扫”。
     if (filesChanged) FileIndex.instance.markDirty();
     // 每次进程生命周期里清一次过期回收站：删除先落 .trash，保留 7 天
     if (!_trashPurged) {
@@ -594,8 +594,8 @@ class AppState extends ChangeNotifier {
   /// 一次性同步；单个文件失败不阻塞其余文件，最后把第一个错误抛给界面。
   ///
   /// 文件先移进回收站（`<下载目录>/.trash/`，保留 7 天），返回回收站路径，
-  /// 界面据此提供「撤销」。只有回收站搬不动时才退回硬删——宁可少一次撤销，
-  /// 也不能让「删除」点了没反应。
+  /// 界面据此提供“撤销”。只有回收站搬不动时才退回硬删——宁可少一次撤销，
+  /// 也不能让“删除”点了没反应。
   Future<List<String>> deleteDownloadedFiles(Iterable<String> paths) async {
     final targets = paths.where((e) => e.trim().isNotEmpty).toSet().toList();
     if (targets.isEmpty) return <String>[];
@@ -616,7 +616,7 @@ class AppState extends ChangeNotifier {
         }
       }
       // 若某个已完成任务因此没有任何文件，则一并移除，
-      // 避免留下「已完成 / 可播放」但文件不存在的状态不一致条目。
+      // 避免留下“已完成 / 可播放”但文件不存在的状态不一致条目。
       final orphan = <DownloadTask>[];
       for (final task in _tasks) {
         if (task.filePath == path) task.filePath = null;
@@ -701,7 +701,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 每个任务正在执行的下载协程，用于「继续」前等待旧协程彻底退出
+  /// 每个任务正在执行的下载协程，用于“继续”前等待旧协程彻底退出
   final Map<String, Future<void>> _running = <String, Future<void>>{};
 
   List<SniffedMedia> get sniffed => _mainStore.items;
@@ -741,7 +741,7 @@ class AppState extends ChangeNotifier {
   /// 是否正处在系统画中画（PiP）窗口里。
   ///
   /// 由原生 `onPictureInPictureModeChanged` 回报。PiP 时整个 Activity 被缩成
-  /// 一个小窗口，界面必须只剩播放画面——否则用户看到的是「缩小的浏览器」。
+  /// 一个小窗口，界面必须只剩播放画面——否则用户看到的是“缩小的浏览器”。
   bool _pipActive = false;
   bool get pipActive => _pipActive;
 
@@ -756,16 +756,16 @@ class AppState extends ChangeNotifier {
   final Playlist _playlist = Playlist();
   Playlist get playlist => _playlist;
 
-  /// 队列里还有下一条（自动连播与「下一个」按钮都看它）。
+  /// 队列里还有下一条（自动连播与“下一个”按钮都看它）。
   bool get playlistHasNext => _playlist.hasNext;
 
-  /// 已经是第一条（首条时「上一个」该禁用）。
+  /// 已经是第一条（首条时“上一个”该禁用）。
   bool get playlistHasPrev => _playlist.hasPrev;
 
-  /// 已经到了队列末尾（末条时「下一个」该禁用）。
+  /// 已经到了队列末尾（末条时“下一个”该禁用）。
   bool get playlistAtEnd => _playlist.length > 0 && !_playlist.hasNext;
 
-  /// 当前是不是「在播队列里的某一条」。只有多条目时才让 UI 显示上/下一集。
+  /// 当前是不是“在播队列里的某一条”。只有多条目时才让 UI 显示上/下一集。
   bool get playlistActive =>
       _playlist.length > 1 && _playlist.current?.url == _player?.url;
 
@@ -820,7 +820,7 @@ class AppState extends ChangeNotifier {
     MediaFormatHint? formatHint,
     bool ephemeralHeaders = false,
   }) {
-    // 单点一条就把队列丢掉：留着它会让人以为「下一集」还能用，
+    // 单点一条就把队列丢掉：留着它会让人以为“下一集”还能用，
     // 而用户此刻的意图明显只是看这一条。
     _playlist.clear();
     _player = PlayerRequest(
@@ -836,7 +836,7 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 下载页 / 历史页的「继续观看」：从进度记忆恢复一次播放。
+  /// 下载页 / 历史页的“继续观看”：从进度记忆恢复一次播放。
   void resumePlayback({
     required String url,
     String title = '',
@@ -862,7 +862,7 @@ class AppState extends ChangeNotifier {
     _player = null;
     _playerMode = PlayerMode.panel;
     _playlist.clear();
-    // 关掉播放后画中画没有意义：不重置这个标记，整个界面会一直是「只剩视频」。
+    // 关掉播放后画中画没有意义：不重置这个标记，整个界面会一直是“只剩视频”。
     _pipActive = false;
     notifyListeners();
   }
@@ -870,7 +870,7 @@ class AppState extends ChangeNotifier {
   // ---- 返回键分发 ----
   //
   // 页面各自注册拦截器（浏览器处理网页回退，下载页先收筛选），
-  // 由 HomeScreen 统一按「播放器 → 当前标签页 → 页面拦截器 → 双击退出」的顺序处理，
+  // 由 HomeScreen 统一按“播放器 → 当前标签页 → 页面拦截器 → 双击退出”的顺序处理，
   // 避免多个 PopScope 争抢返回事件。
   final List<Future<bool> Function()> _backInterceptors =
       <Future<bool> Function()>[];
@@ -913,12 +913,12 @@ class AppState extends ChangeNotifier {
 
   /// 离开当前网页 / 页面卸载时调用，避免上一页数据残留到后续页面。
   ///
-  /// [keepPlayer] 为 true 时保留当前播放会话——**只有「切底部页面」这种
+  /// [keepPlayer] 为 true 时保留当前播放会话——**只有“切底部页面”这种
   /// 页面没被卸载的场景才用它**（0.7.4 起文件 / 设置已经是路由，
   /// 所以实际上只剩 `enterSubPage` 一处）。
   ///
-  /// **小窗不再受特殊保护**（0.7.4）：用户明确要求「退出该网页时应自动关掉」，
-  /// 小窗也是「这一页的播放」，退网页就该一起收掉，不然首页上挂着一个
+  /// **小窗不再受特殊保护**（0.7.4）：用户明确要求“退出该网页时应自动关掉”，
+  /// 小窗也是“这一页的播放”，退网页就该一起收掉，不然首页上挂着一个
   /// 第一页的小窗，谁也不知道它在放什么。
   void resetPageResources({bool notify = true, bool keepPlayer = false}) {
     _resetPageData(keepPlayer: keepPlayer);
@@ -939,20 +939,20 @@ class AppState extends ChangeNotifier {
   }
 
   // 0.8.6：原 `notifySniffUpdated()` 已删除。
-  // 它没有调用点，注释里的「让 UI 重算面板与角标」实际上靠两条作用域化链路完成：
+  // 它没有调用点，注释里的“让 UI 重算面板与角标”实际上靠两条作用域化链路完成：
   // 切换器听 `_hostTicker`，嗅探面板听 `Listenable.merge([AppState, _hostTicker])`。
   // 如果接上它，每条嗅探都会触发一次整棵 `AppState` 重建（一页能冒出几十条），
-  // 与 `files_tab` 那次「8Hz 重建」是同一个坑——不要再加回来。
+  // 与 `files_tab` 那次“8Hz 重建”是同一个坑——不要再加回来。
 
-  // ---- 点击捕获：识别「点开才加载」的浮层播放器 ----
+  // ---- 点击捕获：识别“点开才加载”的浮层播放器 ----
   //
   // 页面脚本只在归因窗口内上报，所以这里几乎不会收到无关消息。
   // 命中 m3u8 / 分片时并入同一个资源列表（被动嗅探先建好的项会被原地补标记）；
   // mp4 直链不并入列表，避免和 HLS 的下载链路混在一起，但仍会返回给 UI
-  // 用于弹出「浮层视频已捕获」浮标。
+  // 用于弹出“浮层视频已捕获”浮标。
   ClickSniffEvent? get lastClick => _mainStore.lastClick;
 
-  /// 跨域 iframe 播放器地址：读不到内容，只能提供「打开它继续嗅探」的入口
+  /// 跨域 iframe 播放器地址：读不到内容，只能提供“打开它继续嗅探”的入口
   List<ClickSniffEvent> get clickHints => _mainStore.hints;
 
   int get clickSession => _mainStore.clickSession;
@@ -960,7 +960,7 @@ class AppState extends ChangeNotifier {
   /// 主界面的点击捕获：解析与归因在 [SniffStore]，这里通知 UI。
   ///
   /// `blank` / `attach` 已由 `BrowserSession` 在进状态机之前分走，
-  /// 不会走到这里——否则一次「开新窗口」会把资源列表也改掉。
+  /// 不会走到这里——否则一次“开新窗口”会把资源列表也改掉。
   void clearClickHints() {
     if (_mainStore.hints.isEmpty) return;
     _mainStore.clearHints();
@@ -1045,7 +1045,7 @@ class AppState extends ChangeNotifier {
               '${task.error == null ? '' : ' err=${task.error}'}');
       if (!task.detached && task.status == TaskStatus.done) {
         if (task.isLive) {
-          showToast('直播流只保存了当前片段，可能不是完整视频',
+      showToast('直播流只保存了当前播放列表里的片段，可能不是完整视频',
               duration: const Duration(seconds: 4));
         } else if (task.variantNote != null) {
           showToast(task.variantNote!, duration: const Duration(seconds: 4));
@@ -1055,7 +1055,7 @@ class AppState extends ChangeNotifier {
               duration: const Duration(seconds: 4));
         }
         await _autoConvertIfEnabled(task);
-        // 原生转换 / 导出都是 await 点，期间用户可能点了「清除已完成」。
+        // 原生转换 / 导出都是 await 点，期间用户可能点了“清除已完成”。
         // 任务脱离后立刻收手，不再导出、不再重扫、不再弹提示。
         if (task.detached) return;
         await _exportIfNeeded(task);
@@ -1065,7 +1065,7 @@ class AppState extends ChangeNotifier {
     } finally {
       _running.remove(task.id);
       _scheduleRetryIfNeeded(task);
-      // 通知只在「终态」发：还在等重试的任务既不算完成也不算失败
+      // 通知只在“终态”发：还在等重试的任务既不算完成也不算失败
       if (!task.detached) {
         if (task.status == TaskStatus.done) {
           _queueDownloadNotice(ok: true);
@@ -1082,11 +1082,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 设置里开启「一键转换为 MP4」时：下载完成即刻转封装，
+  /// 设置里开启“一键转换为 MP4”时：下载完成即刻转封装，
   /// 成功后删除合并出来的视频轨，只保留 MP4。
   ///
   /// 音轨被拆成独立流的任务**必须**合并一次，与开关无关：不合并留下的
-  /// 只是「无声视频 + 一条音轨」，不是能直接看的成品。
+  /// 只是“无声视频 + 一条音轨”，不是能直接看的成品。
   Future<void> _autoConvertIfEnabled(DownloadTask task) async {
     if (task.detached) return;
     final mustMux = task.needsAudioMux;
@@ -1102,7 +1102,7 @@ class AppState extends ChangeNotifier {
     if (!task.status.isActive) return;
     task.pauseRequested = true;
     // 立刻收敛状态：旧协程要等网络请求被中断才退出，在那之前用户点
-    // 「继续」会因 status 还不是 paused 而被静默忽略，按钮也一直显示暂停。
+    // “继续”会因 status 还不是 paused 而被静默忽略，按钮也一直显示暂停。
     task.status = TaskStatus.paused;
     logD('Download', 'pause ${task.id}');
     _downloader.interrupt(task.id);
@@ -1115,7 +1115,7 @@ class AppState extends ChangeNotifier {
   Future<void> resumeTask(DownloadTask task) async {
     if (task.resumeRequested) return;
     if (task.status != TaskStatus.paused && !task.pauseRequested) return;
-    // 等待期间防重入：连续点「继续」只排队一次，避免产生多个续传协程。
+    // 等待期间防重入：连续点“继续”只排队一次，避免产生多个续传协程。
     task.resumeRequested = true;
     try {
       final previous = _running[task.id];
@@ -1172,7 +1172,7 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// 「全部继续」：一次性恢复所有暂停中的任务
+  /// “全部继续”：一次性恢复所有暂停中的任务
   Future<void> resumeAllPaused() async {
     final paused = _tasks.where((t) => t.status == TaskStatus.paused).toList();
     for (final task in paused) {
@@ -1197,11 +1197,11 @@ class AppState extends ChangeNotifier {
     unawaited(_pump());
   }
 
-  /// 兼容旧调用：正在下载时的「×」也是删除（立即移除任务）
+  /// 兼容旧调用：正在下载时的“×”也是删除（立即移除任务）
   void cancelTask(DownloadTask task) => removeTask(task);
 
   void clearFinished() {
-    // 已结束任务的后台协程可能还在做「自动转 MP4 / 导出」：先让它们脱离，
+    // 已结束任务的后台协程可能还在做“自动转 MP4 / 导出”：先让它们脱离，
     // 否则清理后还会写回已移除任务的状态、弹提示、继续往外部目录导出。
     for (final task in _tasks.where((t) => t.status.isFinished)) {
       task.detached = true;
@@ -1210,14 +1210,14 @@ class AppState extends ChangeNotifier {
     _tasks.removeWhere((t) => t.status.isFinished);
     notifyListeners();
     _persistNow();
-    // 清掉任务记录后重扫一次，确保对应的成品立即出现在「文件」列表里
+    // 清掉任务记录后重扫一次，确保对应的成品立即出现在“文件”列表里
     unawaited(refreshLocalFiles());
     // 顺带清掉这些任务可能遗留的临时分片目录
     unawaited(cleanupStaleParts());
   }
 
   /// 转封装并校验产物：系统解码器读不出时长/画面时判定失败，
-  /// 避免把「转换成功但打不开」的文件交给播放器。
+  /// 避免把“转换成功但打不开”的文件交给播放器。
   ///
   /// [audioPath] 非空表示音轨是独立下载的那一条，交给原生侧做双输入归并。
   Future<String> _convertAndVerify(String sourcePath, {String? audioPath}) async {
@@ -1233,7 +1233,7 @@ class AppState extends ChangeNotifier {
     final hasVideo = width > 0 || hasFrame;
     final ok = duration > 0 && (!hasVideo || hasFrame);
     if (!ok) {
-      // 产物不可解码：删掉，避免留在下载目录里变成「坏文件」
+      // 产物不可解码：删掉，避免留在下载目录里变成“坏文件”
       try {
         await File(path).delete();
       } catch (_) {}
@@ -1281,9 +1281,9 @@ class AppState extends ChangeNotifier {
           '${audioSource == null ? '' : ' + audio'}');
       final path =
           await _convertAndVerify(source, audioPath: audioSource);
-      // 原生转换是 await 点，期间任务可能已被「清除已完成」移除。
+      // 原生转换是 await 点，期间任务可能已被“清除已完成”移除。
       // 此时不再写回状态 / 删源 / 导出 / 弹提示；产物留在下载目录，
-      // 用户仍能在「文件」页看到它。
+      // 用户仍能在“文件”页看到它。
       if (task.detached) return;
       logD('Convert', 'done ${task.id} -> $path');
       task.mp4Path = path;
@@ -1332,7 +1332,7 @@ class AppState extends ChangeNotifier {
     _persistNow();
   }
 
-  /// 下载页「MP4 转换」独立入口：转换下载目录里任意一个 TS 文件。
+  /// 下载页“MP4 转换”独立入口：转换下载目录里任意一个 TS 文件。
   /// 返回产物路径；失败时抛出可直接展示的错误信息。
   Future<String> convertLocalFile(
     String path, {

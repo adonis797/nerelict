@@ -8,7 +8,7 @@ import '../services/file_kinds.dart';
 ///
 /// 只做三件事，不铺开成相册：左右翻页、双指缩放、点一下收起 / 唤回界面。
 /// - 背景恒黑：图片浏览器的通用约定，浅色主题下也不会把照片衬得发灰；
-/// - 缩放时禁用翻页：放大后横向拖动应该是「看图片的另一半」，
+/// - 缩放时禁用翻页：放大后横向拖动应该是“看图片的另一半”，
 ///   而不是把当前这张滑走——这是看图应用最容易做错的地方；
 /// - 只读：这里不提供删除 / 分享，写操作仍集中在文件页的行菜单里。
 class ImageViewerPage extends StatefulWidget {
@@ -31,7 +31,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   late int _index;
   bool _chrome = true;
 
-  /// 当前这张的缩放倍数。>1 时关闭翻页手势，避免「想平移却翻了页」。
+  /// 当前这张的缩放倍数。>1 时关闭翻页手势，避免“想平移却翻了页”。
   double _scale = 1;
 
   @override
@@ -117,7 +117,7 @@ class _ImagePageState extends State<_ImagePage> {
   }
 
   /// 真实缩放倍数只能从矩阵读：`ScaleUpdateDetails.scale` 是相对手势起点的
-  /// 累积值，已经在 2 倍时再捏合会从 1.0 重新计数，拿它判断会误判成「没缩放」。
+  /// 累积值，已经在 2 倍时再捏合会从 1.0 重新计数，拿它判断会误判成“没缩放”。
   void _reportScale() {
     final scale = _transform.value.getMaxScaleOnAxis();
     widget.onScale(scale < 1 ? 1 : scale);

@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 /**
  * APK 安装：优先静默，能力不足时回退到系统安装器。
  *
- * Android 对「静默安装」有硬性限制：只有被授予 `INSTALL_PACKAGES`
+ * Android 对“静默安装”有硬性限制：只有被授予 `INSTALL_PACKAGES`
  * （系统签名 / 预装到 priv-app）或拥有 root 的应用才能不弹确认框。
  * 因此这里先探测能力，再按 系统权限 → root → 系统安装器 的顺序降级，
  * 并把实际走的分支如实返回给界面展示。
@@ -178,7 +178,7 @@ object ApkInstaller {
         }
     }
 
-    /** 回退：系统安装器（需要用户点一次「安装/允许」）。 */
+    /** 回退：系统安装器（需要用户点一次“安装/允许”）。 */
     private fun systemInstaller(
         context: Context,
         file: File,
@@ -193,7 +193,7 @@ object ApkInstaller {
                 "mode" to "system",
                 "message" to listOfNotNull(
                     prefix,
-                    "已打开「安装未知应用」授权页，请允许本应用后重试",
+                    "已打开“安装未知应用”授权页，请允许本应用后重试",
                 ).joinToString("；"),
             )
         }
@@ -215,7 +215,7 @@ object ApkInstaller {
                 "mode" to "system",
                 "message" to listOfNotNull(
                     prefix,
-                    "已打开系统安装器，请点「安装」确认",
+                    "已打开系统安装器，请点“安装”确认",
                 ).joinToString("；"),
             )
         } catch (e: Exception) {

@@ -103,7 +103,7 @@ class M8BrowserApp extends StatelessWidget {
             // 始终是当前应用里层级最高的内容。
             //
             // 这里刻意用 Selector 而不是 Consumer：AppState 还会因为下载进度高频通知，
-            // 而这一层只关心「哪个视频、什么形态、有没有提示、小窗在哪」。
+            // 而这一层只关心“哪个视频、什么形态、有没有提示、小窗在哪”。
             // 若整层跟着进度重建，播放面板与浮层每 120ms 就要重新 build + layout 一次，
             // 与网页滚动争同一帧预算。
             builder: (context, child) => Selector<AppState, Object?>(
@@ -119,7 +119,7 @@ class M8BrowserApp extends StatelessWidget {
                 navigator: child ?? const SizedBox.shrink(),
               ),
             ),
-            // 0.9.0：让小窗知道「底部面板开着」——播放器层在 Navigator 之上，
+            // 0.9.0：让小窗知道“底部面板开着”——播放器层在 Navigator 之上，
             // 否则右下角的小窗会盖住面板自己的按钮。
             navigatorObservers: <NavigatorObserver>[BottomSheetObserver()],
             home: const HomeScreen(),
@@ -192,7 +192,7 @@ class _PlayerLayerState extends State<_PlayerLayer> {
 
   /// 换了视频就回到顶部：避免上一个视频拖到半屏的位置影响新视频。
   /// 这里只改字段不 setState，AppState 的同一次通知已会让本层重建。
-  /// 「小窗可拖动」只提示一次（进程内）。真要跨启动只提示一次得加持久化键，
+  /// “小窗可拖动”只提示一次（进程内）。真要跨启动只提示一次得加持久化键，
   /// 这条提示的价值不值一个键位。
   static bool _miniHintShown = false;
 
@@ -202,7 +202,7 @@ class _PlayerLayerState extends State<_PlayerLayer> {
     _playerKey = key;
     if (widget.state.playerMode == PlayerMode.mini && !_miniHintShown) {
       _miniHintShown = true;
-      // 提示放在会话切换之后，避免和「开始播放」的 toast 抢同一条
+      // 提示放在会话切换之后，避免和“开始播放”的 toast 抢同一条
       Future<void>.microtask(() {
         if (mounted) widget.state.showToast('小窗可拖动，松手会自动贴边');
       });
@@ -227,7 +227,7 @@ class _PlayerLayerState extends State<_PlayerLayer> {
     if (start == null) return;
     final size = MediaQuery.of(context).size;
     final mini = widget.state.playerMode == PlayerMode.mini;
-    // 累加每帧位移：直接拿单帧 delta 叠加会「只动一下再回弹」
+    // 累加每帧位移：直接拿单帧 delta 叠加会“只动一下再回弹”
     _dragDelta += details.delta;
     final next = Offset(
       start.dx + _dragDelta.dx,
@@ -306,7 +306,7 @@ class _PlayerLayerState extends State<_PlayerLayer> {
 
     final children = <Widget>[
       // PiP 时把页面收起来但**不销毁**：Offstage 保留 State，
-      // WebView 与浏览状态不会因为「切出去一次」被重建
+      // WebView 与浏览状态不会因为“切出去一次”被重建
       if (pip) Offstage(offstage: true, child: widget.navigator)
       else widget.navigator,
     ];
@@ -339,7 +339,7 @@ class _PlayerLayerState extends State<_PlayerLayer> {
             final dockBottom = media.padding.bottom + _navBarHeight;
             final left = offset?.dx ?? size.width - _miniWidth - _sideMargin;
             // 0.9.0：底部面板开着时把小窗挪到顶部——面板高度不可预测，
-            // 「往上抬一点」总会漏；顶部是唯一能保证不盖住面板按钮的位置。
+            // “往上抬一点”总会漏；顶部是唯一能保证不盖住面板按钮的位置。
             final sheetOpen = bottomSheetDepth.value > 0;
             final top = offset?.dy ??
                 (sheetOpen
@@ -362,7 +362,7 @@ class _PlayerLayerState extends State<_PlayerLayer> {
                     6,
               ),
               width: _miniWidth,
-              // 0.9.0：纯黑方块容易被当成「渲染失败」，给一圈描边把它和加载态分开
+              // 0.9.0：纯黑方块容易被当成“渲染失败”，给一圈描边把它和加载态分开
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(10),
@@ -587,7 +587,7 @@ class _HintToastState extends State<_HintToast> {
 ///
 /// 返回顺序：收播放器 → 页面拦截器（网页回退 / 收起筛选）→ 首页再按一次退出。
 /// 文件与设置现在是首页与右上角菜单 push 出来的路由，返回键由路由自己 pop，
-/// 不再需要「先切回浏览器标签」这一步。
+/// 不再需要“先切回浏览器标签”这一步。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -603,7 +603,7 @@ class _HomeScreenState extends State<HomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // 点「下载完成」通知要落在下载页：原生侧发 `openDownloads`，由这里 push 下载任务页。
+    // 点“下载完成”通知要落在下载页：原生侧发 `openDownloads`，由这里 push 下载任务页。
     DownloadNotify.instance.onOpenDownloads = _openDownloadsFromNotice;
   }
 
@@ -616,7 +616,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   /// 离开前台时把标签立刻写盘（0.7.2）。
   ///
-  /// 用户划掉进程前最后一个动作常常就是「切走」；只靠 600ms 的合并窗口，
+  /// 用户划掉进程前最后一个动作常常就是“切走”；只靠 600ms 的合并窗口，
   /// 那一次改动可能还没落盘就没了。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -635,7 +635,7 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _handleBack(AppState state) async {
     // 0.8.1：整条链只在这里，顺序见 `services/back_router.dart`。
     // 以前标签宿主自己也挂了一个 `PopScope`，两个回调同属根路由——
-    // 框架会把一次返回广播给两边，于是「后退一页」与「再按一次退出」同时发生。
+    // 框架会把一次返回广播给两边，于是“后退一页”与“再按一次退出”同时发生。
     final now = DateTime.now();
     final exitArmed = _lastBackAt != null &&
         now.difference(_lastBackAt!) < const Duration(seconds: 2);
@@ -656,7 +656,7 @@ class _HomeScreenState extends State<HomeScreen>
     // **它消费掉就结束**，不再问第二趟，否则一次返回会走两步。
     //
     // 0.8.2：消费掉也意味着退出武装作废——用户已经换了个位置，
-    // 下一次按返回不是「同一情境的第二次」，不该直接退出 App。
+    // 下一次按返回不是“同一情境的第二次”，不该直接退出 App。
     final consumed = await state.handleBack();
     _lastBackAt = exitArmAfterPageBack(_lastBackAt, consumed);
     if (consumed) return;
@@ -718,7 +718,7 @@ class _HomeScreenState extends State<HomeScreen>
   }
 }
 
-/// 把「屏幕常亮」设置同步到原生窗口 flag：
+/// 把“屏幕常亮”设置同步到原生窗口 flag：
 /// 应用在前台时保持亮屏，切到后台由系统恢复正常息屏策略。
 class _ScreenAwake extends StatefulWidget {
   const _ScreenAwake({required this.enabled, required this.child});

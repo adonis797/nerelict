@@ -1,5 +1,5 @@
 // 运行：dart run tool/verify_single_browser.dart
-// 覆盖 0.8.0「主界面就是标签 #1」的不变量（纯 Dart）：
+// 覆盖 0.8.0“主界面就是标签 #1”的不变量（纯 Dart）：
 // 标签数恒 ≥1、关到 0 自动补首页标签、关全部后仍有 1 个、活动标签永不为空、
 // 上限 20 含根标签、LRU 冻结把根标签当普通标签、恢复 0 个时自动建、close 幂等。
 import 'dart:io';
@@ -96,7 +96,7 @@ void main() {
     reg5.open('https://f$i.example/');
   }
   // 冻结由 UI 层的 `_freezeOverflow` 驱动（注册表不自动冻），
-  // 这里验证的是「根标签在 LRU 队列里、与其它标签平等排队」——
+  // 这里验证的是“根标签在 LRU 队列里、与其它标签平等排队”——
   // 它没有任何特殊待遇，会被排到最久未用的位置。
   final order = reg5.leastRecentlyUsed;
   check(order.contains(root.id), '根标签在 LRU 队列里（没有特殊待遇）');

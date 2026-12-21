@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_format_hint.dart';
 import 'header_policy.dart';
 
-/// 一条播放进度记忆（断点续播 / 下载页「继续观看」入口的数据源）。
+/// 一条播放进度记忆（断点续播 / 下载页“继续观看”入口的数据源）。
 class PlaybackRecord {
   const PlaybackRecord({
     required this.key,
@@ -156,7 +156,7 @@ class PlaybackMemory {
     return null;
   }
 
-  /// 最近一条可续播记录（下载页「继续观看」用）
+  /// 最近一条可续播记录（下载页“继续观看”用）
   Future<PlaybackRecord?> latestResumable() async {
     final items = await all();
     for (final r in items) {

@@ -1,4 +1,4 @@
-/// 「活动会话是谁」的判定（0.8.3）。
+/// “活动会话是谁”的判定（0.8.3）。
 ///
 /// 单独一个文件是为了能用 `dart run` 直接测：`browser_host.dart` 依赖
 /// `BrowserSession`，而后者 import 了 `webview_flutter`（间接 `dart:ui`），

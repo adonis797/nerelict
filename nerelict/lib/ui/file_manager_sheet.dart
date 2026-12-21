@@ -11,7 +11,7 @@ import 'app_theme.dart';
 /// 所有写操作都走 AppState 的统一方法，保证任务引用、播放进度、收藏与
 /// 本地视频列表一起更新；面板自身也在操作后重新读取磁盘元信息。
 ///
-/// [onMoved] 用于把「改名 / 删除」的结果告诉调用方：全盘视图拿到的是扫描结果
+/// [onMoved] 用于把“改名 / 删除”的结果告诉调用方：全盘视图拿到的是扫描结果
 /// 快照，不重新扫一遍也要能立刻反映这次改动（`to` 为 null 表示删除）。
 Future<void> showFileManagerSheet(
   BuildContext context, {
@@ -273,7 +273,7 @@ class _FileManagerSheetState extends State<_FileManagerSheet> {
             backgroundColor: p.surface,
             title: Text('删除文件', style: TextStyle(fontSize: 16, color: p.text)),
             content: Text(
-              '确定删除「${file.name}」吗？\n'
+              '确定删除“${file.name}”吗？\n'
               '仅关联该文件的下载任务会一并移除，导出的副本不受影响。',
               style: TextStyle(fontSize: 12.5, color: p.textSub, height: 1.5),
             ),

@@ -119,7 +119,7 @@ const String kClickSniffJs = r'''
       try { cls = String(el.className || '').split(/\s+/)[0] || ''; } catch (e) {}
       var out = el.tagName.toLowerCase();
       if (cls) out += '.' + cls.slice(0, 18);
-      if (txt) out += ' 「' + txt.slice(0, 24) + '」';
+      if (txt) out += ' “' + txt.slice(0, 24) + '”';
       return out.slice(0, 48);
     } catch (e) { return ''; }
   }

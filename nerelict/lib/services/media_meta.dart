@@ -1,13 +1,13 @@
 /// 本地媒体文件的补充元数据：时长、分辨率、清单分片情况。
 ///
-/// 为什么单独一层：`LocalFile` 只描述「磁盘上有个文件」（名字、大小、时间、类型），
+/// 为什么单独一层：`LocalFile` 只描述“磁盘上有个文件”（名字、大小、时间、类型），
 /// 而时长/分辨率要解码、分片完整性要读清单并 stat 同目录文件——都慢，不能进扫描循环。
 /// 所以扫描保持轻量，元数据按需补、按 `path + size + mtime` 缓存。
 ///
 /// 纯 Dart（无 Flutter、无 IO），主机端可直接断言。
 library;
 
-/// 媒体探测结果。`null` 字段表示「拿不到」，不要用 0 冒充。
+/// 媒体探测结果。`null` 字段表示“拿不到”，不要用 0 冒充。
 class MediaMeta {
   const MediaMeta({
     this.duration,
@@ -44,7 +44,7 @@ class MediaMeta {
   /// 人话备注：清单解析失败、分片在远程无法核对之类，空串表示无需说明
   final String note;
 
-  /// 探测失败（解码器不支持、文件损坏）：不当成「没有元数据」，要显式标出来
+  /// 探测失败（解码器不支持、文件损坏）：不当成“没有元数据”，要显式标出来
   final bool failed;
 
   bool get hasVideoInfo => duration != null || width != null;
@@ -132,8 +132,8 @@ class PlaylistSummary {
 
 /// 解析 m3u8 文本：数分片、看是否加密、是否 master。
 ///
-/// 只做「够用」的解析：不构造完整树，也不解析 `#EXT-X-BYTERANGE`——
-/// 这里要回答的是「这是不是一份可用清单、有几段」，细节留给真正的下载器。
+/// 只做“够用”的解析：不构造完整树，也不解析 `#EXT-X-BYTERANGE`——
+/// 这里要回答的是“这是不是一份可用清单、有几段”，细节留给真正的下载器。
 PlaylistSummary parsePlaylistText(String text) {
   var segments = 0;
   var encrypted = false;
@@ -144,7 +144,7 @@ PlaylistSummary parsePlaylistText(String text) {
   for (final rawLine in text.split('\n')) {
     final line = rawLine.trim();
     if (line.isEmpty) continue;
-    // 首个非空行必须是 #EXTM3U：防盗链常回一段 HTML，若不校验会把它数成「1 个分片」
+    // 首个非空行必须是 #EXTM3U：防盗链常回一段 HTML，若不校验会把它数成“1 个分片”
     if (!header) {
       if (!line.startsWith('#EXTM3U')) {
         return const PlaylistSummary(
@@ -193,11 +193,11 @@ String formatDuration(Duration d) {
 
 /// 按高度给常见档位名；不在档位上就老老实实写 `宽×高`。
 String resolutionLabel(int width, int height) {
-  // 竖屏视频（720×1280）按短边报档位：用户说的是「720p」，不是「1280 高」
+  // 竖屏视频（720×1280）按短边报档位：用户说的是“720p”，不是“1280 高”
   final h = width > 0 && width < height ? width : height;
   if (h <= 0) return '';
-  // 只有接近标准档位才用档位名：640×400 说成「360p」是错的，
-  // 编码器切出来的 1088 说成「1080p」则是对的，所以给一点容差。
+  // 只有接近标准档位才用档位名：640×400 说成“360p”是错的，
+  // 编码器切出来的 1088 说成“1080p”则是对的，所以给一点容差。
   const tiers = <(int, String)>[
     (2160, '4K'),
     (1440, '2K'),

@@ -82,7 +82,7 @@ class FileShare {
   /// FileProvider 能直接吐 `content://` 的目录。
   ///
   /// 两处：`cache/shared`（自己复制的临时副本）与默认下载目录
-  /// （`external-files-path` 的 `Nerelict/`）。用户的「下载位置」是 SAF URI，
+  /// （`external-files-path` 的 `Nerelict/`）。用户的“下载位置”是 SAF URI，
   /// 不在其中，会走复制分支。
   static Future<List<String>> declaredRoots() async {
     final roots = <String>[];
@@ -102,7 +102,7 @@ class FileShare {
       final ok = await _send(plan.sourcePath, plan.name);
       if (ok) return const FileShareResult(true, '已打开分享面板');
       // 声明目录算错（例如下载目录回退到 documents）时 FileProvider 会拒绝，
-      // 这时退回复制一次，别让「分享」点了没反应
+      // 这时退回复制一次，别让“分享”点了没反应
     }
     final copy = await _copyToShared(plan.sourcePath, plan.name);
     if (copy == null) {

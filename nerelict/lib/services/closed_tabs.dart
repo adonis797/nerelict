@@ -3,7 +3,7 @@
 /// 与 0.7.2 的标签落盘同一套风格：`shared_preferences` + JSON 字符串 + 版本化键名，
 /// 键不同名（`nerelict_closed_tabs_v1`），互不影响。
 ///
-/// 落盘失败只丢「重启后还能恢复」这个能力，**不影响本次会话内恢复**，
+/// 落盘失败只丢“重启后还能恢复”这个能力，**不影响本次会话内恢复**，
 /// 也不该让启动失败——读写都包在 try 里。
 library;
 
@@ -30,7 +30,7 @@ class ClosedTabStore {
   bool get isEmpty => _items.isEmpty;
   int get length => _items.length;
 
-  /// 是否已经从盘上读过（UI 偶尔需要知道「现在空」是不是真的空）。
+  /// 是否已经从盘上读过（UI 偶尔需要知道“现在空”是不是真的空）。
   bool get loaded => _loaded;
 
   /// 从盘上读一次。读不到 / 读到坏数据都当空表，不抛。
@@ -66,7 +66,7 @@ class ClosedTabStore {
     return removed;
   }
 
-  /// 清空（设置里「清除数据」或用户点「清空」）。
+  /// 清空（设置里“清除数据”或用户点“清空”）。
   Future<void> clear() async {
     _items = const <ClosedTab>[];
     try {

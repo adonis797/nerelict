@@ -2,8 +2,8 @@
 //
 // 下拉刷新是一段注入脚本，行为只能在真机上试；这里盯的是**结构约束**——
 // 它必须：只在页面顶部响应、松手才 post、给页面自己的滚动让路（passive）、
-// 并且重复注入只装一次。这几条一旦被改坏，真机上就是「滚到中段也会刷新」
-// 或者「下拉一次刷两遍」，靠肉眼很难复现。
+// 并且重复注入只装一次。这几条一旦被改坏，真机上就是“滚到中段也会刷新”
+// 或者“下拉一次刷两遍”，靠肉眼很难复现。
 import 'dart:io';
 
 import 'package:nerelict/services/pull_refresh_js.dart';
@@ -25,7 +25,7 @@ void main() {
   final js = kPullRefreshJs;
 
   stdout.writeln('=== 1. 只在页面顶部响应 ===');
-  check(js.contains('function atTop(from)'), '有「是否在顶部」判定（入参是触摸起点）');
+  check(js.contains('function atTop(from)'), '有“是否在顶部”判定（入参是触摸起点）');
   check(js.contains('document.scrollingElement') &&
       js.contains('scrollTop <= 0'),
       '判定读 scrollingElement / documentElement 的 scrollTop');

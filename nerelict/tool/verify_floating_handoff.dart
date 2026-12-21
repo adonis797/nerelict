@@ -4,7 +4,7 @@ import 'package:nerelict/services/floating_handoff.dart';
 
 /// 前后台播放交接的纯逻辑断言（`dart run tool/verify_floating_handoff.dart`）。
 ///
-/// 这条链路在真机上要看「黑窗几帧、断音几毫秒」，主机上能钉住的是决策本身：
+/// 这条链路在真机上要看“黑窗几帧、断音几毫秒”，主机上能钉住的是决策本身：
 /// 三态怎么解析、各档走哪几步、常量是多少、顺序有没有被改反。
 int _pass = 0;
 int _fail = 0;

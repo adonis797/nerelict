@@ -11,11 +11,11 @@ import '../services/tab_groups.dart';
 import '../services/tab_store.dart';
 import 'window_registry.dart';
 
-/// 多窗口的 provider 状态：只负责「状态变了通知 UI」，转换逻辑全在 [WindowRegistry]。
+/// 多窗口的 provider 状态：只负责“状态变了通知 UI”，转换逻辑全在 [WindowRegistry]。
 ///
 /// 窗口元数据刻意做得比 WebView 轻：退出多窗口页时 `WebViewController` 会被释放，
 /// 但窗口快照保留下来，下次进入页面按 `BrowserWindow.url` 恢复加载，
-/// 既不会留下后台常驻的 WebView，也不会出现「窗口还在、页面是空的」僵尸状态。
+/// 既不会留下后台常驻的 WebView，也不会出现“窗口还在、页面是空的”僵尸状态。
 class WindowsState extends ChangeNotifier {
   WindowsState({TabStore? store, ClosedTabStore? closedStore})
       : _store = store ?? TabStore(),
@@ -37,7 +37,7 @@ class WindowsState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// 把一个标签推进「最近关闭」。空白首页（没有地址）不入栈。
+  /// 把一个标签推进“最近关闭”。空白首页（没有地址）不入栈。
   Future<void> rememberClosed(BrowserWindow w) async {
     if (w.isHome || w.url == null || w.url!.isEmpty) return;
     await _closed.push(ClosedTab(
@@ -63,7 +63,7 @@ class WindowsState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// 上一次的活动标签：用来判断「切走了」。
+  /// 上一次的活动标签：用来判断“切走了”。
   ///
   /// 放在状态层而不是页面层：标签页可以反复进出，页面 State 会被重建，
   /// 挂在页面上的 `_lastActiveId` 每次都重置成当前值，切走事件就被吞掉了。
@@ -76,8 +76,8 @@ class WindowsState extends ChangeNotifier {
 
   /// 恢复是否已经跑完（成功 / 没有记录 / 失败都算跑完）。
   ///
-  /// UI 必须等这个为 true 再决定「要不要新建一个首页标签」，
-  /// 否则会在读盘完成前看到空列表，抢先生成一个，变成「恢复 + 新建」多一个。
+  /// UI 必须等这个为 true 再决定“要不要新建一个首页标签”，
+  /// 否则会在读盘完成前看到空列表，抢先生成一个，变成“恢复 + 新建”多一个。
   bool _restoreDone = false;
   bool get restoreDone => _restoreDone;
 
@@ -91,8 +91,8 @@ class WindowsState extends ChangeNotifier {
 
   /// 从盘上恢复标签（0.7.2）。
   ///
-  /// 恢复出来一律先按「前 5 个活、其余冻结」排一遍——冷启动不能一次建 20 个 WebView，
-  /// 也不预加载：活标签只是「有资格持有 WebView」，真正建是在用户点进去时。
+  /// 恢复出来一律先按“前 5 个活、其余冻结”排一遍——冷启动不能一次建 20 个 WebView，
+  /// 也不预加载：活标签只是“有资格持有 WebView”，真正建是在用户点进去时。
   Future<void> restore() async {
     try {
       final result = await _store.load();
@@ -264,11 +264,11 @@ class WindowsState extends ChangeNotifier {
   List<String> get liveIdsLeastRecentlyUsed =>
       _registry.liveIdsLeastRecentlyUsed;
 
-  /// 记一次「这个标签刚被用过」。0.7.1 的 LRU 冻结按它挑最久未用的标签。
+  /// 记一次“这个标签刚被用过”。0.7.1 的 LRU 冻结按它挑最久未用的标签。
   /// 打开与激活已经自动记过，UI 层一般不需要手动调。
   bool markUsed(String id) => _registry.markUsed(id);
 
-  /// 按「最久未用」排好的标签 id（最久未用的在前）。
+  /// 按“最久未用”排好的标签 id（最久未用的在前）。
   List<String> get leastRecentlyUsed => _registry.leastRecentlyUsed;
 
   /// 进度是纯运行时状态，不落盘（0.7.2）。

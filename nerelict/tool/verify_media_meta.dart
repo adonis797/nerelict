@@ -29,7 +29,7 @@ void main() {
       '宫格覆盖全部 ${LocalFileKind.values.length} 个类型');
   check(kGridKinds.toSet().length == kGridKinds.length, '宫格里没有重复类型');
   for (final kind in LocalFileKind.values) {
-    check(kGridKinds.contains(kind), '宫格包含「${kind.label}」');
+    check(kGridKinds.contains(kind), '宫格包含“${kind.label}”');
   }
   check(kGridKinds.first == LocalFileKind.video, '视频排在第一位');
 
@@ -37,7 +37,7 @@ void main() {
   check(kindOfName('a.mp4') == LocalFileKind.video, 'mp4 归视频');
   check(kindOfName('a.m3u8') == LocalFileKind.video, 'm3u8 归视频（可播放）');
   check(kindOfName('a.ts') == LocalFileKind.video, 'ts 归视频');
-  check(kindOfName('a.apk') == LocalFileKind.apk, 'apk 独立成「安装包」');
+  check(kindOfName('a.apk') == LocalFileKind.apk, 'apk 独立成“安装包”');
   check(kindOfName('a.XAPK') == LocalFileKind.apk, 'xapk 也归安装包（大小写无关）');
   check(kindOfName('a.epub') == LocalFileKind.ebook, 'epub 归电子书');
   check(kindOfName('a.azw3') == LocalFileKind.ebook, 'azw3 归电子书');
@@ -125,7 +125,7 @@ seg0.ts
   check(missing.attention, '缺分片要标出来');
 
   const unreadable = MediaMeta(isPlaylist: true, failed: true);
-  check(unreadable.segmentStatus == '清单不可读', '解析失败说「不可读」而不是「0 段」');
+  check(unreadable.segmentStatus == '清单不可读', '解析失败说“不可读”而不是“0 段”');
   check(unreadable.attention, '解析失败同样标出来');
 
   const remote = MediaMeta(isPlaylist: true, segments: 5, note: '远程分片');
@@ -149,7 +149,7 @@ seg0.ts
   final failedRound = MediaMeta.fromJson(unreadable.toJson());
   check(failedRound.failed, '失败标记往返一致');
   check(MediaMeta.fromJson(<String, dynamic>{}).duration == null,
-      '空 JSON 解析成「拿不到」，不是 0');
+      '空 JSON 解析成“拿不到”，不是 0');
 
   stdout.writeln();
   if (failures.isEmpty) {

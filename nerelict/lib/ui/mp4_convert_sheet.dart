@@ -5,10 +5,10 @@ import '../models/download_task.dart' show ConversionState;
 import '../state/app_state.dart';
 import 'app_theme.dart';
 
-/// 下载页的独立「MP4 转换」入口。
+/// 下载页的独立“MP4 转换”入口。
 ///
-/// 与设置里的「下载完成后自动转换」互不影响：这里可以对下载目录里
-/// 任何一个 TS 文件做转封装，支持多选与「转换后删除原 TS」。
+/// 与设置里的“下载完成后自动转换”互不影响：这里可以对下载目录里
+/// 任何一个 TS 文件做转封装，支持多选与“转换后删除原 TS”。
 Future<void> showMp4ConvertSheet(BuildContext context) {
   final state = context.read<AppState>();
   final p = paletteOf(context);

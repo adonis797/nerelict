@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/media_format_hint.dart';
 import 'header_policy.dart';
 
-/// 播放器内「收藏」的一条记录。
+/// 播放器内“收藏”的一条记录。
 class FavoriteItem {
   const FavoriteItem({
     required this.url,
@@ -24,7 +24,7 @@ class FavoriteItem {
   final String? referer;
 
   /// 收藏时该地址带的鉴权头。token 通常几小时就过期，过期后重播仍会失败，
-  /// 但没过期时能省掉一次「重新嗅探」，所以跟着收藏一起存。
+  /// 但没过期时能省掉一次“重新嗅探”，所以跟着收藏一起存。
   final Map<String, String> headers;
   final MediaFormatHint? formatHint;
 

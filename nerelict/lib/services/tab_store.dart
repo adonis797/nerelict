@@ -1,7 +1,7 @@
 /// 标签列表落盘（0.7.2）。
 ///
 /// 读写 `shared_preferences`；编解码与脏数据处理在 [TabCodec]（纯 Dart，可 `dart run` 验），
-/// 这里只负责「什么时候写、写到哪个键」。
+/// 这里只负责“什么时候写、写到哪个键”。
 library;
 
 import 'package:shared_preferences/shared_preferences.dart';

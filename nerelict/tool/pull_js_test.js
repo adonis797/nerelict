@@ -1,8 +1,8 @@
 // 下拉刷新脚本的行为验证（需要 Node，不进 Dart 回归链）。
 // 用法：node tool/pull_js_test.js
 //
-// 为什么要有它：「滚到中段会不会误刷」是纯行为问题，源码断言只能证明
-// `atTop` 里出现了 `parentElement`，证明不了「内层容器滚动时不触发」。
+// 为什么要有它：“滚到中段会不会误刷”是纯行为问题，源码断言只能证明
+// `atTop` 里出现了 `parentElement`，证明不了“内层容器滚动时不触发”。
 // 这里用极简 DOM 桩把脚本跑起来，直接喂 touchstart / touchmove / touchend。
 const fs = require('fs');
 const vm = require('vm');

@@ -1,4 +1,4 @@
-// 主机端验证脚本：不依赖 Flutter，直接跑「解析 → 分片下载 → AES 解密 → 合并」。
+// 主机端验证脚本：不依赖 Flutter，直接跑“解析 → 分片下载 → AES 解密 → 合并”。
 //
 //   dart run tool/verify_download.dart
 //

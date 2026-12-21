@@ -111,7 +111,7 @@ class HlsVariant {
   final String? audioGroup;
   final String? subtitleGroup;
 
-  /// 持久化「用户选过哪一档」的稳定标识。
+  /// 持久化“用户选过哪一档”的稳定标识。
   /// 带宽 + 分辨率足以区分同一份播放列表里的变体，而且比下标稳：
   /// 站点刷新列表后顺序可能变化，按下标复用会选错档。
   String get key => '$bandwidth@${resolution ?? '-'}';
@@ -196,7 +196,7 @@ class HlsMasterPlaylist {
   /// 下载时默认取哪一条独立音轨。
   ///
   /// 顺序是 `DEFAULT=YES` → 中文（zh / chi / cmn / 中文语种标记）→ 组内第一条。
-  /// 不取「声道最多」的那条：多声道的常是导演评论轨，把正片音轨换掉反而更糟。
+  /// 不取“声道最多”的那条：多声道的常是导演评论轨，把正片音轨换掉反而更糟。
   HlsRendition? preferredAudioFor(HlsVariant v) {
     final list = separateAudioFor(v);
     if (list.isEmpty) return null;
@@ -225,7 +225,7 @@ class HlsMasterPlaylist {
 
   /// 按持久化的 key 恢复用户上次的选择。
   ///
-  /// 精确命中优先；播放列表换了一套分辨率时退到「同高度里带宽最接近」，
+  /// 精确命中优先；播放列表换了一套分辨率时退到“同高度里带宽最接近”，
   /// 都对不上才回落到最高码率——保证续传不会因为站点改列表就直接失败。
   HlsVariant? pick(String? key) {
     if (variants.isEmpty) return null;
@@ -233,7 +233,7 @@ class HlsMasterPlaylist {
     for (final v in variants) {
       if (v.key == key) return v;
     }
-    // 播放列表换了一套分辨率时退到「同高度」那一档，比直接掉到最高档更接近
+    // 播放列表换了一套分辨率时退到“同高度”那一档，比直接掉到最高档更接近
     // 用户原本的意图（key 形如 `带宽@分辨率`，这里取 @ 之后的部分）
     final at = key.indexOf('@');
     final res = at < 0 ? '' : key.substring(at + 1);
@@ -445,7 +445,7 @@ HlsMediaPlaylist parseMediaPlaylist(String text, Uri base) {
       final rangeLength = pendingRangeLength;
       if (rangeLength != null && rangeLength > 0) {
         // 省略 @offset 时：同一个 URI 的上一个区间接着往后走，
-        // 换了 URI 则从 0 开始（规范就是按「同一资源的上一段」定义的）。
+        // 换了 URI 则从 0 开始（规范就是按“同一资源的上一段”定义的）。
         rangeOffset = pendingRangeOffset ??
             (lastRangeUri == uri && lastRangeEnd != null ? lastRangeEnd : 0);
         lastRangeEnd = rangeOffset + rangeLength;

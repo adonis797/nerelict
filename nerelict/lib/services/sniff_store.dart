@@ -9,11 +9,11 @@ import 'resource_aggregator.dart';
 ///
 /// 0.5.3 之前这些数据挂在 `AppState` 上——全局只有一份，多窗口里任一窗口换页
 /// 就会把别人的列表一起清掉。现在每个窗口一份 `SniffStore`（`BrowserSession` 持有），
-/// 主界面也用它，语义从「当前页面」变成「这个窗口的当前页面」。
+/// 主界面也用它，语义从“当前页面”变成“这个窗口的当前页面”。
 ///
 /// 纯 Dart：不 import Flutter，`tool/verify_browser_session.dart` 可以直接跑。
 /// 增删 / 去重 / 广告判定 / 阈值归因仍走 [ResourceAggregator] 与 [ClickSniffEvent] 的
-/// 纯函数，这里只做「这份状态属于谁」的收纳。
+/// 纯函数，这里只做“这份状态属于谁”的收纳。
 class SniffStore {
   SniffStore({this.label = ''});
 

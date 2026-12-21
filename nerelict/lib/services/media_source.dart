@@ -23,7 +23,7 @@ extension MediaKindX on MediaKind {
 
 /// media_source 层：URL 归一化、Referer/UA 注入、类型与能力探测。
 ///
-/// 这一层只描述「要播什么、带什么请求头」，不持有任何播放器对象，
+/// 这一层只描述“要播什么、带什么请求头”，不持有任何播放器对象，
 /// 因此嗅探 / 下载 / 播放三条链路可以共用同一份归一化结果。
 @immutable
 class MediaSource {

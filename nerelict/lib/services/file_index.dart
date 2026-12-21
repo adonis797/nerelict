@@ -5,9 +5,9 @@ import 'storage_scanner.dart';
 
 /// 全盘文件的常驻索引。
 ///
-/// 为什么要有它：全盘扫描是「一次几秒、几千到上万个 stat」的活，之前把结果
+/// 为什么要有它：全盘扫描是“一次几秒、几千到上万个 stat”的活，之前把结果
 /// 存在 `FilesTab` 的 State 里，页面一销毁（换标签、重建、返回）就重来一遍，
-/// 用户看到的就是「每次切回来都在转圈」。
+/// 用户看到的就是“每次切回来都在转圈”。
 ///
 /// 这里的取舍：
 /// - **结果常驻内存**，页面切换只是重新读一份已有列表，零 IO；
@@ -49,7 +49,7 @@ class FileIndex {
   int get errors => _errors;
   DateTime? get scannedAt => _scannedAt;
 
-  /// 每次「整轮扫描落地」加一。界面用它判断列表是否需要重排。
+  /// 每次“整轮扫描落地”加一。界面用它判断列表是否需要重排。
   int get revision => _revision;
 
   /// 有没有拿到过结果（哪怕是空列表）。首次扫描前为 false。
@@ -81,7 +81,7 @@ class FileIndex {
   ///
   /// [root] 通常是 `/storage/emulated/0`；[extraRoots] 传应用下载目录
   /// （它在 `Android/data/...` 下，全盘遍历会跳过，必须单独补扫）。
-  /// [force] 为 true 时忽略 TTL / dirty，用于菜单里的「重新扫描」。
+  /// [force] 为 true 时忽略 TTL / dirty，用于菜单里的“重新扫描”。
   Future<void> ensureFresh({
     required String root,
     List<String> extraRoots = const <String>[],
@@ -170,7 +170,7 @@ class FileIndex {
     _notify();
   }
 
-  /// 清空索引，下次访问必定重扫；用于「所有文件权限」状态变化。
+  /// 清空索引，下次访问必定重扫；用于“所有文件权限”状态变化。
   void reset() {
     _cancel = true;
     _files = const <LocalFile>[];

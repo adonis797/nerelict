@@ -3,8 +3,8 @@
 /// 单独放在纯 Dart 文件里：既给 local_media_scanner 复用，
 /// 也能在主机上用 `dart run` 直接跑断言（不依赖 Flutter 插件）。
 ///
-/// 分得比「视频 / 音频 / 图片 / 文档 / 压缩包」细一档，是为了让文件页的分类宫格
-/// 真能用：安装包和电子书在下载目录里都是成堆出现的，混进「其他」等于没分类。
+/// 分得比“视频 / 音频 / 图片 / 文档 / 压缩包”细一档，是为了让文件页的分类宫格
+/// 真能用：安装包和电子书在下载目录里都是成堆出现的，混进“其他”等于没分类。
 enum LocalFileKind {
   video,
   audio,
@@ -44,10 +44,10 @@ const List<LocalFileKind> kGridKinds = <LocalFileKind>[
   LocalFileKind.other,
 ];
 
-/// HLS / DASH 这类「清单文件」：它们不是媒体本身，元数据与播放方式都不一样。
+/// HLS / DASH 这类“清单文件”：它们不是媒体本身，元数据与播放方式都不一样。
 ///
 /// 单独标出来是必需的——`.m3u8` 若落进普通视频分支，会去读时长与分辨率，
-/// 结果全空，用户看到的是一行「—」。
+/// 结果全空，用户看到的是一行“—”。
 const Set<String> kPlaylistExts = <String>{'.m3u8', '.mpd'};
 
 bool isPlaylistName(String name) => kPlaylistExts.contains(extensionOf(name));
@@ -59,8 +59,8 @@ final RegExp _kNumericStem = RegExp(r'^\d{1,7}$');
 final RegExp _kSegmentStem =
     RegExp(r'^(seg|frag|chunk)[_-]?[0-9a-z]{1,}$', caseSensitive: false);
 
-/// 会被当成「分片」的扩展名。`.mp4` 也可能是普通视频，所以最终是否忽略
-/// 交给调用方按「同目录里成组出现」判断，单看名字不能一票否决。
+/// 会被当成“分片”的扩展名。`.mp4` 也可能是普通视频，所以最终是否忽略
+/// 交给调用方按“同目录里成组出现”判断，单看名字不能一票否决。
 const Set<String> kSegmentExts = <String>{
   '.ts',
   '.m4s',
@@ -99,7 +99,7 @@ bool looksLikePartFile(String name) {
   return false;
 }
 
-/// 任意层级都要跳过的「缓存类」目录名（小写比较）。
+/// 任意层级都要跳过的“缓存类”目录名（小写比较）。
 ///
 /// 全盘扫描最容易翻车的地方：应用缓存里有成千上万个缩略图/分片，会把
 /// 真正的用户文件挤出上限。系统媒体库（MediaStore）同样不索引这些目录，
@@ -231,15 +231,15 @@ const Map<String, LocalFileKind> kExtKinds = <String, LocalFileKind>{
   '.xapk': LocalFileKind.apk,
 };
 
-/// 按文件名判类型：无扩展名或未知扩展名一律算「其他」
+/// 按文件名判类型：无扩展名或未知扩展名一律算“其他”
 LocalFileKind kindOfName(String name) =>
     kExtKinds[extensionOf(name)] ?? LocalFileKind.other;
 
-/// 按「文件头魔数」嗅探真实类型，给无扩展名、错扩展名、以及扩展名映射表
+/// 按“文件头魔数”嗅探真实类型，给无扩展名、错扩展名、以及扩展名映射表
 /// 覆盖不到的文件兜底。只读前若干字节，不进解码循环。
 ///
 /// [header] 是文件开头的原始字节（扫描器负责读，这里只做纯判定，便于 `dart run`
-/// 直接断言）。返回 null 表示「嗅探不出来」，调用方应退回 [kindOfName] 的结论。
+/// 直接断言）。返回 null 表示“嗅探不出来”，调用方应退回 [kindOfName] 的结论。
 LocalFileKind? sniffKind(List<int> header) {
   bool has(List<int> sig, [int offset = 0]) {
     if (header.length < offset + sig.length) return false;
@@ -349,7 +349,7 @@ bool _eq(List<int> a, String s) {
 /// 磁盘上一个文件（任意类型）的轻量描述，只暴露元信息，不展示完整路径。
 ///
 /// 放在纯 Dart 的 `file_kinds.dart` 里（而非 `local_media_scanner.dart`），
-/// 是为了让「全盘递归扫描器」只依赖纯 Dart 层即可被 `dart run` 直接断言，
+/// 是为了让“全盘递归扫描器”只依赖纯 Dart 层即可被 `dart run` 直接断言，
 /// 不拖进 `path_provider` → Flutter 引擎的依赖链。
 class LocalFile {
   const LocalFile({
@@ -400,7 +400,7 @@ class LocalFile {
       '.mov' => 'MOV 视频',
       '.flv' => 'FLV 视频',
       '.avi' => 'AVI 视频',
-      // 清单文件不是媒体本身，单独给个名字，避免被当成「一个 12 KB 的视频」
+      // 清单文件不是媒体本身，单独给个名字，避免被当成“一个 12 KB 的视频”
       '.m3u8' => 'HLS 清单',
       '.mpd' => 'DASH 清单',
       '.mp3' => 'MP3 音频',

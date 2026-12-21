@@ -17,12 +17,12 @@ import io.flutter.plugin.common.MethodChannel
  * 下载完成通知。
  *
  * 为什么单开一个渠道：播放器的媒体通知（`nerelict_player_media`）常年常驻，
- * 也让用户能在系统设置里单独关掉「下载完成」这类打扰，而不必连播放控制一起关。
+ * 也让用户能在系统设置里单独关掉“下载完成”这类打扰，而不必连播放控制一起关。
  *
  * 三条约定：
  * - 一批完成 / 失败合成**一条**通知，只给数量，不逐条刷；
  * - 文案里不出现路径与地址：通知会出现在锁屏上，没必要把用户在存什么暴露出去；
- * - 点击通知把「落在下载页」的意图交给 Dart（`openDownloads`），
+ * - 点击通知把“落在下载页”的意图交给 Dart（`openDownloads`），
  *   页面层级由 Flutter 自己决定，原生不越权去起 Activity。
  */
 class DownloadNotifier(
@@ -36,7 +36,7 @@ class DownloadNotifier(
         /** 与播放器媒体通知（8801）分开，互不干扰。 */
         const val NOTIFICATION_ID = 8802
 
-        /** MainActivity 用它判断「这次启动是点通知进来的」。 */
+        /** MainActivity 用它判断“这次启动是点通知进来的”。 */
         const val EXTRA_OPEN_DOWNLOADS = "open_downloads"
 
         private const val REQ_NOTIFICATION = 2003

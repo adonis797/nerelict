@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 ///
 /// 为什么要它：下载器只带 Referer 和 User-Agent，而很多站点的分片需要登录态，
 /// 直接请求会 403；同一地址在 WebView 里却能播，因为浏览器自己带了 Cookie。
-/// 取到之后用同一身份下载，行为才和「能播放」对齐。
+/// 取到之后用同一身份下载，行为才和“能播放”对齐。
 ///
 /// 三条硬约束：
 /// - **只在内存里**：不落盘、不写进任务 JSON、不进日志，避免登录凭证留在磁盘；
@@ -26,7 +26,7 @@ class CookieStore {
 
   /// 取某个地址对应的 Cookie 串；没有、不支持或原生层缺失时返回 null。
   ///
-  /// 返回 null 表示「按匿名请求继续」，调用方不应把它当成错误。
+  /// 返回 null 表示“按匿名请求继续”，调用方不应把它当成错误。
   Future<String?> cookiesFor(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !uri.hasAuthority) return null;

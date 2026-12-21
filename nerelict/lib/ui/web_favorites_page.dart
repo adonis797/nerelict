@@ -9,7 +9,7 @@ import 'app_theme.dart';
 import 'widgets/app_menu.dart';
 import 'site_icon.dart';
 
-/// 独立的单页「全部网页收藏」。
+/// 独立的单页“全部网页收藏”。
 ///
 /// 支持：编辑标题/地址、自定义分类、把条目长按拖到分类标题上归类
 /// （拖到某条条目上则插到它前面，可跨分类）、加入首页快速访问。
@@ -122,7 +122,7 @@ class WebFavoritesPage extends StatelessWidget {
                   Text('还没有网页收藏',
                       style: TextStyle(fontSize: 13, color: p.textFaint)),
                   const SizedBox(height: 4),
-                  Text('在网页页点顶栏的书签图标收藏本页',
+                  Text('在网页页点顶栏的书签图标即可收藏本页',
                       style: TextStyle(fontSize: 11.5, color: p.textDisabled)),
                   const SizedBox(height: 14),
                   FilledButton.tonalIcon(
@@ -281,7 +281,7 @@ class _GroupSection extends StatelessWidget {
     required this.onOpen,
   });
 
-  /// 空字符串代表「未分类」
+  /// 空字符串代表“未分类”
   final String group;
   final List<WebFavorite> items;
   final WebFavoritesState state;
@@ -346,7 +346,7 @@ class _GroupSection extends StatelessWidget {
                     const Spacer(),
                     if (hot)
                       Text(
-                        '松手放入「$_label」',
+                        '松手放入“$_label”',
                         style: TextStyle(fontSize: 10.5, color: p.accent),
                       )
                     else if (group.isNotEmpty)

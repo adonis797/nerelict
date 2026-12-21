@@ -2,7 +2,7 @@
 ///
 /// 原始错误长这样（真机截图里就是这一条）：
 /// `PlatformException(VideoError, Video player had error zn: Source error, null, null)`
-/// —— 既不告诉用户是「要登录」「地址过期」还是「设备解不了这个编码」，
+/// —— 既不告诉用户是“要登录”“地址过期”还是“设备解不了这个编码”，
 /// 也不告诉他下一步该做什么。这里按已知错误码归类，输出人话 + 建议动作。
 library;
 
@@ -28,7 +28,7 @@ const List<(String, String, String)> _rules = <(String, String, String)>[
   ('404', '地址不存在（404）', '链接可能已过期，重新嗅探一次'),
   ('410', '地址已失效（410）', '重新嗅探一次'),
   ('UnrecognizedInputFormat', '容器格式无法识别', '可能不是标准 MP4/HLS'),
-  ('ParserException', '媒体索引损坏或格式不受支持', '可尝试重新嗅探或下载后转 MP4'),
+    ('ParserException', '媒体索引损坏或格式不受支持', '可以重新嗅探，或下载后转换为 MP4'),
   ('Decoder', '设备解码器不支持该编码', '常见于 HEVC / AV1，换设备或下载后转码'),
   ('decoder', '设备解码器不支持该编码', '常见于 HEVC / AV1，换设备或下载后转码'),
   ('codec', '设备缺少对应解码器', '常见于 HEVC / AV1'),
@@ -37,7 +37,7 @@ const List<(String, String, String)> _rules = <(String, String, String)>[
   ('Failed host lookup', '域名解析失败', '检查网络或代理'),
   ('Connection', '网络连接中断', '可重试'),
   ('Source error', '视频源打不开', '可能需要登录 / 防盗链、地址已过期，或格式不受支持'),
-  ('Invalid', '媒体数据无效', '可能只嗅探到分片的一部分，重新嗅探'),
+    ('Invalid', '媒体数据无效', '可能只嗅探到部分分片，请重新嗅探'),
 ];
 
 /// 去掉 `PlatformException(...)` 外壳与 `, null, null` 尾巴，便于展示与匹配。

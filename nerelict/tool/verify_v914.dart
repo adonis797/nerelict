@@ -58,7 +58,7 @@ void main() {
           report.candidateCount == 0 &&
           report.verdictFor(single).isMainVideo &&
           report.verdictFor(single).reason == '当前唯一视频候选',
-      '唯一的非广告视频项标「主要视频」（没有证据也不猜别的）');
+      '唯一的非广告视频项标“主要视频”（没有证据也不猜别的）');
 
   final a = media('https://cdn.example.com/a/index.m3u8');
   final b = media('https://cdn.example.com/b/index.m3u8');
@@ -73,12 +73,12 @@ void main() {
           report.regularCount == 2,
       '多个无证据候选不猜主要视频，计数为 0 主要 / 2 候选 / 1 广告');
   check(report.verdictFor(a).isCandidate && report.verdictFor(b).isCandidate,
-      '无证据候选都标「视频候选」');
+      '无证据候选都标“视频候选”');
   check(
       report.verdictFor(ad).isAd &&
           report.verdictFor(ad).label == '疑似广告' &&
           report.verdictFor(ad).reason.contains('路径段 /ads'),
-      '广告标「疑似广告」并带地址判定依据');
+      '广告标“疑似广告”并带地址判定依据');
 
   stdout.writeln('=== 2. 播放 / 点击证据与广告优先级 ===');
   final ev1 = media('https://cdn.example.com/e1/index.m3u8');
@@ -143,7 +143,7 @@ void main() {
       report.verdictFor(audio).isAuxiliary &&
           report.otherCount == 1 &&
           report.verdictFor(video).isMainVideo,
-      '音频归「其他」，不参与主要视频候选；唯一视频仍是主要视频');
+      '音频归“其他”，不参与主要视频候选；唯一视频仍是主要视频');
   report = buildSniffReport(<SniffedMedia>[audio]);
   check(report.mainCount == 0 && report.otherCount == 1, '只有音频时不误标主要视频');
 
@@ -256,7 +256,7 @@ void main() {
     final i = menu.indexOf("label: '$label'");
     final slice =
         i < 0 ? '' : menu.substring(i, (i + 240).clamp(0, menu.length));
-    check(i >= 0 && slice.contains('icon:'), '⋮「$label」前置图标');
+    check(i >= 0 && slice.contains('icon:'), '⋮“$label”前置图标');
   }
   check(
       !menu.contains("value: 'downloads'") &&
@@ -280,7 +280,7 @@ void main() {
           sheet.contains('_SniffScope.ads') &&
           sheet.contains('_matchesScope(verdict)') &&
           sheet.contains('_selectScope(_SniffScope.ads)'),
-      '筛选分「全部（非广告）/ 主要视频 / 疑似广告」三个范围');
+      '筛选分“全部（非广告）/ 主要视频 / 疑似广告”三个范围');
   check(
       sheet.contains('SafeArea(') &&
           sheet.contains('Wrap(') &&

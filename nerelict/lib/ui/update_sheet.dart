@@ -14,7 +14,7 @@ import 'app_theme.dart';
 /// 错误提示色：三套主题（深色 / 浅色 / 赛博）里都要读得出来，所以不走主题变量。
 const Color _kErrorColor = Color(0xFFE06C6C);
 
-/// 设置 → 关于里的「检查更新」一行。
+/// 设置 → 关于里的“检查更新”一行。
 ///
 /// 只在用户点的时候请求：GitHub 匿名 API 每小时 60 次，设置页被反复打开
 /// 很容易把额度耗光，所以进入页面不做任何后台轮询。
@@ -55,7 +55,7 @@ class _UpdateTileState extends State<UpdateTile> {
       case UpdateStatus.available:
         await _openSheet(feed, result);
       case UpdateStatus.upToDate:
-        // 命中节流时给一个「重新检查」，否则用户会以为按钮没反应
+        // 命中节流时给一个“重新检查”，否则用户会以为按钮没反应
         if (result.fromCache) {
           app.showToast(
             result.message,
@@ -147,7 +147,7 @@ class _UpdateTileState extends State<UpdateTile> {
 /// 更新详情：说明 + 体积 + 下载并安装。
 ///
 /// 下载中关掉弹层会取消下载（[CancelToken] 在 dispose 里触发），
-/// 不做后台静默下载——用户看不见的流量消耗比「懒得重下」更烦人。
+/// 不做后台静默下载——用户看不见的流量消耗比“懒得重下”更烦人。
 class _UpdateSheet extends StatefulWidget {
   const _UpdateSheet({
     required this.feed,
@@ -172,7 +172,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
   int _lastPct = -1;
   String? _error;
 
-  /// 已下好的安装包。授权「安装未知应用」后重试时直接复用它，
+  /// 已下好的安装包。授权“安装未知应用”后重试时直接复用它，
   /// 不再把 20 MB 重新拉一遍——用户被踢去授权页是正常流程。
   File? _ready;
 
@@ -439,7 +439,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
               if (asset != null) ...<Widget>[
                 const SizedBox(height: 8),
                 Text(
-                  '安装包不会自动校验签名：与旧版本签名不同时系统会拒绝覆盖安装。',
+          '应用不会校验安装包签名；如果签名与旧版本不一致，系统会拒绝覆盖安装。',
                   style: TextStyle(fontSize: 11, color: p.textFaint),
                 ),
               ],
@@ -450,7 +450,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
     );
   }
 
-  /// 正文超过 [limit] 个字符才给「展开全文」入口，短说明不占按钮位。
+  /// 正文超过 [limit] 个字符才给“展开全文”入口，短说明不占按钮位。
   bool _notesExceeds(List<NoteBlock> blocks, int limit) {
     final length = blocks.fold<int>(0, (sum, b) => sum + b.text.length);
     return length > limit;

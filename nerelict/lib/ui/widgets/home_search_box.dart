@@ -47,7 +47,7 @@ class _HomeSearchBoxState extends State<HomeSearchBox> {
   /// 当前候选。空表示不展开下拉（不占位）。
   List<UrlSuggestion> _suggestions = const <UrlSuggestion>[];
 
-  /// 下拉是否展开。与「有没有候选」分开：用户点空白处收起后，
+  /// 下拉是否展开。与“有没有候选”分开：用户点空白处收起后，
   /// 输入框内容没变也不该自己弹回来。
   bool _showSuggestions = false;
 
@@ -140,7 +140,7 @@ class _HomeSearchBoxState extends State<HomeSearchBox> {
     final engine = context.watch<SettingsState>().searchEngine;
 
     // 输入框 + 可能的联想下拉：两者在同一个定宽列里，
-    // 下拉浮在下面而不是插进首页的三段节奏（插进去会把「继续上次」推走）。
+    // 下拉浮在下面而不是插进首页的三段节奏（插进去会把“继续上次”推走）。
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),

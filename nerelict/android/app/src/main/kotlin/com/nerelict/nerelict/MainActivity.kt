@@ -126,7 +126,7 @@ class MainActivity : FlutterActivity() {
     /**
      * 下载完成通知：独立渠道与独立通道。
      *
-     * 与播放器的媒体通知分开，用户可以在系统设置里单独关掉「下载完成」
+     * 与播放器的媒体通知分开，用户可以在系统设置里单独关掉“下载完成”
      * 而不影响通知栏播放控制；点击通知的落点由 Dart 侧决定。
      */
     private fun configureNotifyChannel(flutterEngine: FlutterEngine) {
@@ -184,7 +184,7 @@ class MainActivity : FlutterActivity() {
     /**
      * 自定义 scheme 深链：微信 / QQ / 支付宝 / 运营商一键登录。
      *
-     * WebView 自己开不了这些地址，拦下来用户就只会看到「点登录没反应」，
+     * WebView 自己开不了这些地址，拦下来用户就只会看到“点登录没反应”，
      * 所以交给系统去起对应应用；没有可用应用时返回 false，由 Dart 侧给提示。
      */
     private fun configureExternalChannel(flutterEngine: FlutterEngine) {
@@ -263,7 +263,7 @@ class MainActivity : FlutterActivity() {
      *
      * 为什么需要：有些站点按 TLS / HTTP 栈识别客户端。同一个地址、同样只剩
      * `UA` + `Referer`，ExoPlayer 直连能过，而 Dart 的 `dart:io` 被拦（实测某站点
-     * HLS 关掉「边下边播缓存」能播、开启后走 Dart 代理就 403）。
+     * HLS 关掉“边下边播缓存”能播、开启后走 Dart 代理就 403）。
      * `HttpURLConnection` 与 ExoPlayer 用的是同一层 TLS 实现，因此下载改走这里。
      *
      * 只做最小转发：调用方给什么头就发什么头，不猜、不补。
@@ -546,7 +546,7 @@ class MainActivity : FlutterActivity() {
      *
      * 为什么需要：Cloudflare 的 `cf_clearance` 带 HttpOnly，`CookieManager.getCookie()`
      * 走的是 JS 可见的那份存储，读不到；而 `shouldInterceptRequest` 拿到的是**真实出站头**，
-     * 包含 HttpOnly。这里只抓「某个地址这一次请求的头」，抓完立即销毁 WebView，
+     * 包含 HttpOnly。这里只抓“某个地址这一次请求的头”，抓完立即销毁 WebView，
      * 不加载页面、不执行页面脚本、不保存任何 Cookie 值。
      */
     private fun configureWebProbeChannel(flutterEngine: FlutterEngine) {
@@ -642,8 +642,8 @@ class MainActivity : FlutterActivity() {
          * 发一次页面内 fetch。
          *
          * 主框架导航拿不到完整请求头（Cookie 常被略去），子资源请求才有；
-         * 另一点是**要允许重复发**：人机验证常常是「页面先显示挑战、几秒后
-         * 自动跳回」，只在 onPageFinished 那一刻发一次，正好撞在挑战页上。
+         * 另一点是**要允许重复发**：人机验证常常是“页面先显示挑战、几秒后
+         * 自动跳回”，只在 onPageFinished 那一刻发一次，正好撞在挑战页上。
          */
         fun startFetch(wv: WebView, round: Int) {
             fetchRounds = round
@@ -655,7 +655,7 @@ class MainActivity : FlutterActivity() {
                 if (prev.isNotEmpty() && prev != "pending") lastFetchResult = prev
             }
             // 带上响应体开头：被 Cloudflare 拦下时正文是挑战页，
-            // 只看状态码分不出「403 防盗链」和「403 人机验证」。
+            // 只看状态码分不出“403 防盗链”和“403 人机验证”。
             val js = "(function(){window.__nr='pending';" +
                 "fetch($quoted,{credentials:'include',cache:'no-store'})" +
                 ".then(function(r){return r.text().then(function(t){" +
@@ -757,7 +757,7 @@ class MainActivity : FlutterActivity() {
      * 本地媒体元数据：时长与分辨率。
      *
      * 只读元信息、不解码整段（`MediaMetadataRetriever` 内部按需解析头部），
-     * 失败一律回 null，由 Dart 侧标成「读不出元数据」而不是时长 0。
+     * 失败一律回 null，由 Dart 侧标成“读不出元数据”而不是时长 0。
      */
     private fun configureMediaChannel(flutterEngine: FlutterEngine) {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_CHANNEL)
@@ -1116,7 +1116,7 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * 「所有文件访问权限」是否已授予。
+     * “所有文件访问权限”是否已授予。
      *
      * Android 11+ 用 `Environment.isExternalStorageManager()` 判断；
      * 低版本没有这个限制，恒为 true。
@@ -1133,7 +1133,7 @@ class MainActivity : FlutterActivity() {
         }
 
     /**
-     * 跳到系统的「所有文件访问权限」开关。
+     * 跳到系统的“所有文件访问权限”开关。
      *
      * 先试应用自己的那一页，部分国产 ROM 没有实现，退回通用列表页；
      * 都打不开就返回 false，由 Dart 侧提示手动去找。

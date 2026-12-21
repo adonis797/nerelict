@@ -1,6 +1,6 @@
 /// 长按网页对象的消息解析（0.7.10，纯 Dart）。
 ///
-/// 只做「脏消息清洗 + 规则判定」，不碰 Widget：
+/// 只做“脏消息清洗 + 规则判定”，不碰 Widget：
 /// 菜单的展开留在 UI 层，分开才测得了（`tool/verify_long_press.dart`）。
 ///
 /// 解析刻意宽松，与 `ClickSniffEvent.parse` 同一套策略——页面里任何脚本都能往
@@ -12,10 +12,10 @@ import 'dart:convert';
 
 /// 长按命中的对象种类。
 enum LongPressKind {
-  /// `a[href]`：菜单给「新标签打开 / 复制链接 / 下载」。
+  /// `a[href]`：菜单给“新标签打开 / 复制链接 / 下载”。
   link,
 
-  /// `img`：菜单给「新标签打开图片 / 复制图片地址 / 下载」。
+  /// `img`：菜单给“新标签打开图片 / 复制图片地址 / 下载”。
   image,
 }
 
@@ -64,7 +64,7 @@ const int kLongPressTextMax = 80;
 /// - `url` 缺失或不是 http(s)。
 ///
 /// 非 http(s)（`javascript:`、`mailto:`、`data:` 等）一律丢弃：
-/// 「新标签打开」对它们没有意义，「下载」更是无从谈起。
+/// “新标签打开”对它们没有意义，“下载”更是无从谈起。
 LongPressEvent? parseLongPress(String raw) {
   Object? decoded;
   try {
@@ -100,7 +100,7 @@ LongPressEvent? parseLongPress(String raw) {
 /// JS 侧该不该对某个标签名接管 `contextmenu`。
 ///
 /// 第 0 步探针的结论：长按**文字**时系统菜单（复制 / 全选 / 网页搜索）与选择手柄
-/// 都依赖 `contextmenu` 的默认行为——一刀切地 `preventDefault` 会把「长按选中文字」
+/// 都依赖 `contextmenu` 的默认行为——一刀切地 `preventDefault` 会把“长按选中文字”
 /// 这个 WebView 自带能力弄坏。所以这里只认 `a` 与 `img`，其余一律放行。
 bool shouldHandleLongPress(String tagName) {
   final t = tagName.trim().toLowerCase();

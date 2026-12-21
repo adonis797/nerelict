@@ -17,7 +17,7 @@ Future<Directory> appDownloadDir() async {
 /// 一次目录扫描的结果。
 ///
 /// [complete] 为 false 表示枚举或读取过程中出错，[files] 只是部分结果；
-/// 调用方不应拿它覆盖上一次的完整列表，否则文件会在界面上「凭空消失」。
+/// 调用方不应拿它覆盖上一次的完整列表，否则文件会在界面上“凭空消失”。
 class LocalFileScanResult {
   const LocalFileScanResult({
     required this.files,
@@ -39,15 +39,15 @@ class LocalFileScanResult {
 /// [LocalFileScanResult.complete] = false，让上层决定保留旧列表。
 Future<LocalFileScanResult> scanLocalFilesDetailed() async {
   final dir = await appDownloadDir();
-  // 下载目录只列文件：它是「产物目录」，有自己的分类宫格，不需要再进子目录
+  // 下载目录只列文件：它是“产物目录”，有自己的分类宫格，不需要再进子目录
   return scanDirectory(dir.path, includeDirs: false);
 }
 
-/// 扫描任意目录（一层）。给「浏览内部存储」用。
+/// 扫描任意目录（一层）。给“浏览内部存储”用。
 ///
 /// 与下载目录扫描共用同一套规则：跳过隐藏项与 `.part` / `.tmp` 半成品，
 /// 空文件跳过（多半是下载失败留下的），目录按 [includeDirs] 决定要不要列。
-/// 排序统一「目录在前、其余按修改时间倒序」，和系统文件管理器一致。
+/// 排序统一“目录在前、其余按修改时间倒序”，和系统文件管理器一致。
 Future<LocalFileScanResult> scanDirectory(
   String path, {
   bool includeDirs = true,

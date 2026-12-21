@@ -5,7 +5,7 @@ import 'click_sniff.dart';
 /// 这些判断要在 `dart run` 下能验（`tool/verify_browser_session.dart`），
 /// 所以单独放在这里：不 import Flutter、不认识 `WebViewController`。
 ///
-/// 开新窗口「复用 / 满额」的规则不在这里：它由 `WindowRegistry.open` 实现
+/// 开新窗口“复用 / 满额”的规则不在这里：它由 `WindowRegistry.open` 实现
 /// （同一份逻辑被多窗口页与主界面共用），测试直接打那个入口，避免再写一份
 /// 只被测试调用的策略函数。
 
@@ -36,8 +36,8 @@ ClickRoute routeClickMessage(String raw) {
 
 /// 点下去应当交给下载任务、而不是留在 WebView 里渲染的附件扩展名。
 ///
-/// 只覆盖「地址自带扩展名」的直链：`download.php?id=123` 这类动态附件拿不到
-/// 后缀，而 `webview_flutter` 不提供 `onDownloadStart`，见规格的「明确不做」。
+/// 只覆盖“地址自带扩展名”的直链：`download.php?id=123` 这类动态附件拿不到
+/// 后缀，而 `webview_flutter` 不提供 `onDownloadStart`，见规格的“明确不做”。
 const Set<String> kAttachmentExtensions = <String>{
   'zip',
   'rar',
@@ -66,7 +66,7 @@ bool isAttachmentUrl(String url) {
 
 /// 附件落盘用的文件名：优先用页面给的链接文字，补回地址里的扩展名。
 ///
-/// 链接文字常常是「点击下载」「附件1」，直接用会得到一堆同名文件，
+/// 链接文字常常是“点击下载”“附件1”，直接用会得到一堆同名文件，
 /// 所以只把它当基名，扩展名仍取地址里的那一段。
 String attachmentFileName(String url, {String title = ''}) {
   final uri = Uri.tryParse(url);

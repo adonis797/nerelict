@@ -205,7 +205,7 @@ class PlayerPlatform(
             abandonFocus()
             mediaSession?.isActive = false
             // 后台保活还开着时不能撤掉通知：那是前台服务的通知，
-            // 撤了服务就变成「前台服务却没有通知」的非法状态。
+            // 撤了服务就变成“前台服务却没有通知”的非法状态。
             if (!keepAlive) notificationManager.cancel(NOTIFICATION_ID)
             unregisterReceiver()
             return
@@ -230,7 +230,7 @@ class PlayerPlatform(
             )
             session.setCallback(object : MediaSession.Callback() {
                 // 悬浮窗在播时控制权在它手上：Flutter 侧已经暂停，
-                // 这时候把 play 转给 Dart 只会得到一个「看起来在播、其实没声音」的会话。
+                // 这时候把 play 转给 Dart 只会得到一个“看起来在播、其实没声音”的会话。
                 override fun onPlay() = route("play")
                 override fun onPause() = route("pause")
                 override fun onFastForward() = route("forward")
@@ -281,7 +281,7 @@ class PlayerPlatform(
     /**
      * 悬浮窗自己的事件（关窗 / 播放失败）。
      *
-     * 不走 `mediaAction`：那条链只在用户开着「媒体通知控制」时才在 Dart 侧挂回调，
+     * 不走 `mediaAction`：那条链只在用户开着“媒体通知控制”时才在 Dart 侧挂回调，
      * 悬浮窗的行为不该被这个设置影响。
      */
     private fun emitFloating(method: String) {
@@ -297,7 +297,7 @@ class PlayerPlatform(
      * 媒体按键的去向：悬浮窗在播就直接控它，否则转给 Flutter 播放器。
      *
      * 通知栏 / 锁屏 / 蓝牙耳机都从这条链进来，两条链同时活着的话，
-     * 必然有一边点了没反应——所以必须按「谁在播」分流。
+     * 必然有一边点了没反应——所以必须按“谁在播”分流。
      */
     private fun route(action: String, positionMs: Long = lastPositionMs) {
         val fp = floating
@@ -334,7 +334,7 @@ class PlayerPlatform(
     }
 
     /**
-     * 跳系统设置页开「显示在其他应用上层」。
+     * 跳系统设置页开“显示在其他应用上层”。
      *
      * 这个权限只能由用户在系统设置里开，应用内弹窗代替不了；返回值是**当前**是否
      * 已授权，调用方要按 false 处理并等用户回来再复查一次。
@@ -411,7 +411,7 @@ class PlayerPlatform(
                 }
             },
             onFailed = {
-                // 悬浮窗播不了：交回 Flutter 侧按「本机先起、再收窗」收尾
+                // 悬浮窗播不了：交回 Flutter 侧按“本机先起、再收窗”收尾
                 emitFloating("floatingFailed")
             },
         ).also { floating = it }
@@ -477,7 +477,7 @@ class PlayerPlatform(
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, lastDurationMs)
                 .build()
         )
-        // 会话已经关掉就别再发通知：关闭播放器的顺序是「关会话 → 清会话状态」，
+        // 会话已经关掉就别再发通知：关闭播放器的顺序是“关会话 → 清会话状态”，
         // 这里若再 notify 一次，通知栏会留下一条点了没反应、也滑不掉的残影。
         if (!sessionEnabled || !notify) return
         try {

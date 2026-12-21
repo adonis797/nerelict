@@ -16,7 +16,7 @@ import 'sniff_store.dart';
 import 'takeover_arbiter.dart';
 import 'video_float_js.dart';
 
-/// 一个浏览器窗口的「能力包」：controller + 嗅探状态 + 四个 JS 通道 + 注入。
+/// 一个浏览器窗口的“能力包”：controller + 嗅探状态 + 四个 JS 通道 + 注入。
 ///
 /// 每个会话独占一份 [TakeoverArbiter]、页面代次、请求元数据与消费标记；
 /// 宿主只转发生命周期事件并执行仲裁器交出的效果，不自行保存候选。
@@ -345,7 +345,7 @@ class BrowserSession {
         return;
       case ClickEventType.longpress:
         // 解析放在纯 Dart 的 long_press.dart：脏消息在这里就被丢掉，
-        // 不会进嗅探状态机（也就不会污染「本页资源」或弹出空菜单）
+        // 不会进嗅探状态机（也就不会污染“本页资源”或弹出空菜单）
         final press = parseLongPress(raw);
         if (press != null) handlers.onLongPress?.call(press);
         return;
@@ -747,7 +747,7 @@ class BrowserSession {
       // 0.8.7：下拉刷新（幂等注入，重复加载只补一次扫描）
       kPullRefreshJs,
       if (clickCapture) kClickSniffJs,
-      // 0.7.10：设置里关掉「长按菜单」时**不注入**，长按回到原生行为
+      // 0.7.10：设置里关掉“长按菜单”时**不注入**，长按回到原生行为
       if (longPress) kLongPressJs,
     ].map((s) => 'try{\n$s\n}catch(e){}\n').join();
     try {
