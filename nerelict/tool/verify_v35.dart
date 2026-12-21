@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.14+74'), 'pubspec 基础版本为 0.9.14 / code 74');
+  check(pubspec.contains('version: 0.9.15+75'), 'pubspec 基础版本为 0.9.15 / code 75');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.14'"), '设置页版本为 0.9.14');
+  check(settingsFile.contains("appVersion = '0.9.15'"), '设置页版本为 0.9.15');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 73;
+  const int publishedVersionCode = 74;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.14', '当前展示版本为 0.9.14');
+  check(semver == '0.9.15', '当前展示版本为 0.9.15');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -2037,19 +2037,21 @@ void main() {
 
   // 下载入口与进行中圆点
   check(
-      windowsUi.contains("tooltip: '下载任务'") &&
+      windowsUi.contains("unfinished > 0 ? '下载任务 · \$unfinished 个未完成' : '下载任务'") &&
           windowsUi.contains('onPressed: _openDownloadTasks') &&
           windowsUi.contains('DownloadTasksPage'),
       '顶栏有「下载任务」图标并跳到下载页（0.9.14 从 ⋮ 移出）');
-  // 0.8.0：圆点从底栏的窗口按钮挪到右上角标签数按钮上，能力不丢
+  // 0.9.15：下载状态改挂顶栏下载图标，不再让标签数按钮兼任
   check(
-      windowsUi.contains('bool get _hasActiveDownload') &&
-          windowsUi.contains('hasActiveDownload: _hasActiveDownload'),
-      '下载圆点挪到标签数按钮上');
+      windowsUi.contains('unfinishedTaskCount') &&
+          windowsUi.contains("unfinished > 9 ? '9+' : '\$unfinished'") &&
+          !windowsUi.contains('_hasActiveDownload') &&
+          !windowsUi.contains('hasActiveDownload:'),
+      '未结束下载数量显在顶栏下载图标上，标签数按钮不再挂下载圆点');
   check(
       read('lib/ui/widgets/tab_count_button.dart')
           .contains('hasActiveDownload'),
-      '标签数按钮接了下载圆点');
+      '标签数组件保留可选下载圆点参数（本版不再传入）');
   check(downloadPage061.contains('class DownloadTasksPage'),
       '下载页仍是任务队列的唯一实现（多窗口只是多一个入口）');
 
@@ -2861,7 +2863,7 @@ void main() {
   // 网页形态 ⋮
   check(
       tabs080.contains("value: 'history'") &&
-          tabs080.contains("tooltip: '下载任务'"),
+          tabs080.contains('unfinishedTaskCount'),
       '⋮ 里有历史记录，下载任务在顶栏图标（0.9.14）');
   check(tabs080.contains("value: 'close'"), '⋮ 里有关闭当前标签');
   check(!tabs080.contains("value: 'windows'"), '⋮ 里没有与标签数重复的「标签页」');
@@ -4107,7 +4109,7 @@ void main() {
           addr914.contains('_buildTopActions(p, active)'),
       '首页顶栏与网页地址栏共用收藏 / 下载图标行');
   check(
-      actions914.contains("tooltip: '下载任务'") &&
+      actions914.contains("unfinished > 0 ? '下载任务 · \$unfinished 个未完成' : '下载任务'") &&
           actions914.contains('onPressed: _openDownloadTasks') &&
           actions914.contains('onPressed: hasPage ? _toggleFavorite : null') &&
           actions914.contains('Icons.bookmark') &&
@@ -4166,7 +4168,7 @@ void main() {
           sheet914.contains('全部下载') &&
           sheet914.contains('播放全部') &&
           sheet914.contains("m.isPlayable ? '播放' : '边下边播'") &&
-          sheet914.contains('showFullMediaUrl(context, p, m, verdict: verdict)'),
+          sheet914.contains('showSniffMediaActions('),
       '面板安全区 / 可换行批量按钮 / 上下两段条目，窄屏不再被操作挤住');
   check(projectFile('tool/verify_v914.dart').existsSync(),
       '提供纯 Dart 的 0.9.14 行为回归脚本');
@@ -4178,6 +4180,103 @@ void main() {
   check(
       projectFile('docs/SPECS/v0.9.14-top-actions-sniff-labels.md').existsSync(),
       '0.9.14 规格文件存在');
+
+  stdout.writeln('=== 76. 0.9.15 界面与交互打磨 ===');
+  final tabs915 = read('lib/ui/browser_windows_page.dart');
+  final addr915 = bodyOf(tabs915, 'Widget _buildAddressBar(', 8000);
+  final actions915 = bodyOf(tabs915, 'Widget _buildTopActions(', 3200);
+  final sheet915 = read('lib/ui/sniff_sheet.dart');
+  final win915 = read('lib/models/browser_window.dart');
+  final app915 = read('lib/state/app_state.dart');
+  final home915 = read('lib/ui/browser_home_view.dart');
+  final fav915 = read('lib/ui/web_favorites_page.dart');
+  final readme915 = read('README.md');
+
+  check(
+      win915.contains('String compactAddressLabel(String raw)') &&
+          win915.contains('uri.hasPort ?') &&
+          win915.contains("'[\$host]'"),
+      '地址栏紧凑标签只保留 host[:port]（IPv6 补方括号）');
+  check(
+      tabs915.contains('bool _editingAddress = false') &&
+          tabs915.contains('void _beginAddressEdit()') &&
+          tabs915.contains(
+              'setState(() => _editingAddress = _urlFocus.hasFocus)') &&
+          tabs915.contains('WidgetsBinding.instance.addPostFrameCallback'),
+      '地址栏先切输入态再下一帧 requestFocus，失焦回紧凑态');
+  check(
+      addr915.contains("compactAddressLabel(active?.url ?? '')") &&
+          addr915.contains('if (!editing) _buildTopActions(p, active)') &&
+          addr915.contains('if (!editing)') &&
+          addr915.contains('TabCountButton(') &&
+          addr915.contains('_buildMoreMenu(p, active)'),
+      '未聚焦显示 host；聚焦时隐藏收藏 / 下载 / 标签数图标');
+  check(
+      app915.contains('int get unfinishedTaskCount =>') &&
+          app915.contains(
+              'bool get hasUnfinishedTasks => unfinishedTaskCount > 0') &&
+          actions915.contains('unfinishedTaskCount') &&
+          actions915.contains("unfinished > 9 ? '9+' : '\$unfinished'") &&
+          !tabs915.contains('_hasActiveDownload') &&
+          !tabs915.contains('hasActiveDownload:'),
+      '未结束任务数量徽标挂顶栏下载图标，标签数按钮不再挂下载圆点');
+  check(
+      home915.contains('顶栏书签图标可收藏本页') &&
+          !home915.contains('三点菜单里可以「收藏本页」') &&
+          fav915.contains('顶栏的书签图标收藏本页') &&
+          !fav915.contains('地址栏右上角「⋮」→ 收藏本页'),
+      '两处收藏引导从旧入口改指顶栏书签图标');
+  check(
+      sheet915.contains('if (all.isNotEmpty)') &&
+          sheet915.contains('_toolbar(') &&
+          sheet915.contains('_emptyState(p)'),
+      '空嗅探隐藏搜索与「全部 0」筛选，只留空态引导');
+  check(
+      sheet915.contains('showDragHandle: true') &&
+          sheet915.contains('heightFactor: expanded ? 0.95 : 0.82') &&
+          sheet915.contains("widget.expanded ? '恢复默认高度' : '展开到全屏'") &&
+          sheet915.contains('onToggleExpanded'),
+      '嗅探面板有系统拖动把手与 82% / 95% 全屏切换');
+  check(
+      sheet915.contains('bool _hintsExpanded = false') &&
+          sheet915.contains("'跨域播放器 \${hints.length} 个'") &&
+          sheet915.contains('if (_hintsExpanded)') &&
+          sheet915.contains('hints.take(3)'),
+      '跨域播放器提示折叠成一行，展开最多 3 个候选');
+  check(
+      sheet915.contains('enum SniffMediaAction') &&
+          sheet915.contains('Future<SniffMediaAction?> showSniffMediaActions(') &&
+          sheet915.contains('Clipboard.setData(') &&
+          sheet915.contains("label: const Text('复制地址')") &&
+          !sheet915.contains('void showFullMediaUrl('),
+      '点嗅探条目弹底部操作面板：播放 / 下载 / 复制地址 / 判定依据');
+  check(
+      sheet915.contains('final Set<String> _selected = <String>{};') &&
+          sheet915.contains('onLongPress: () => _toggleSelection(m.id)') &&
+          sheet915.contains("'已选 \${items.length} 项'") &&
+          sheet915.contains("label: const Text('复制所选')") &&
+          sheet915.contains("label: const Text('下载所选')") &&
+          sheet915.contains("tooltip: '退出多选'"),
+      '长按多选底栏：计数 / 复制所选 / 下载所选 / 退出多选');
+  check(
+      sheet915.contains('_selected.clear();') &&
+          bodyOf(sheet915, 'void _selectScope(', 420)
+              .contains('_selected.clear()') &&
+          bodyOf(sheet915, 'void _resetFilters(', 420)
+              .contains('_selected.clear()'),
+      '切换范围 / 重置筛选时退出多选');
+  check(projectFile('tool/verify_v915.dart').existsSync(),
+      '提供 0.9.15 纯 Dart 行为回归脚本');
+  check(projectFile('test/sniff_actions_test.dart').existsSync(),
+      '提供空态 / 操作面板 / 多选 / 跨域提示组件测试');
+  check(
+      readme915.contains('v0.9.15') &&
+          readme915.contains('地址栏紧凑显示') &&
+          readme915.contains('复制所选 / 下载所选'),
+      'README 版本历史与功能说明同步 0.9.15');
+  check(
+      projectFile('docs/SPECS/v0.9.15-ui-interaction-polish.md').existsSync(),
+      '0.9.15 规格文件存在');
 
   stdout.writeln();
   if (failures.isEmpty) {

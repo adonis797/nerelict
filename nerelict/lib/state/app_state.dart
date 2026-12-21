@@ -714,8 +714,10 @@ class AppState extends ChangeNotifier {
   /// 这点拷贝会变成每秒上百次的临时分配。要读数量就直说，别为了一个长度拷整张表。
   int get sniffedCount => _mainStore.count;
   int get taskCount => _tasks.length;
-  bool get hasUnfinishedTasks =>
-      _tasks.any((t) => !t.status.isFinished);
+  /// 未结束任务数（排队 / 解析 / 下载 / 合并 / 暂停），供顶栏下载图标徽标用。
+  int get unfinishedTaskCount =>
+      _tasks.where((t) => !t.status.isFinished).length;
+  bool get hasUnfinishedTasks => unfinishedTaskCount > 0;
 
   SniffedMedia? get latest => _mainStore.latest;
   String? get selectedUrl => _mainStore.selectedUrl;

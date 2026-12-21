@@ -238,7 +238,7 @@ void main() {
           addressBar.contains('_buildTopActions(p, active)'),
       '首页顶栏与网页地址栏共用一排收藏 / 下载图标');
   check(
-      actions.contains("tooltip: '下载任务'") &&
+      actions.contains("unfinished > 0 ? '下载任务 · \$unfinished 个未完成' : '下载任务'") &&
           actions.contains('onPressed: _openDownloadTasks') &&
           actions.contains('_toggleFavorite') &&
           actions.contains('Icons.bookmark') &&
@@ -289,9 +289,10 @@ void main() {
           sheet.contains("Text(m.isPlayable ? '播放' : '边下边播')"),
       '窄屏布局：SafeArea、批量按钮可换行、单条操作用文字按钮');
   check(
-      sheet.contains('showFullMediaUrl(context, p, m, verdict: verdict)') &&
+      sheet.contains('showSniffMediaActions(') &&
+          sheet.contains('enum SniffMediaAction') &&
           sheet.contains('m.isPlayable || m.needsSegmentDownload'),
-      '条目的播放 / 下载能力保持不变，点条目带分类进详情');
+      '条目的播放 / 下载能力保持不变，点条目带分类进操作面板');
   check(
       read('lib/models/sniffed_media.dart')
               .contains('bool get activePlayback => _activePlayback;') &&
@@ -300,10 +301,10 @@ void main() {
       '模型与 SniffStore 的播放证据链路已接通');
 
   stdout.writeln('=== 5. 版本与文档 ===');
-  check(read('pubspec.yaml').contains('version: 0.9.14+74'),
-      'pubspec 版本为 0.9.14+74（跳过中间版本号）');
-  check(read('lib/ui/settings_tab.dart').contains("appVersion = '0.9.14'"),
-      '设置页版本为 0.9.14');
+  check(read('pubspec.yaml').contains('version: 0.9.15+75'),
+      'pubspec 版本为 0.9.15+75（跳过中间版本号）');
+  check(read('lib/ui/settings_tab.dart').contains("appVersion = '0.9.15'"),
+      '设置页版本为 0.9.15');
   final readme = read('README.md');
   check(
       readme.contains('v0.9.14') &&

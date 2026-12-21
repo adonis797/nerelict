@@ -122,7 +122,7 @@ class WebFavoritesPage extends StatelessWidget {
                   Text('还没有网页收藏',
                       style: TextStyle(fontSize: 13, color: p.textFaint)),
                   const SizedBox(height: 4),
-                  Text('在网页页点地址栏右上角「⋮」→ 收藏本页',
+                  Text('在网页页点顶栏的书签图标收藏本页',
                       style: TextStyle(fontSize: 11.5, color: p.textDisabled)),
                   const SizedBox(height: 14),
                   FilledButton.tonalIcon(

@@ -126,6 +126,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   final TextEditingController _urlCtrl = TextEditingController();
   final FocusNode _urlFocus = FocusNode();
   String? _syncedUrl;
+  bool _editingAddress = false;
   bool _disposed = false;
   bool _initialOpened = false;
 
@@ -534,7 +535,20 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
             TextSelection(baseOffset: 0, extentOffset: text.length);
       }
     }
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // 0.9.15：失焦就回到紧凑域名态；聚焦（含点域名后下一帧的回调）才显示完整 URL。
+    setState(() => _editingAddress = _urlFocus.hasFocus);
+  }
+
+  /// 点紧凑地址栏后先切到输入态，等下一帧 TextField 挂上 FocusNode 再请求焦点。
+  ///
+  /// 直接对尚未挂载的 FocusNode 调 requestFocus 不可靠（0.9.15 踩坑）。
+  void _beginAddressEdit() {
+    if (_editingAddress) return;
+    setState(() => _editingAddress = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _urlFocus.requestFocus();
+    });
   }
 
   void _toast(String message) {
@@ -1118,7 +1132,6 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
           TabCountButton(
             count: state.count,
             max: maxTabs,
-            hasActiveDownload: _hasActiveDownload,
             onTap: _openGrid,
           ),
           _buildMoreMenu(p, active),
@@ -1132,6 +1145,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     final hasPage =
         active != null && !active.isHome && (active.url?.isNotEmpty ?? false);
     final isFavorite = hasPage && _isFavorite(active);
+    final unfinished =
+        context.select<AppState, int>((s) => s.unfinishedTaskCount);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -1150,12 +1165,42 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
           ),
         ),
         IconButton(
-          tooltip: '下载任务',
+          tooltip: unfinished > 0 ? '下载任务 · $unfinished 个未完成' : '下载任务',
           onPressed: _openDownloadTasks,
           visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints.tightFor(width: 36, height: 36),
-          icon: Icon(Icons.download_outlined, size: 20, color: p.textSub),
+          icon: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              Icon(Icons.download_outlined, size: 20, color: p.textSub),
+              if (unfinished > 0)
+                Positioned(
+                  right: -6,
+                  top: -6,
+                  child: Container(
+                    constraints:
+                        const BoxConstraints(minWidth: 15, minHeight: 15),
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: p.accent,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: p.bg, width: 1.2),
+                    ),
+                    child: Text(
+                      unfinished > 9 ? '9+' : '$unfinished',
+                      style: TextStyle(
+                        fontSize: 8.5,
+                        height: 1.1,
+                        fontWeight: FontWeight.w700,
+                        color: p.onAccent,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     );
@@ -1240,7 +1285,10 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 浏览器可回，点了没反应），不是「回首页」——后者是标签自己的动作
   /// （`goHome`），任何形态下都有意义，不该只能靠错误卡片里的「回到首页」。
   /// 0.9.14：移除地址栏右侧的嗅探角标，嗅探统一走 ⋮ 菜单。
+  /// 0.9.15：未聚焦只显示 host[:port]；聚焦时展开完整 URL，并临时收起右侧三个图标。
   Widget _buildAddressBar(AppPalette p, BrowserWindow? active) {
+    final editing = _urlFocus.hasFocus || (_editingAddress && active != null);
+    final host = compactAddressLabel(active?.url ?? '');
     return Container(
       color: p.navBg,
       padding: const EdgeInsets.fromLTRB(2, 6, 2, 6),
@@ -1280,51 +1328,66 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
                   ),
                   const SizedBox(width: 7),
                   Expanded(
-                    child: TextField(
-                      controller: _urlCtrl,
-                      focusNode: _urlFocus,
-                      enabled: active != null,
-                      textInputAction: TextInputAction.go,
-                      keyboardType: TextInputType.url,
-                      autocorrect: false,
-                      style: TextStyle(fontSize: 13, color: p.text),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        isCollapsed: true,
-                        border: InputBorder.none,
-                        hintText: '搜索或输入网址',
-                        hintStyle: TextStyle(color: p.textFaint, fontSize: 13),
-                      ),
-                      onSubmitted: _loadInActive,
+                    child: editing
+                        ? TextField(
+                            controller: _urlCtrl,
+                            focusNode: _urlFocus,
+                            enabled: active != null,
+                            textInputAction: TextInputAction.go,
+                            keyboardType: TextInputType.url,
+                            autocorrect: false,
+                            style: TextStyle(fontSize: 13, color: p.text),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              isCollapsed: true,
+                              border: InputBorder.none,
+                              hintText: '搜索或输入网址',
+                              hintStyle:
+                                  TextStyle(color: p.textFaint, fontSize: 13),
+                            ),
+                            onSubmitted: _loadInActive,
+                          )
+                        : InkWell(
+                            onTap: active == null ? null : _beginAddressEdit,
+                            child: Text(
+                              host.isEmpty ? '搜索或输入网址' : host,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: host.isEmpty ? p.textFaint : p.text,
+                              ),
+                            ),
+                          ),
+                  ),
+                  if (editing)
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _urlCtrl,
+                      builder: (context, value, _) {
+                        if (value.text.isEmpty) return const SizedBox.shrink();
+                        return InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => setState(_urlCtrl.clear),
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Icon(Icons.cancel,
+                                size: 15, color: p.textDisabled),
+                          ),
+                        );
+                      },
                     ),
-                  ),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _urlCtrl,
-                    builder: (context, value, _) {
-                      if (value.text.isEmpty) return const SizedBox.shrink();
-                      return InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () => setState(_urlCtrl.clear),
-                        child: Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Icon(Icons.cancel,
-                              size: 15, color: p.textDisabled),
-                        ),
-                      );
-                    },
-                  ),
                 ],
               ),
             ),
           ),
-          _buildTopActions(p, active),
+          if (!editing) _buildTopActions(p, active),
           // 0.8.0：网页形态也补上标签入口——以前这里没有，切标签得先回首页
-          TabCountButton(
-            count: context.read<WindowsState>().count,
-            max: maxTabs,
-            hasActiveDownload: _hasActiveDownload,
-            onTap: _openGrid,
-          ),
+          if (!editing)
+            TabCountButton(
+              count: context.read<WindowsState>().count,
+              max: maxTabs,
+              onTap: _openGrid,
+            ),
           _buildMoreMenu(p, active),
         ],
       ),
@@ -1442,11 +1505,6 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     }
     if (mounted) setState(() {});
   }
-
-  /// 当前窗口回到首页：清掉地址与标题，WebView 停到 about:blank 等着下一次导航。
-  /// 有下载在进行中：标签数按钮上挂小圆点（0.8.0，底栏删除后能力不丢）。
-  bool get _hasActiveDownload =>
-      context.select<AppState, bool>((s) => s.hasUnfinishedTasks);
 
   /// 打开浏览历史（0.8.0：底栏删除后 ⋮ 里补的入口）。
   Future<void> _openHistory() async {

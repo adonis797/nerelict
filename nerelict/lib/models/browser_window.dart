@@ -370,3 +370,18 @@ class BrowserWindow {
   /// 区分「不传这个参数」与「传 null 清空该字段」。
   static const Object _kUnset = Object();
 }
+
+/// 地址栏未聚焦时的紧凑标签（0.9.15）：只保留 `host[:port]`。
+///
+/// 不解析 URL 时回退到原串（如 `about:blank`）；IPv6 主机补方括号，
+/// 没有主机（空串、搜索词）返回空串，由地址栏显示占位提示。
+String compactAddressLabel(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return '';
+  final uri = Uri.tryParse(text);
+  final host = uri?.host ?? '';
+  if (uri == null || host.isEmpty) return text;
+  final hostLabel =
+      host.contains(':') && !host.startsWith('[') ? '[$host]' : host;
+  return uri.hasPort ? '$hostLabel:${uri.port}' : hostLabel;
+}

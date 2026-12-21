@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/player_request.dart' show PlayerMode;
 import '../models/sniffed_media.dart';
@@ -70,7 +71,7 @@ void downloadFromMedia(
 /// 由 ⋮ 菜单的「嗅探资源」打开（0.9.14 起地址栏不再有 ⚡ 角标）。
 ///
 /// 底部横幅已移除，这里展示全部聚合结果；面板默认占 82% 并上拖到 95%，
-/// 点条目可查看完整地址，播放/下载入口保持原样。
+/// 头部可在 82% / 95% 间切换；点条目打开操作面板，长按进入多选。
 /// [onOpenPage] 用于打开跨域 iframe 播放器地址，继续在那一页里嗅探。
 Future<void> showSniffedSheet(
   BuildContext pageContext,
@@ -88,11 +89,12 @@ Future<void> showSniffedSheet(
   final previousMode = state.playerMode;
   final hasPlayer = state.player != null;
   if (hasPlayer) state.setPlayerMode(PlayerMode.mini);
+  var expanded = false;
 
   return showModalBottomSheet<void>(
     context: pageContext,
     backgroundColor: p.surface,
-    showDragHandle: false,
+    showDragHandle: true,
     isScrollControlled: true,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
@@ -102,18 +104,24 @@ Future<void> showSniffedSheet(
           ? BorderSide(color: p.accent.withValues(alpha: 0.45))
           : BorderSide.none,
     ),
-    builder: (sheetContext) => FractionallySizedBox(
-      heightFactor: 0.82,
-      child: SniffSheet(
-        pageContext: pageContext,
-        state: state,
-        store: store,
-        onPlay: onPlay,
-        onOpenPage: onOpenPage,
-        hasPlayer: hasPlayer,
-        onResniff: onResniff,
-        ticker: ticker,
-        onPlayAll: onPlayAll,
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (context, setSheetState) => FractionallySizedBox(
+        heightFactor: expanded ? 0.95 : 0.82,
+        child: SniffSheet(
+          pageContext: pageContext,
+          state: state,
+          store: store,
+          onPlay: onPlay,
+          onOpenPage: onOpenPage,
+          hasPlayer: hasPlayer,
+          onResniff: onResniff,
+          ticker: ticker,
+          onPlayAll: onPlayAll,
+          expanded: expanded,
+          onToggleExpanded: () => setSheetState(() {
+            expanded = !expanded;
+          }),
+        ),
       ),
     ),
   ).whenComplete(() {
@@ -136,6 +144,8 @@ class SniffSheet extends StatefulWidget {
     required this.onResniff,
     required this.ticker,
     required this.onPlayAll,
+    this.expanded = false,
+    this.onToggleExpanded,
   });
 
   final BuildContext pageContext;
@@ -162,6 +172,10 @@ class SniffSheet extends StatefulWidget {
   /// 宿主在会话变化时 tick 这个 `Listenable`，面板跟着一起听。
   final Listenable ticker;
 
+  /// 是否处于 95% 全屏态（0.9.15）；由 `showSniffedSheet` 的高度控制传入。
+  final bool expanded;
+  final VoidCallback? onToggleExpanded;
+
   @override
   State<SniffSheet> createState() => SniffSheetState();
 }
@@ -185,6 +199,12 @@ class SniffSheetState extends State<SniffSheet> {
   /// 当前筛选范围：默认只列非广告，疑似广告默认折叠。
   _SniffScope _scope = _SniffScope.regular;
 
+  /// 跨域播放器提示默认收成一行，点开才看候选（0.9.15）。
+  bool _hintsExpanded = false;
+
+  /// 多选中的条目 id；非空时列表进入多选态（0.9.15）。
+  final Set<String> _selected = <String>{};
+
   @override
   void dispose() {
     _search.dispose();
@@ -203,7 +223,68 @@ class SniffSheetState extends State<SniffSheet> {
       // 换范围同时清掉分组 / 浮层筛选，避免旧条件组合出无路可退的空态。
       _group = null;
       _overlayOnly = false;
+      _selected.clear();
     });
+  }
+
+  void _toggleSelection(String id) {
+    setState(() {
+      if (!_selected.remove(id)) _selected.add(id);
+    });
+  }
+
+  Future<void> _copyAddresses(
+    List<SniffedMedia> items, {
+    bool exitSelection = false,
+  }) async {
+    if (items.isEmpty) return;
+    await Clipboard.setData(
+      ClipboardData(text: items.map((m) => m.url).join('\n')),
+    );
+    if (!mounted) return;
+    if (exitSelection) setState(_selected.clear);
+    widget.state.showToast(
+      items.length == 1 ? '已复制资源地址' : '已复制 ${items.length} 个资源地址',
+    );
+  }
+
+  Future<void> _onTileTap(
+    BuildContext context,
+    AppPalette p,
+    SniffedMedia media,
+    SniffVerdict verdict,
+    bool selecting,
+  ) async {
+    if (selecting) {
+      _toggleSelection(media.id);
+      return;
+    }
+    final action = await showSniffMediaActions(
+      context: context,
+      palette: p,
+      media: media,
+      verdict: verdict,
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case SniffMediaAction.play:
+        Navigator.of(this.context).pop();
+        widget.onPlay(media);
+        break;
+      case SniffMediaAction.download:
+        Navigator.of(this.context).pop();
+        if (!widget.pageContext.mounted) return;
+        downloadFromMedia(widget.pageContext, widget.state, media);
+        break;
+      case SniffMediaAction.copy:
+        await _copyAddresses(<SniffedMedia>[media]);
+        break;
+    }
+  }
+
+  void _clearSniffed() {
+    if (_selected.isNotEmpty) setState(_selected.clear);
+    widget.state.clearSniffed();
   }
 
   List<SniffedMedia> _visible(
@@ -271,6 +352,76 @@ class SniffSheetState extends State<SniffSheet> {
     );
   }
 
+  /// 多选底栏（0.9.15）：复制 / 下载都只作用于已选项。
+  Widget _selectionBar(AppPalette p, List<SniffedMedia> items) {
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surfaceAlt,
+        border: Border(top: BorderSide(color: p.border)),
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '已选 ${items.length} 项',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: p.textSub,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: '退出多选',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints.tightFor(width: 36, height: 36),
+                icon: Icon(Icons.close, size: 18, color: p.textFaint),
+                onPressed: () => setState(_selected.clear),
+              ),
+            ],
+          ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 4,
+            children: <Widget>[
+              OutlinedButton.icon(
+                onPressed: () => _copyAddresses(items, exitSelection: true),
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: const Text('复制所选'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: p.accent,
+                  visualDensity: VisualDensity.compact,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  minimumSize: const Size(0, 36),
+                ),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => _downloadAll(items),
+                icon: const Icon(Icons.download_outlined, size: 16),
+                label: const Text('下载所选'),
+                style: FilledButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  minimumSize: const Size(0, 36),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = paletteOf(context);
@@ -291,19 +442,23 @@ class SniffSheetState extends State<SniffSheet> {
         };
         final groups =
             SniffGroup.values.where((g) => (counts[g] ?? 0) > 0).toList();
+        final selectedItems =
+            all.where((m) => _selected.contains(m.id)).toList(growable: false);
+        final selecting = selectedItems.isNotEmpty;
 
         return SafeArea(
           top: false,
           child: Column(
             children: <Widget>[
               _header(p, all, items, report),
-              _toolbar(
-                p,
-                groups,
-                counts,
-                report,
-                overlayCount,
-              ),
+              if (all.isNotEmpty)
+                _toolbar(
+                  p,
+                  groups,
+                  counts,
+                  report,
+                  overlayCount,
+                ),
               Expanded(
                 child: Column(
                   children: <Widget>[
@@ -324,12 +479,14 @@ class SniffSheetState extends State<SniffSheet> {
                                     p,
                                     items[i],
                                     report.verdictFor(items[i]),
+                                    selecting,
                                   ),
                                 ),
                     ),
                   ],
                 ),
               ),
+              if (selecting) _selectionBar(p, selectedItems),
             ],
           ),
         );
@@ -424,15 +581,13 @@ class SniffSheetState extends State<SniffSheet> {
       _group = null;
       _overlayOnly = false;
       _scope = _SniffScope.regular;
+      _selected.clear();
     });
   }
 
   String _summaryText(SniffReport report) {
     final parts = <String>[
-      if (report.mainCount > 0)
-        '主要视频 ${report.mainCount}'
-      else
-        '未确认主要视频',
+      if (report.mainCount > 0) '主要视频 ${report.mainCount}' else '未确认主要视频',
       if (report.candidateCount > 0) '视频候选 ${report.candidateCount}',
       if (report.adCount > 0) '疑似广告 ${report.adCount}',
       if (report.otherCount > 0) '其他 ${report.otherCount}',
@@ -469,47 +624,64 @@ class SniffSheetState extends State<SniffSheet> {
                         color: p.text,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      all.isEmpty
-                          ? '同一视频的分片与码率变体已合并，不重复列出'
-                          : _summaryText(report),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 10.5, color: p.textFaint),
-                    ),
+                    if (all.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        _summaryText(report),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10.5, color: p.textFaint),
+                      ),
+                    ],
                   ],
                 ),
               ),
-              IconButton(
-                tooltip:
-                    _resniffing ? '正在重新嗅探' : '重新嗅探（含重置点击捕获）',
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints:
-                    const BoxConstraints.tightFor(width: 36, height: 36),
-                icon: _resniffing
-                    ? SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(p.accent),
-                        ),
-                      )
-                    : Icon(Icons.refresh, size: 18, color: p.accent),
-                onPressed: _resniffing ? null : _resniff,
-              ),
-              IconButton(
-                tooltip: '清空嗅探结果',
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints:
-                    const BoxConstraints.tightFor(width: 36, height: 36),
-                icon:
-                    Icon(Icons.delete_outline, size: 18, color: p.textFaint),
-                onPressed: all.isEmpty ? null : widget.state.clearSniffed,
-              ),
+              if (all.isNotEmpty) ...<Widget>[
+                IconButton(
+                  tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（含重置点击捕获）',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 36, height: 36),
+                  icon: _resniffing
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            valueColor: AlwaysStoppedAnimation<Color>(p.accent),
+                          ),
+                        )
+                      : Icon(Icons.refresh, size: 18, color: p.accent),
+                  onPressed: _resniffing ? null : _resniff,
+                ),
+                if (widget.onToggleExpanded != null)
+                  IconButton(
+                    tooltip: widget.expanded ? '恢复默认高度' : '展开到全屏',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints.tightFor(width: 36, height: 36),
+                    icon: Icon(
+                      widget.expanded
+                          ? Icons.close_fullscreen_rounded
+                          : Icons.open_in_full_rounded,
+                      size: 17,
+                      color: p.textFaint,
+                    ),
+                    onPressed: widget.onToggleExpanded,
+                  ),
+                IconButton(
+                  tooltip: '清空嗅探结果',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 36, height: 36),
+                  icon:
+                      Icon(Icons.delete_outline, size: 18, color: p.textFaint),
+                  onPressed: _clearSniffed,
+                ),
+              ],
             ],
           ),
           if (items.isNotEmpty)
@@ -578,7 +750,10 @@ class SniffSheetState extends State<SniffSheet> {
                 Expanded(
                   child: TextField(
                     controller: _search,
-                    onChanged: (v) => setState(() => _query = v),
+                    onChanged: (v) => setState(() {
+                      _query = v;
+                      _selected.clear();
+                    }),
                     style: TextStyle(fontSize: 12.5, color: p.text),
                     decoration: InputDecoration(
                       isDense: true,
@@ -592,7 +767,10 @@ class SniffSheetState extends State<SniffSheet> {
                   InkWell(
                     onTap: () {
                       _search.clear();
-                      setState(() => _query = '');
+                      setState(() {
+                        _query = '';
+                        _selected.clear();
+                      });
                     },
                     child: Icon(Icons.cancel, size: 14, color: p.textDisabled),
                   ),
@@ -606,8 +784,8 @@ class SniffSheetState extends State<SniffSheet> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: <Widget>[
-              _chip(p, '全部', report.regularCount,
-                  _scope == _SniffScope.regular, () => _selectScope(_SniffScope.regular)),
+              _chip(p, '全部', report.regularCount, _scope == _SniffScope.regular,
+                  () => _selectScope(_SniffScope.regular)),
               if (report.mainCount > 0)
                 _chip(
                   p,
@@ -627,15 +805,25 @@ class SniffSheetState extends State<SniffSheet> {
                   icon: Icons.report_gmailerrorred,
                 ),
               for (final g in groups)
-                _chip(p, g.label, counts[g] ?? 0, _group == g,
-                    () => setState(() => _group = _group == g ? null : g)),
+                _chip(
+                    p,
+                    g.label,
+                    counts[g] ?? 0,
+                    _group == g,
+                    () => setState(() {
+                          _group = _group == g ? null : g;
+                          _selected.clear();
+                        })),
               if (overlayCount > 0)
                 _chip(
                   p,
                   '浮层捕获',
                   overlayCount,
                   _overlayOnly,
-                  () => setState(() => _overlayOnly = !_overlayOnly),
+                  () => setState(() {
+                    _overlayOnly = !_overlayOnly;
+                    _selected.clear();
+                  }),
                   icon: Icons.picture_in_picture_alt,
                 ),
             ],
@@ -703,42 +891,79 @@ class SniffSheetState extends State<SniffSheet> {
   Widget _hintCard(AppPalette p, List<ClickSniffEvent> hints) {
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      padding: const EdgeInsets.fromLTRB(12, 9, 12, 8),
       decoration: BoxDecoration(
         color: p.surfaceAlt,
         borderRadius: BorderRadius.circular(p.isCyber ? 3 : 10),
         border: Border.all(color: p.border),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Icon(Icons.open_in_new, size: 14, color: p.accent),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '跨域播放器 ${hints.length} 个 · 打开后可在那一页继续嗅探',
-                  style: TextStyle(fontSize: 11.5, color: p.textSub),
-                ),
+          InkWell(
+            onTap: () => setState(() => _hintsExpanded = !_hintsExpanded),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.open_in_new, size: 14, color: p.accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '跨域播放器 ${hints.length} 个',
+                      style: TextStyle(fontSize: 11.5, color: p.textSub),
+                    ),
+                  ),
+                  Text(
+                    _hintsExpanded ? '收起' : '展开',
+                    style: TextStyle(fontSize: 10.5, color: p.textFaint),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    _hintsExpanded ? Icons.expand_less : Icons.expand_more,
+                    size: 18,
+                    color: p.textFaint,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-          const SizedBox(height: 2),
-          for (final h in hints.take(3))
-            InkWell(
-              onTap: () {
-                Navigator.of(context).pop();
-                widget.onOpenPage(h.url);
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: Text(
-                  h.url,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10.5, color: p.textFaint),
-                ),
+          if (_hintsExpanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    '打开后可在那一页继续嗅探',
+                    style: TextStyle(fontSize: 10.5, color: p.textFaint),
+                  ),
+                  for (final h in hints.take(3))
+                    InkWell(
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        widget.onOpenPage(h.url);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                h.url,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 10.5, color: p.textFaint),
+                              ),
+                            ),
+                            Icon(Icons.chevron_right,
+                                size: 16, color: p.textDisabled),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
         ],
@@ -751,6 +976,7 @@ class SniffSheetState extends State<SniffSheet> {
     AppPalette p,
     SniffedMedia m,
     SniffVerdict verdict,
+    bool selecting,
   ) {
     final agg = <String>[
       if (m.variantCount > 0) '${m.variantCount + 1} 个地址',
@@ -768,126 +994,143 @@ class SniffSheetState extends State<SniffSheet> {
       if (agg.isNotEmpty) agg,
     ].where((e) => e.isNotEmpty).join(' · ');
     final roleColor = _sniffRoleColor(p, verdict.role);
-    return InkWell(
-      onTap: () => showFullMediaUrl(context, p, m, verdict: verdict),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 10, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: roleColor.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(p.isCyber ? 3 : 9),
+    final selected = _selected.contains(m.id);
+    return Material(
+      color: selected ? p.accent.withValues(alpha: 0.09) : Colors.transparent,
+      child: InkWell(
+        onTap: () => _onTileTap(context, p, m, verdict, selecting),
+        onLongPress: () => _toggleSelection(m.id),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 10, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Container(
+                    width: 34,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: roleColor.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(p.isCyber ? 3 : 9),
+                    ),
+                    child: Icon(
+                      verdict.isAd
+                          ? Icons.report_gmailerrorred
+                          : (m.overlayPlay
+                              ? Icons.picture_in_picture_alt
+                              : ((m.isPlayable || m.needsSegmentDownload)
+                                  ? Icons.playlist_play
+                                  : Icons.view_list_outlined)),
+                      size: 19,
+                      color: verdict.isAd ? p.textFaint : roleColor,
+                    ),
                   ),
-                  child: Icon(
-                    verdict.isAd
-                        ? Icons.report_gmailerrorred
-                        : (m.overlayPlay
-                            ? Icons.picture_in_picture_alt
-                            : ((m.isPlayable || m.needsSegmentDownload)
-                                ? Icons.playlist_play
-                                : Icons.view_list_outlined)),
-                    size: 19,
-                    color: verdict.isAd ? p.textFaint : roleColor,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          _SniffRoleBadge(palette: p, verdict: verdict),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              m.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 13, color: p.text),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            _SniffRoleBadge(palette: p, verdict: verdict),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                m.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 13, color: p.text),
+                              ),
                             ),
+                            if (selecting)
+                              Padding(
+                                padding: const EdgeInsets.only(left: 4),
+                                child: Icon(
+                                  selected
+                                      ? Icons.check_circle_rounded
+                                      : Icons.radio_button_unchecked,
+                                  size: 18,
+                                  color: selected ? p.accent : p.textDisabled,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          meta,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            height: 1.35,
+                            color: verdict.isMainVideo ? p.accent : p.textFaint,
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        meta,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          height: 1.35,
-                          color: verdict.isMainVideo ? p.accent : p.textFaint,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          m.url,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10, color: p.textDisabled),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (!selecting) ...<Widget>[
+                const SizedBox(height: 2),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: <Widget>[
+                    if (m.isPlayable || m.needsSegmentDownload)
+                      Tooltip(
+                        message: m.isPlayable ? '用 Nerelict 打开' : '用已嗅探的分片边下边播',
+                        child: TextButton.icon(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            widget.onPlay(m);
+                          },
+                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: Text(m.isPlayable ? '播放' : '边下边播'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: p.accent,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            minimumSize: const Size(0, 36),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        m.url,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 10, color: p.textDisabled),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                if (m.isPlayable || m.needsSegmentDownload)
-                  Tooltip(
-                    message: m.isPlayable
-                        ? '用 Nerelict 打开'
-                        : '用已嗅探的分片边下边播',
-                    child: TextButton.icon(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        widget.onPlay(m);
-                      },
-                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                      label: Text(m.isPlayable ? '播放' : '边下边播'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: p.accent,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        minimumSize: const Size(0, 36),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    Tooltip(
+                      message: '加入下载',
+                      child: TextButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          downloadFromMedia(
+                              widget.pageContext, widget.state, m);
+                        },
+                        icon: const Icon(Icons.download_outlined, size: 17),
+                        label: const Text('下载'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: p.accent,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          minimumSize: const Size(0, 36),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
                       ),
                     ),
-                  ),
-                Tooltip(
-                  message: '加入下载',
-                  child: TextButton.icon(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                      downloadFromMedia(widget.pageContext, widget.state, m);
-                    },
-                    icon: const Icon(Icons.download_outlined, size: 17),
-                    label: const Text('下载'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: p.accent,
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      minimumSize: const Size(0, 36),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
+                  ],
                 ),
               ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -944,38 +1187,77 @@ class _SniffRoleBadge extends StatelessWidget {
   }
 }
 
-/// 点条目查看完整资源地址（可选择复制），避免列表里长 URL 被折叠。
+/// 嗅探条目操作面板的出口（0.9.15）。
+enum SniffMediaAction { play, download, copy }
 
-void showFullMediaUrl(
-  BuildContext context,
-  AppPalette p,
-  SniffedMedia media, {
-  SniffVerdict? verdict,
+/// 点嗅探条目弹出的底部操作面板：看判定依据与完整地址，再播放 / 下载 / 复制。
+Future<SniffMediaAction?> showSniffMediaActions({
+  required BuildContext context,
+  required AppPalette palette,
+  required SniffedMedia media,
+  required SniffVerdict verdict,
 }) {
-  showDialog<void>(
+  final p = palette;
+  final canPlay = media.isPlayable || media.needsSegmentDownload;
+  final meta = <String>[
+    media.kindLabel,
+    media.source,
+    if (media.variantCount > 0) '${media.variantCount + 1} 个地址',
+    if (media.segmentCount > 0) '${media.segmentCount} 个分片',
+    if (media.requestHeaders.isNotEmpty) '已带鉴权头',
+  ].where((e) => e.isNotEmpty).join(' · ');
+  return showModalBottomSheet<SniffMediaAction>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      backgroundColor: p.surface,
-      title: Row(
-        children: <Widget>[
-          if (verdict != null) ...<Widget>[
-            _SniffRoleBadge(palette: p, verdict: verdict),
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: Text(
-              media.kindLabel,
-              style: TextStyle(fontSize: 15, color: p.text),
-            ),
-          ),
-        ],
+    backgroundColor: p.surface,
+    showDragHandle: true,
+    isScrollControlled: true,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(p.isCyber ? 4 : 18),
       ),
-      content: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (verdict != null) ...<Widget>[
+      side: p.isCyber
+          ? BorderSide(color: p.accent.withValues(alpha: 0.45))
+          : BorderSide.none,
+    ),
+    builder: (sheetContext) {
+      void choose(SniffMediaAction action) =>
+          Navigator.of(sheetContext).pop(action);
+      return SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  _SniffRoleBadge(palette: p, verdict: verdict),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '资源操作',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: p.text,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                media.label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: p.text,
+                ),
+              ),
+              const SizedBox(height: 6),
               Text(
                 '判定依据：${verdict.reason}',
                 style: TextStyle(
@@ -984,21 +1266,71 @@ void showFullMediaUrl(
                   color: verdict.isAd ? kDanger : p.textSub,
                 ),
               ),
+              if (meta.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 4),
+                Text(
+                  meta,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    height: 1.35,
+                    color: p.textFaint,
+                  ),
+                ),
+              ],
               const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: p.surfaceAlt,
+                  borderRadius: BorderRadius.circular(p.isCyber ? 4 : 10),
+                  border: Border.all(color: p.border),
+                ),
+                child: SelectableText(
+                  media.url,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: p.textSub,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (canPlay) ...<Widget>[
+                FilledButton.icon(
+                  onPressed: () => choose(SniffMediaAction.play),
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  label: Text(
+                    media.isPlayable ? '用 Nerelict 播放' : '用已嗅探的分片边下边播',
+                  ),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              FilledButton.tonalIcon(
+                onPressed: () => choose(SniffMediaAction.download),
+                icon: const Icon(Icons.download_outlined),
+                label: const Text('加入下载'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(44),
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => choose(SniffMediaAction.copy),
+                icon: const Icon(Icons.copy_rounded),
+                label: const Text('复制地址'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: p.accent,
+                  minimumSize: const Size.fromHeight(44),
+                ),
+              ),
             ],
-            SelectableText(
-              media.url,
-              style: TextStyle(fontSize: 12, color: p.textSub, height: 1.5),
-            ),
-          ],
+          ),
         ),
-      ),
-      actions: <Widget>[
-        FilledButton(
-          onPressed: () => Navigator.of(ctx).pop(),
-          child: const Text('完成'),
-        ),
-      ],
-    ),
+      );
+    },
   );
 }

@@ -710,7 +710,7 @@ class FavoritesBody extends StatelessWidget {
         child: DashedHint(
           palette: p,
           icon: Icons.star_border,
-          text: '还没有收藏网页 · 网页页三点菜单里可以「收藏本页」',
+          text: '还没有收藏网页 · 网页页顶栏书签图标可收藏本页',
           onTap: onManage,
         ),
       );

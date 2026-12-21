@@ -58,7 +58,7 @@ void _hit(
 }
 
 void main() {
-  testWidgets('320dp 窄屏 + 1.3 字号：分类徽标、范围筛选、详情弹窗不溢出', (tester) async {
+  testWidgets('320dp 窄屏 + 1.3 字号：分类徽标、范围筛选、操作面板不溢出', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
@@ -139,11 +139,14 @@ void main() {
     expect(find.textContaining('地址命中 路径段 /ads'), findsOneWidget);
     expect(find.textContaining('extra_clip.m3u8'), findsNothing);
 
-    // 点条目打开完整地址，弹窗同样展示分类与依据。
+    // 点条目打开底部操作面板，展示分类依据、完整地址与操作入口。
     await tester.tap(find.textContaining('preroll.mp4').first);
     await tester.pumpAndSettle();
+    expect(find.text('资源操作'), findsOneWidget);
     expect(find.textContaining('判定依据：地址命中 路径段 /ads'), findsOneWidget);
-    await tester.tap(find.text('完成'));
+    expect(find.text('复制地址'), findsOneWidget);
+    expect(find.text('加入下载'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();
 
     // 回「全部」后只列非广告；再筛「主要视频」只剩有证据的那一条。
@@ -161,6 +164,10 @@ void main() {
 
     await tester.tap(find.textContaining('main_story.m3u8').first);
     await tester.pumpAndSettle();
+    expect(find.text('资源操作'), findsOneWidget);
     expect(find.text('判定依据：检测到正在播放'), findsOneWidget);
+    expect(find.text('用 Nerelict 播放'), findsOneWidget);
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
   });
 }
