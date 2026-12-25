@@ -19,6 +19,8 @@ import '../services/app_log.dart';
 import '../services/download_notify.dart';
 import '../services/playback_fallback.dart';
 import '../services/playback_error.dart';
+import '../services/player_probe_js.dart'
+    show FlashvarsInfo, parseFlashvarsHtml, refreshedFlashvarsUrl;
 import '../services/file_share.dart';
 import '../services/floating_handoff.dart';
 import '../services/player_core.dart';
@@ -79,7 +81,7 @@ class PlayerPanel extends StatefulWidget {
 }
 
 class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
-  late final MediaSource _source;
+  late MediaSource _source;
   late final SettingsState _settings;
   final PlaybackMemory _memory = PlaybackMemory();
   final FavoritesStore _favorites = FavoritesStore();
@@ -98,6 +100,17 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   final PlaybackFallback _fallback = PlaybackFallback();
   String? _proxySessionId;
   int _initRun = 0;
+
+  /// flashvars 直链 token 过期回源：同一次播放会话只重试一次
+  bool _tokenRefreshTried = false;
+  bool _refreshingToken = false;
+
+  /// 本次播放是否见过 403。
+  ///
+  /// 代理回源 403 后会自动回退直连；若直连成功起播、之后运行期才报错，
+  /// `PlaybackFallback.directStartedSuccessfully()` 已经清掉了 `proxyFailure`，
+  /// 那时就看不到 403 了，所以要在第一次失败时就记下来。
+  bool _sawForbidden = false;
 
   String? _hint;
   String? _subtitleName;
@@ -582,11 +595,12 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// `PlatformException(VideoError, ... Source error, null, null)` 这种字符串
   /// 直接甩到界面上，用户既看不懂也不知道下一步做什么。
   void _fail(String message) {
-    if (!mounted || _disposed) return;
+    if (!mounted || _disposed || _refreshingToken) return;
     final sessionId = _proxySessionId;
     final liveProxyError = sessionId == null
         ? null
         : StreamingProxy.instance.errorForSession(sessionId);
+    if (_looksForbidden(message, liveProxyError)) _sawForbidden = true;
     // 代理失败先别急着报错：这个域的 Dart 侧可能被拦（站点按 TLS 指纹识别客户端），
     // 而 ExoPlayer 直连是通的。自动换直连再试一次，别让“开缓存”变成“播不了”。
     if (_fallback.onFailure(liveProxyError: liveProxyError) ==
@@ -600,6 +614,86 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       unawaited(_retry());
       return;
     }
+    // 恢复播放的直链 token 过期：回来源页重取 flashvars 换新 token，只重试一次
+    if (_sawForbidden && _canRefreshFlashvars && !_tokenRefreshTried) {
+      _tokenRefreshTried = true;
+      unawaited(_refreshExpiredToken(message));
+      return;
+    }
+    _showFailure(message, liveProxyError);
+  }
+
+  /// 播放错误或代理回源原因里是否出现 403
+  ///
+  /// 直连失败时 ExoPlayer 往往只给一句 Source error，代理那一层记下的 403
+  /// 仍在 `_fallback.proxyFailure` 里，必须一起看
+  bool _looksForbidden(String message, String? liveProxyError) {
+    final combined =
+        '$message ${liveProxyError ?? ''} ${_fallback.proxyFailure ?? ''}';
+    return RegExp(r'(?<!\d)403(?!\d)|forbidden', caseSensitive: false)
+        .hasMatch(combined);
+  }
+
+  /// 只有带 v-acctoken 的渐进式直链、且有来源页可回时才走 flashvars 刷新
+  bool get _canRefreshFlashvars =>
+      !_source.local &&
+      _source.kind == MediaKind.progressive &&
+      (_source.referer?.startsWith('http') ?? false) &&
+      _source.raw.contains('v-acctoken');
+
+  Future<void> _refreshExpiredToken(String message) async {
+    _refreshingToken = true;
+    final referer = _source.referer!;
+    logD('Player', '403 on expired token, refetch flashvars from referer');
+    try {
+      final fresh = await _fetchFlashvarsFromReferer(referer);
+      if (!mounted || _disposed) return;
+      final freshUrl = fresh == null
+          ? null
+          : refreshedFlashvarsUrl(staleUrl: _source.raw, fresh: fresh);
+      if (freshUrl == null) {
+        logD('Player', 'flashvars refresh produced no new url');
+        _refreshingToken = false;
+        _showFailure(message, null);
+        return;
+      }
+      final old = _source;
+      _source = MediaSource.parse(
+        url: freshUrl,
+        title: old.title.trim().isNotEmpty ? old.title : (fresh?.title ?? ''),
+        referer: old.referer,
+        local: false,
+        headers: old.customHeaders,
+        formatHint: MediaFormatHint.progressive,
+        ephemeralHeaders: old.ephemeralHeaders,
+      );
+      logD('Player', 'flashvars refreshed, retry once');
+      _refreshingToken = false;
+      _fallback.manualRetry();
+      await _retry();
+    } catch (e) {
+      if (!mounted || _disposed) return;
+      _refreshingToken = false;
+      logD('Player', 'flashvars refresh failed: $e');
+      _showFailure(message, null);
+    }
+  }
+
+  /// 用原生 HTTP 栈取来源页并解析其中的 flashvars
+  Future<FlashvarsInfo?> _fetchFlashvarsFromReferer(String pageUrl) async {
+    final response = await NativeHttp.fetch(pageUrl, <String, String>{
+      'User-Agent': MediaSource.userAgent,
+      'Accept': 'text/html,application/xhtml+xml',
+    });
+    if (response == null || response.status < 200 || response.status >= 300) {
+      return null;
+    }
+    final html = utf8.decode(response.bytes, allowMalformed: true);
+    return parseFlashvarsHtml(html, pageUrl: pageUrl);
+  }
+
+  void _showFailure(String message, String? liveProxyError) {
+    if (!mounted || _disposed) return;
     logD('Player', 'fail: $message');
     var friendly = playbackErrorSummary(message);
     // 播放内核只会甩一句 Source error，真正的原因在代理那一层：
@@ -666,7 +760,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     await _memory.save(
       PlaybackRecord(
         key: _source.memoryKey,
-        url: widget.request.url,
+        url: _source.url,
         title: _source.displayTitle,
         positionMs: finished ? 0 : core.position.inMilliseconds,
         durationMs: core.duration.inMilliseconds,
@@ -981,9 +1075,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     final state = context.read<AppState>();
     final p = paletteOf(context);
     final title = _displayTitle;
-    final url = widget.request.url;
+    final url = _source.url;
     final referer = _source.referer;
-    final headers = widget.request.headers;
+    final headers = _source.customHeaders;
 
     void enqueue({String? key, String? label}) {
       state.startDownload(
@@ -1153,9 +1247,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     _saveMemory();
     context.read<AppState>().openPlayer(
           url: variant.uri.toString(),
-          title: widget.request.title,
-          referer: widget.request.referer,
-          headers: widget.request.headers,
+          title: _source.title.isNotEmpty ? _source.title : _source.displayTitle,
+          referer: _source.referer,
+          headers: _source.customHeaders,
           formatHint: MediaFormatHint.hls,
           ephemeralHeaders: _source.ephemeralHeaders,
         );
@@ -1337,7 +1431,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         if (_source.local) {
           await _shareLocalFile();
         } else {
-          final text = '${_source.displayTitle}\n${widget.request.url}';
+          final text = '${_source.displayTitle}\n${_source.url}';
           await PlayerPlatform.instance.shareText(text);
         }
         break;

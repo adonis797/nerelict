@@ -416,6 +416,7 @@ class BrowserSession {
         targetKey: target,
         title: event.title,
         from: event.from,
+        quality: event.quality,
         generation: event.generation,
       ),
     );
@@ -474,6 +475,7 @@ class BrowserSession {
       targetKey: target,
       title: _str(data['title']),
       from: _str(data['from']),
+      quality: _nullableInt(data['quality']) ?? 0,
       generation: generation,
     );
   }

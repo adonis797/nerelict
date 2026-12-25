@@ -400,6 +400,7 @@ const String kClickSniffJs = r'''
       overlayPosted: false,
       mse: '',
       msePosted: false,
+      flashSent: false,
       framesSeen: {},
       frameHints: {},
       perfBase: 0,
@@ -568,7 +569,7 @@ const String kClickSniffJs = r'''
     hit.score = Math.max(hit.score || 0, s.score || 0);
     hit.delay = elapsed;
     hit.page = s.originalPage;
-    hit.title = s.title;
+    hit.title = (c.from === 'flashvars' && c.title) ? c.title : s.title;
     if (!hit.targetKey) hit.targetKey = s.targetKey;
     if (!hit.kind) {
       hit.kind = hit.format === 'progressive' ? 'progressive' : 'playlist';
@@ -620,7 +621,7 @@ const String kClickSniffJs = r'''
     c.requestUrl = abs(c.requestUrl || effective) || effective;
     c.headerOrigin = c.headerOrigin || originOf(c.requestUrl);
     c.page = s.originalPage;
-    c.title = s.title;
+    if (!(c.from === 'flashvars' && c.title)) c.title = s.title;
     c.id = s.id;
     c.label = s.label;
     c.delay = Math.max(0, now - s.downAt);
@@ -827,7 +828,10 @@ const String kClickSniffJs = r'''
   function noteMse(s, from) {
     if (!s || s.mse) return;
     s.mse = from || 'mediasource';
-    if (!s.pending && s.confirmed && !s.cancelled) postMse(s);
+    if (!s.pending && s.confirmed && !s.cancelled) {
+      postMse(s);
+      sendFlashvars(s);
+    }
   }
 
   function postMse(s) {
@@ -837,6 +841,36 @@ const String kClickSniffJs = r'''
       t: 'mse', id: s.id, from: s.mse,
       page: s.originalPage, title: s.title
     });
+  }
+
+  function flashvarsBest() {
+    var box = window.__ssFlashvars;
+    if (!box || !box.items || !box.items.length) return null;
+    var best = null;
+    var bestQ = -1;
+    for (var i = 0; i < box.items.length; i++) {
+      var it = box.items[i];
+      if (!it || !it.url) continue;
+      var q = typeof it.quality === 'number' && isFinite(it.quality) ? it.quality : 0;
+      if (q >= bestQ) {
+        best = it;
+        bestQ = q;
+      }
+    }
+    return best;
+  }
+
+  // 确认会话且已确认 MSE 后，只把最高档 flashvars 候选送进点击会话池
+  function sendFlashvars(s) {
+    if (!s || s.cancelled || s.expired || !s.confirmed || !s.mse || s.flashSent) return;
+    var best = flashvarsBest();
+    if (!best) return;
+    s.flashSent = true;
+    try {
+      if (typeof window.__ssTakeoverObserve === 'function') {
+        window.__ssTakeoverObserve(best);
+      }
+    } catch (e) {}
   }
 
   function inspectFrame(s, f, isNew) {
@@ -937,6 +971,7 @@ const String kClickSniffJs = r'''
       }
       if (entries.length > s.perfBase) s.perfBase = entries.length;
     } catch (e) {}
+    try { sendFlashvars(s); } catch (e) {}
   }
 
   function scheduleSweeps(s) {
@@ -999,6 +1034,7 @@ const String kClickSniffJs = r'''
       title: s.title
     });
     if (s.mse) postMse(s);
+    sendFlashvars(s);
     try {
       var scored = s.mediaTarget || s.target;
       if (scored) noteOverlay(s, scored, scoreOf(scored, false));

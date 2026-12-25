@@ -25,6 +25,13 @@ const String kPlayerProbeJs = r'''
   var PROG = /\.(mp4|m4v|mov|webm|mkv|flv|3gp|m2ts)(\?|#|$)/i;
   var VIDEO_EXT = /\.(m3u8|mpd|mp4|m4v|mov|webm|mkv|flv|3gp|m2ts)(\?|#|$)/i;
   var MIME_PROG = /^video\/(mp4|webm|quicktime|matroska|x-matroska|3gpp|mpeg|mp2t)/i;
+  // rule34video 的 kt_player：四档直链与档位标签的 flashvars 键名（顺序从低到高）
+  var FLASHVARS = [
+    ['video_url', 'video_url_text'],
+    ['video_alt_url', 'video_alt_url_text'],
+    ['video_alt_url2', 'video_alt_url2_text'],
+    ['video_alt_url3', 'video_alt_url3_text']
+  ];
 
   function absolute(u) {
     try { return new URL(String(u), location.href).href; } catch (e) { return ''; }
@@ -252,6 +259,10 @@ const String kPlayerProbeJs = r'''
       crossOriginRedirect: !!(record && record.crossOriginRedirect),
       status: record ? (record.status || 0) : (input.status || 0),
       evidence: evidence,
+      quality: typeof input.quality === 'number' && isFinite(input.quality)
+        ? input.quality : 0,
+      qualityLabel: input.qualityLabel
+        ? String(input.qualityLabel).slice(0, 24) : '',
       visible: visible,
       targetKey: targetKey
     };
@@ -265,6 +276,121 @@ const String kPlayerProbeJs = r'''
       if (!targetKey && ctx.targetKey) cand.targetKey = ctx.targetKey;
     }
     return cand;
+  }
+
+  // 从源码里找对象字面量的右花括号：跳过字符串与转义，允许对象里嵌套花括号
+  function findObjectEnd(text, start) {
+    var depth = 0;
+    var quote = '';
+    var esc = false;
+    for (var i = start; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (quote) {
+        if (esc) { esc = false; continue; }
+        if (ch === '\\') { esc = true; continue; }
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+      if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  function unescapeJs(raw) {
+    return String(raw).replace(/\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g,
+      function (_, e) {
+        if (e.charAt(0) === 'u' || e.charAt(0) === 'x') {
+          return String.fromCharCode(parseInt(e.slice(1), 16));
+        }
+        switch (e) {
+          case 'n': return '\n';
+          case 'r': return '\r';
+          case 't': return '\t';
+          case 'b': return '\b';
+          case 'f': return '\f';
+          default: return e;
+        }
+      });
+  }
+
+  // 手写取值，不 eval、不 new Function：站点 CSP 禁 eval 时也能读字面量
+  function flashvarsField(literal, key) {
+    var re = new RegExp('(?:^|[{,\\s])[\'"]?' + key + '[\'"]?\\s*:\\s*');
+    var m = re.exec(literal);
+    if (!m) return '';
+    var i = m.index + m[0].length;
+    if (i >= literal.length) return '';
+    var q = literal.charAt(i);
+    if (q !== '"' && q !== "'") {
+      var j = i;
+      while (j < literal.length && literal.charAt(j) !== ',' &&
+             literal.charAt(j) !== '}') j++;
+      return literal.slice(i, j).trim();
+    }
+    i++;
+    var out = '';
+    while (i < literal.length) {
+      var ch = literal.charAt(i);
+      if (ch === '\\' && i + 1 < literal.length) {
+        out += ch + literal.charAt(i + 1);
+        i += 2;
+        continue;
+      }
+      if (ch === q) break;
+      out += ch;
+      i++;
+    }
+    return unescapeJs(out);
+  }
+
+  function readFlashvarsLiteral() {
+    var scripts = [];
+    try { scripts = document.querySelectorAll('script'); } catch (e) { scripts = []; }
+    for (var i = 0; i < scripts.length; i++) {
+      var text = '';
+      try { text = scripts[i].textContent || scripts[i].innerHTML || ''; } catch (e) { text = ''; }
+      if (!text || text.indexOf('flashvars') < 0) continue;
+      var m = /var\s+flashvars\s*=\s*\{/.exec(text);
+      if (!m) continue;
+      var start = text.indexOf('{', m.index);
+      if (start < 0) continue;
+      var end = findObjectEnd(text, start);
+      if (end < 0) continue;
+      return text.slice(start, end + 1);
+    }
+    return '';
+  }
+
+  function parseFlashvars() {
+    var literal = readFlashvarsLiteral();
+    if (!literal) return;
+    var title = flashvarsField(literal, 'video_title').slice(0, 120);
+    var items = [];
+    for (var i = 0; i < FLASHVARS.length; i++) {
+      var key = FLASHVARS[i][0];
+      var url = flashvarsField(literal, key).trim();
+      if (!url) continue;
+      var label = flashvarsField(literal, FLASHVARS[i][1]).trim();
+      var qm = /(\d+)/.exec(label);
+      var cand = reportCandidate({
+        url: url,
+        from: 'flashvars',
+        evidence: 'url',
+        format: 'progressive',
+        title: title,
+        quality: qm ? parseInt(qm[1], 10) : 0,
+        qualityLabel: label,
+        visible: true
+      }, false);
+      if (cand) items.push(cand);
+    }
+    if (!items.length) return;
+    window.__ssFlashvars = { page: location.href, items: items };
   }
 
   function rememberSeen(key) {
@@ -506,6 +632,7 @@ const String kPlayerProbeJs = r'''
   } catch (e) {}
 
   window.__ssPlayerScan = function () {
+    try { parseFlashvars(); } catch (e) {}
     if (document.body || document.documentElement) {
       reportCandidate({
         url: location.href,
@@ -591,6 +718,220 @@ const String kPlayerProbeJs = r'''
   }
 })();
 ''';
+
+/// flashvars 里的一档直链与它的档位标签
+class FlashvarsTrack {
+  const FlashvarsTrack({
+    required this.key,
+    required this.labelKey,
+    required this.url,
+    required this.label,
+    required this.quality,
+  });
+
+  final String key;
+  final String labelKey;
+  final String url;
+  final String label;
+
+  /// 档位标签里的数字（360 / 480 / 720 / 1080），没有数字时为 0
+  final int quality;
+}
+
+/// 页面源码里解析出的 flashvars 直链集合
+class FlashvarsInfo {
+  const FlashvarsInfo({required this.title, required this.tracks});
+
+  final String title;
+  final List<FlashvarsTrack> tracks;
+
+  /// 质量最高的一档；同分取靠后的键（键序从低到高）
+  FlashvarsTrack? get best {
+    FlashvarsTrack? top;
+    for (final track in tracks) {
+      if (top == null || track.quality >= top.quality) top = track;
+    }
+    return top;
+  }
+}
+
+/// 四档直链键与档位标签键的白名单，与 JS 侧 `FLASHVARS` 保持同一份
+const List<(String, String)> kFlashvarsKeys = <(String, String)>[
+  ('video_url', 'video_url_text'),
+  ('video_alt_url', 'video_alt_url_text'),
+  ('video_alt_url2', 'video_alt_url2_text'),
+  ('video_alt_url3', 'video_alt_url3_text'),
+];
+
+/// 解析页面源码里 `var flashvars = {…}` 的四档直链、档位标签与标题
+///
+/// 字符串感知地找平衡花括号，逐个键手写取值，不执行页面脚本；
+/// 没有可识别直链时返回 null
+FlashvarsInfo? parseFlashvarsHtml(String html, {String? pageUrl}) {
+  final m = RegExp(r'var\s+flashvars\s*=\s*\{').firstMatch(html);
+  if (m == null) return null;
+  final start = html.indexOf('{', m.start);
+  if (start < 0) return null;
+  final end = _findJsObjectEnd(html, start);
+  if (end < 0) return null;
+  final literal = html.substring(start, end + 1);
+  final title = _jsStringField(literal, 'video_title').trim();
+  final tracks = <FlashvarsTrack>[];
+  for (final (key, labelKey) in kFlashvarsKeys) {
+    final raw = _jsStringField(literal, key).trim();
+    if (raw.isEmpty) continue;
+    final url = _resolveFlashvarsUrl(raw, pageUrl);
+    final label = _jsStringField(literal, labelKey).trim();
+    final qm = RegExp(r'(\d+)').firstMatch(label);
+    tracks.add(FlashvarsTrack(
+      key: key,
+      labelKey: labelKey,
+      url: url,
+      label: label,
+      quality: qm == null ? 0 : int.tryParse(qm.group(1)!) ?? 0,
+    ));
+  }
+  if (tracks.isEmpty) return null;
+  return FlashvarsInfo(title: title, tracks: tracks);
+}
+
+/// 从回源重取的新 flashvars 里，为旧直链挑同一视频同一分辨率的地址
+///
+/// 先比路径最后一段（如 `4789916_1080p.mp4`，token 与 hash 段变化不影响），
+/// 再比去掉 `/get_file/<n>/<hash>/` 后的规范化路径；找不到或地址没变返回 null
+String? refreshedFlashvarsUrl({
+  required String staleUrl,
+  required FlashvarsInfo fresh,
+}) {
+  final trimmed = staleUrl.trim();
+  final stale = Uri.tryParse(trimmed);
+  if (stale == null) return null;
+  final staleFile = _lastPathSegment(stale.path).toLowerCase();
+  final staleNormalized = _flashvarsPathWithoutHash(stale.path);
+  String? pick;
+  for (final track in fresh.tracks) {
+    final uri = Uri.tryParse(track.url.trim());
+    if (uri == null || uri.host.isEmpty) continue;
+    if (_lastPathSegment(uri.path).toLowerCase() == staleFile) {
+      pick = track.url.trim();
+      break;
+    }
+  }
+  if (pick == null) {
+    for (final track in fresh.tracks) {
+      final uri = Uri.tryParse(track.url.trim());
+      if (uri == null || uri.host.isEmpty) continue;
+      if (_flashvarsPathWithoutHash(uri.path) == staleNormalized) {
+        pick = track.url.trim();
+        break;
+      }
+    }
+  }
+  if (pick == null || pick == trimmed) return null;
+  return pick;
+}
+
+String _resolveFlashvarsUrl(String raw, String? pageUrl) {
+  final uri = Uri.tryParse(raw);
+  if (uri == null) return raw;
+  if (uri.hasScheme) return raw;
+  final base = pageUrl == null ? null : Uri.tryParse(pageUrl);
+  if (base == null) return raw.startsWith('//') ? 'https:$raw' : raw;
+  return base.resolve(raw).toString();
+}
+
+String _lastPathSegment(String path) {
+  final parts = path.split('/').where((part) => part.isNotEmpty).toList();
+  return parts.isEmpty ? '' : parts.last;
+}
+
+String _flashvarsPathWithoutHash(String path) {
+  return path.replaceFirst(RegExp(r'^(/get_file/\d+/)[^/]+/'), r'$1');
+}
+
+int _findJsObjectEnd(String text, int start) {
+  var depth = 0;
+  String? quote;
+  var escaped = false;
+  for (var i = start; i < text.length; i++) {
+    final ch = text[i];
+    if (quote != null) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch == '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch == quote) quote = null;
+      continue;
+    }
+    if (ch == '"' || ch == "'" || ch == '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch == '{') {
+      depth++;
+    } else if (ch == '}') {
+      depth--;
+      if (depth == 0) return i;
+    }
+  }
+  return -1;
+}
+
+String _jsStringField(String literal, String key) {
+  final re = RegExp(
+    '(?:^|[{,\\s])[\'"]?${RegExp.escape(key)}[\'"]?\\s*:\\s*',
+  );
+  final m = re.firstMatch(literal);
+  if (m == null) return '';
+  var i = m.end;
+  if (i >= literal.length) return '';
+  final quote = literal[i];
+  if (quote != '"' && quote != "'") {
+    final end = literal.indexOf(RegExp(r'[},]'), i);
+    return literal.substring(i, end < 0 ? literal.length : end).trim();
+  }
+  i++;
+  final out = StringBuffer();
+  while (i < literal.length) {
+    final ch = literal[i];
+    if (ch == '\\' && i + 1 < literal.length) {
+      final next = literal[i + 1];
+      if (next == 'u' && i + 6 <= literal.length) {
+        final code = int.tryParse(literal.substring(i + 2, i + 6), radix: 16);
+        if (code != null) {
+          out.writeCharCode(code);
+          i += 6;
+          continue;
+        }
+      } else if (next == 'x' && i + 4 <= literal.length) {
+        final code = int.tryParse(literal.substring(i + 2, i + 4), radix: 16);
+        if (code != null) {
+          out.writeCharCode(code);
+          i += 4;
+          continue;
+        }
+      }
+      out.write(switch (next) {
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'b' => '\b',
+        'f' => '\f',
+        _ => next,
+      });
+      i += 2;
+      continue;
+    }
+    if (ch == quote) break;
+    out.write(ch);
+    i++;
+  }
+  return out.toString();
+}
 
 /// 打开 Nerelict 或切换标签前，暂停网页里所有 `<video>`，避免同时出声。
 /// 点击接管改用 `click_sniff_js.dart` 的精确停声脚本，这里保留原行为。

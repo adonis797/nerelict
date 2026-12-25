@@ -71,6 +71,8 @@ class ClickSniffEvent {
     this.activePlayback = false,
     this.playbackEvidence = false,
     this.newPlayer = false,
+    this.quality = 0,
+    this.qualityLabel = '',
   });
 
   final ClickEventType type;
@@ -127,6 +129,12 @@ class ClickSniffEvent {
   final bool activePlayback;
   final bool playbackEvidence;
   final bool newPlayer;
+
+  /// flashvars 档位数字（360 / 480 / 720 / 1080），其它来源为 0
+  final int quality;
+
+  /// flashvars 档位标签原文（如 `1080p`），其它来源为空
+  final String qualityLabel;
 
   bool get isOverlay => overlayScore >= kOverlayThreshold;
   bool get isMse => type == ClickEventType.mse;
@@ -242,6 +250,8 @@ class ClickSniffEvent {
           ? decoded['playbackEvidence'] as bool
           : false,
       newPlayer: decoded['newPlayer'] is bool && decoded['newPlayer'] as bool,
+      quality: _int(decoded['quality']),
+      qualityLabel: _str(decoded['qualityLabel']),
     );
   }
 

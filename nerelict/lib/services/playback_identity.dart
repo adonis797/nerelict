@@ -49,6 +49,7 @@ const Set<String> _volatileQueryKeys = <String>{
   'ttl',
   'txsecret',
   'txtime',
+  'v-acctoken',
   'vkey',
   'wssecret',
   'wstime',

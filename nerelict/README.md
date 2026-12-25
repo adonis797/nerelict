@@ -14,6 +14,14 @@
 
 ## 版本历史
 
+> v0.9.16 rule34video 播放接管适配。页面源码 `var flashvars = {…}` 里的四档直链
+> （`…/<id>_<res>.mp4/?v-acctoken=…`，`.mp4` 后多一个 `/`，后缀探测全部落空）
+> 现在由播放器探测脚本解析上报；点击走 MSE（`blob:`）的播放器时把最高档
+> （`*_text` 数字最大者）送进点击会话池并接管（渐进式仍走既有本地代理原生回源），
+> 标题取 `video_title`。
+> 续播键忽略 `v-acctoken`，换 token 后同一视频仍命中续播；恢复播放遇 403 时
+> 经 `referer` 回源重取 flashvars 换新 token 重试一次。
+>
 > v0.9.15 界面与交互打磨。顶栏下载图标显示未结束任务数，标签数按钮不再兼任下载圆点。
 > 地址栏未聚焦时只显示 `host[:port]`，点开后展开完整网址并自动全选，同时临时收起收藏 / 下载 /
 > 标签数图标，失焦恢复。嗅探条目改为单击打开底部操作面板（判定依据 / 完整地址 / 播放 / 下载 /
@@ -913,6 +921,11 @@ UI 只依赖 `PlayerCore` 接口，将来替换成自研 Texture / PlatformView 
 - 拿到 m3u8 / 分片时并入同一份资源列表（被动嗅探先建好的项会原地补标记，不新增重复项）；
 - 拿不到地址时按级降级：`performance` 差异 → 同源 iframe 直读 → 跨域 iframe 只给地址
   → MSE 提示并自动回扫 → 手动嗅探。判定规则与降级路径见 `docs/SPECS/v0.4.2-click-sniffing.md`。
+- rule34video 一类把直链写在页面 flashvars 里的站点（0.9.16）：`player_probe_js` 解析
+  `var flashvars = {…}` 的 `video_url` / `video_alt_url` / `video_alt_url2` / `video_alt_url3`
+  四档直链（显式 `progressive`，不受 `.mp4/` 后缀判断影响）上报嗅探列表；点击走 MSE 的
+  播放器时取 `*_text` 数字最大的一档接管播放，标题用 `video_title`。详见
+  `docs/SPECS/v0.9.16-flashvars-takeover.md`。
 
 广告与广告跳转的通用处理（不认站点，规则见 `docs/SPECS/v0.4.2-ad-adaptation.md`）：
 

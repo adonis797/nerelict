@@ -61,6 +61,7 @@ enum ManifestEvidence {
 /// 仲裁的固定四档优先级，枚举顺序即优先级从高到低。
 enum TakeoverCandidateTier {
   activeVideo,
+  flashvars,
   newPlayerPlaylist,
   verifiedMaster,
   mediaAddress,
@@ -202,6 +203,7 @@ class TakeoverCandidate {
     this.targetKey,
     this.title = '',
     this.from = '',
+    this.quality = 0,
     this.generation,
   });
 
@@ -229,6 +231,9 @@ class TakeoverCandidate {
   final int? targetKey;
   final String title;
   final String from;
+
+  /// flashvars 档位数字（360 / 480 / 720 / 1080），其它来源为 0
+  final int quality;
   final int? generation;
 
   bool get isOverlay => overlay || overlayScore >= kTakeoverOverlayThreshold;
@@ -1091,6 +1096,8 @@ class TakeoverArbiter {
         TakeoverCandidateTier.activeVideo,
       MediaFormatHint.dash when entry.activePlayback =>
         TakeoverCandidateTier.activeVideo,
+      MediaFormatHint.progressive when entry.from == 'flashvars' =>
+        TakeoverCandidateTier.flashvars,
       MediaFormatHint.hls when entry.newPlayer || entry.isOverlay =>
         TakeoverCandidateTier.newPlayerPlaylist,
       MediaFormatHint.hls when manifest.isMaster =>
@@ -1108,6 +1115,7 @@ class TakeoverArbiter {
       tier: tier,
       resourceKey: _resourceKey(resolvedUrl),
       activePlayback: entry.activePlayback,
+      quality: entry.quality,
       order: entry.order,
     );
   }
@@ -1258,6 +1266,7 @@ class TakeoverArbiter {
   }
 
   bool _better(_ResolvedCandidate a, _ResolvedCandidate b) {
+    if (a.quality != b.quality) return a.quality > b.quality;
     if (a.activePlayback != b.activePlayback) return a.activePlayback;
     final aTarget = a.targetKey != null;
     final bTarget = b.targetKey != null;
@@ -1417,6 +1426,7 @@ class _CandidateEntry {
     required this.targetKey,
     required this.title,
     required this.from,
+    required this.quality,
     required this.order,
   });
 
@@ -1432,6 +1442,7 @@ class _CandidateEntry {
   final int? targetKey;
   final String title;
   final String from;
+  final int quality;
   final int order;
 
   bool get isOverlay => overlay || overlayScore >= kTakeoverOverlayThreshold;
@@ -1459,6 +1470,7 @@ class _CandidateEntry {
       targetKey: raw.targetKey,
       title: raw.title.trim(),
       from: raw.from,
+      quality: raw.quality,
       order: ++_orderSeq,
     );
   }
@@ -1479,6 +1491,7 @@ class _CandidateEntry {
       targetKey: other.targetKey ?? targetKey,
       title: other.title.isNotEmpty ? other.title : title,
       from: other.from.isNotEmpty ? other.from : from,
+      quality: quality >= other.quality ? quality : other.quality,
       order: other.order,
     );
   }
@@ -1505,6 +1518,7 @@ class _ResolvedCandidate {
     required this.tier,
     required this.resourceKey,
     required this.activePlayback,
+    required this.quality,
     required this.order,
   });
 
@@ -1517,6 +1531,7 @@ class _ResolvedCandidate {
   final TakeoverCandidateTier tier;
   final String resourceKey;
   final bool activePlayback;
+  final int quality;
   final int order;
 }
 

@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:nerelict/models/media_format_hint.dart';
+import 'package:nerelict/services/playback_identity.dart';
+import 'package:nerelict/services/player_probe_js.dart';
 import 'package:nerelict/services/takeover_arbiter.dart';
 
 int _passed = 0;
@@ -189,6 +191,8 @@ class Harness {
     int score = 0,
     int? targetKey,
     String title = '',
+    String from = '',
+    int quality = 0,
   }) {
     arbiter.observeCandidate(
       TakeoverCandidate(
@@ -204,6 +208,8 @@ class Harness {
         overlayScore: score,
         targetKey: targetKey,
         title: title,
+        from: from,
+        quality: quality,
         generation: arbiter.pageGeneration,
       ),
     );
@@ -1044,6 +1050,172 @@ void main() {
       h.effectsOf<OpenPlayerEffect>().isEmpty &&
           h.arbiter.phase == TakeoverPhase.idle,
       'dispose 后迟到的停声成功回调不再打开播放器',
+    );
+  }
+
+  stdout.writeln('=== 11. 0.9.16 flashvars 档、质量代表与解析 ===');
+  {
+    final h = Harness();
+    h.gen();
+    h.confirm(1);
+    h.candidate(
+      url: 'https://cdn.test/video.mp4',
+      sid: 1,
+      hint: MediaFormatHint.progressive,
+      active: true,
+      playback: true,
+    );
+    h.candidate(
+      url: 'https://rule34video.com/get_file/54/h/4789916_1080p.mp4/?v-acctoken=a',
+      sid: 1,
+      hint: MediaFormatHint.progressive,
+      from: 'flashvars',
+      quality: 1080,
+      title: 'video_title 标题',
+    );
+    h.clock.advance(const Duration(milliseconds: 500));
+    final stop = h.effectsOf<StopSoundEffect>().singleOrNull;
+    if (stop != null) {
+      h.arbiter.completeStopSound(stop.token, success: true);
+    }
+    final open = h.effectsOf<OpenPlayerEffect>().singleOrNull;
+    check(
+      open?.decision.tier == TakeoverCandidateTier.activeVideo &&
+          open?.decision.url == 'https://cdn.test/video.mp4',
+      '活动视频仍压过 flashvars 档',
+    );
+  }
+  {
+    final h = Harness();
+    h.gen();
+    h.confirm(1);
+    h.candidate(
+      url: 'https://cdn.test/new.m3u8',
+      sid: 1,
+      newPlayer: true,
+    );
+    h.candidate(
+      url: 'https://rule34video.com/get_file/54/h/4789916_1080p.mp4/?v-acctoken=a',
+      sid: 1,
+      hint: MediaFormatHint.progressive,
+      from: 'flashvars',
+      quality: 1080,
+      title: 'video_title 标题',
+    );
+    h.clock.advance(const Duration(milliseconds: 500));
+    final stop = h.effectsOf<StopSoundEffect>().singleOrNull;
+    if (stop != null) {
+      h.arbiter.completeStopSound(stop.token, success: true);
+    }
+    final open = h.effectsOf<OpenPlayerEffect>().singleOrNull;
+    check(
+      open?.decision.tier == TakeoverCandidateTier.flashvars &&
+          open?.decision.url.contains('1080p.mp4') == true &&
+          open?.decision.title == 'video_title 标题' &&
+          open?.decision.requiresProxy == false,
+      'flashvars 档压过新播放器列表，标题取 video_title 且直连不代理',
+    );
+  }
+  {
+    final h = Harness();
+    h.gen();
+    h.confirm(1);
+    h.candidate(
+      url: 'https://rule34video.com/get_file/54/h/4789916_1080p.mp4/?v-acctoken=a',
+      sid: 1,
+      hint: MediaFormatHint.progressive,
+      from: 'flashvars',
+      quality: 720,
+      title: 'video_title 标题',
+    );
+    h.candidate(
+      url: 'https://rule34video.com/get_file/54/h/4789916_1080p.mp4/?v-acctoken=b',
+      sid: 1,
+      hint: MediaFormatHint.progressive,
+      from: 'flashvars',
+      quality: 1080,
+      title: 'video_title 标题',
+    );
+    h.clock.advance(const Duration(milliseconds: 500));
+    final stop = h.effectsOf<StopSoundEffect>().singleOrNull;
+    if (stop != null) {
+      h.arbiter.completeStopSound(stop.token, success: true);
+    }
+    final open = h.effectsOf<OpenPlayerEffect>().singleOrNull;
+    check(
+      open?.decision.tier == TakeoverCandidateTier.flashvars &&
+          open?.decision.url.endsWith('v-acctoken=b') == true,
+      '同组代表先按 quality 取最高（1080 压过 720）',
+    );
+  }
+  {
+    const html = r'''
+<html><head><script>
+  var flashvars = {
+    'video_title': 'Sample Video Title',
+    video_url: 'https://rule34video.com/get_file/54/old360/4789000/4789916/4789916_360.mp4/?v-acctoken=old',
+    video_url_text: '360p',
+    video_alt_url: "https://rule34video.com/get_file/54/old480/4789000/4789916/4789916_480p.mp4/?v-acctoken=old",
+    video_alt_url_text: '480p',
+    video_alt_url2: 'https://rule34video.com/get_file/54/old720/4789000/4789916/4789916_720p.mp4/?v-acctoken=old',
+    video_alt_url2_text: '720p',
+    video_alt_url3: 'https://rule34video.com/get_file/54/old1080/4789000/4789916/4789916_1080p.mp4/?v-acctoken=old',
+    video_alt_url3_text: '1080p',
+    event_reporting2: 'https://rule34video.com/get_file/54/oldmaster/4789916.mp4/?v-acctoken=old',
+    adv_pre_duration_text: 'This ad will end in %time seconds',
+    nested: { close: '}' }
+  };
+</script></head></html>
+''';
+    final parsed = parseFlashvarsHtml(html);
+    check(
+      parsed != null &&
+          parsed.title == 'Sample Video Title' &&
+          parsed.tracks.length == 4 &&
+          parsed.tracks.map((t) => t.label).join(',') == '360p,480p,720p,1080p' &&
+          parsed.tracks.map((t) => t.quality).join(',') == '360,480,720,1080' &&
+          parsed.best?.url.contains('4789916_1080p.mp4') == true,
+      'parseFlashvarsHtml 取四档直链与白名单档位标签，忽略其它 *_text 与非视频键',
+    );
+    final stale =
+        'https://rule34video.com/get_file/54/old1080/4789000/4789916/4789916_1080p.mp4/?v-acctoken=expired';
+    final refreshed = parsed == null
+        ? null
+        : refreshedFlashvarsUrl(staleUrl: stale, fresh: parsed);
+    check(
+      refreshed != null &&
+          refreshed.contains('4789916_1080p.mp4') &&
+          refreshed.contains('v-acctoken=old'),
+      'refreshedFlashvarsUrl 按文件名匹配同分辨率新地址',
+    );
+    check(
+      refreshedFlashvarsUrl(
+            staleUrl:
+                'https://rule34video.com/get_file/54/old1080/4789000/4789916/4789916_2160p.mp4/?v-acctoken=expired',
+            fresh: parsed!,
+          ) ==
+          null,
+      'refreshedFlashvarsUrl 找不到同分辨率档位时返回 null',
+    );
+    check(
+      refreshedFlashvarsUrl(
+            staleUrl: parsed.tracks.last.url,
+            fresh: parsed,
+          ) ==
+          null,
+      'refreshedFlashvarsUrl 新地址与旧地址相同返回 null',
+    );
+    check(parseFlashvarsHtml('<html>no flashvars here</html>') == null,
+        '页面没有 flashvars 时返回 null');
+  }
+  {
+    final a = playbackMemoryKeyForUri(Uri.parse(
+        'https://rule34video.com/get_file/54/h/4789916/4789916_1080p.mp4/?v-acctoken=aaa'));
+    final b = playbackMemoryKeyForUri(Uri.parse(
+        'https://rule34video.com/get_file/54/h/4789916/4789916_1080p.mp4/?v-acctoken=bbb'));
+    check(
+      a == b && !a.contains('v-acctoken'),
+      '续播键忽略 v-acctoken，换 token 后仍是同一视频',
     );
   }
 

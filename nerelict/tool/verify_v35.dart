@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.15+75'), 'pubspec 基础版本为 0.9.15 / code 75');
+  check(pubspec.contains('version: 0.9.16+76'), 'pubspec 基础版本为 0.9.16 / code 76');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.15'"), '设置页版本为 0.9.15');
+  check(settingsFile.contains("appVersion = '0.9.16'"), '设置页版本为 0.9.16');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 74;
+  const int publishedVersionCode = 75;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.15', '当前展示版本为 0.9.15');
+  check(semver == '0.9.16', '当前展示版本为 0.9.16');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4277,6 +4277,40 @@ void main() {
   check(
       projectFile('docs/SPECS/v0.9.15-ui-interaction-polish.md').existsSync(),
       '0.9.15 规格文件存在');
+
+  stdout.writeln('=== 77. 0.9.16 rule34video flashvars 接管 ===');
+  final probe916 = read('lib/services/player_probe_js.dart');
+  final click916 = read('lib/services/click_sniff_js.dart');
+  final arbiter916 = read('lib/services/takeover_arbiter.dart');
+  final identity916 = read('lib/services/playback_identity.dart');
+  final player916 = read('lib/ui/player_page.dart');
+  final readme916 = read('README.md');
+  check(
+      probe916.contains('parseFlashvars') &&
+          probe916.contains("from: 'flashvars'") &&
+          probe916.contains('__ssFlashvars') &&
+          probe916.contains('qualityLabel'),
+      'player_probe_js 解析 flashvars 并上报 quality / from');
+  check(
+      click916.contains('sendFlashvars') && click916.contains('__ssFlashvars'),
+      'click_sniff_js 在确认会话且 MSE 时把最高档 flashvars 候选送点击池');
+  check(
+      arbiter916.contains('flashvars,') &&
+          arbiter916.contains("entry.from == 'flashvars'") &&
+          arbiter916.contains('a.quality != b.quality'),
+      '仲裁器新增 flashvars 档并按质量取代表');
+  check(
+      identity916.contains("'v-acctoken'") &&
+          player916.contains('parseFlashvarsHtml') &&
+          player916.contains('refreshedFlashvarsUrl') &&
+          player916.contains('_sawForbidden') &&
+          player916.contains('_fallback.manualRetry()'),
+      '续播键忽略 v-acctoken，播放器页具备 403 回源换 token 兜底（403 证据跨代理回退保留）');
+  check(
+      readme916.contains('v0.9.16') &&
+          readme916.contains('flashvars') &&
+          projectFile('docs/SPECS/v0.9.16-flashvars-takeover.md').existsSync(),
+      'README 与 0.9.16 规格同步');
 
   stdout.writeln();
   if (failures.isEmpty) {
