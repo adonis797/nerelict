@@ -244,9 +244,16 @@ class HlsDownloader {
     int? limitSegments,
     bool resume = false,
   }) async {
+    // 速度计（0.9.18）：每收到数据都会走 tick，这里按 task.bytes 的增量采样。
+    final meter = DownloadSpeedMeter();
+    meter.note(task.bytes);
     // 任务被删除后，后台协程不得再触发任何 UI 刷新
     void tick() {
-      if (!task.detached) onUpdate?.call();
+      if (task.detached) return;
+      meter.note(task.bytes);
+      final bps = meter.bytesPerSecond;
+      if (bps > 0) task.speedBps = bps;
+      onUpdate?.call();
     }
 
     bool canceled() =>
@@ -258,6 +265,7 @@ class HlsDownloader {
     try {
       task.status = TaskStatus.parsing;
       task.error = null;
+      task.speedBps = 0;
       if (!resume) {
         task.bytes = 0;
         task.progress = 0;
@@ -1522,7 +1530,16 @@ extension _FirstOrNull<T> on List<T> {
 final RegExp _directMediaPattern =
     RegExp(r'\.(mp4|m4v|mov|webm|mkv)(?:[?#]|$)', caseSensitive: false);
 
-bool isDirectMediaUrl(Uri uri) => _directMediaPattern.hasMatch(uri.path);
+/// iwara 的视频直链：`https://<cdn>.iwara.tv/view?hash=…&filename=…_360.mp4&…`
+/// （路径是 `/view`，扩展名只在 query 的 filename 里；0.9.17）。
+bool isIwaraViewUrl(Uri uri) {
+  final host = uri.host.toLowerCase();
+  final isIwara = host == 'iwara.tv' || host.endsWith('.iwara.tv');
+  return isIwara && uri.path == '/view';
+}
+
+bool isDirectMediaUrl(Uri uri) =>
+    _directMediaPattern.hasMatch(uri.path) || isIwaraViewUrl(uri);
 
 String directMediaExtension(Uri uri) {
   final m = _directMediaPattern.firstMatch(uri.path);

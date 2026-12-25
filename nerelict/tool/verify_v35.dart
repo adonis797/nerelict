@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.16+76'), 'pubspec 基础版本为 0.9.16 / code 76');
+  check(pubspec.contains('version: 0.9.18+78'), 'pubspec 基础版本为 0.9.18 / code 78');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.16'"), '设置页版本为 0.9.16');
+  check(settingsFile.contains("appVersion = '0.9.18'"), '设置页版本为 0.9.18');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 75;
+  const int publishedVersionCode = 77;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.16', '当前展示版本为 0.9.16');
+  check(semver == '0.9.18', '当前展示版本为 0.9.18');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4311,6 +4311,84 @@ void main() {
           readme916.contains('flashvars') &&
           projectFile('docs/SPECS/v0.9.16-flashvars-takeover.md').existsSync(),
       'README 与 0.9.16 规格同步');
+
+  stdout.writeln('=== 78. 0.9.17 iwara 嗅探适配 + 下拉刷新动画 ===');
+  final probe917 = read('lib/services/player_probe_js.dart');
+  final click917 = read('lib/services/click_sniff_js.dart');
+  final pull917 = read('lib/services/pull_refresh_js.dart');
+  final dl917 = read('lib/services/hls_downloader.dart');
+  final readme917 = read('README.md');
+  check(
+      probe917.contains('function scanIwara') &&
+          probe917.contains("from: 'iwara'") &&
+          probe917.contains('api.iwara.tv/video/') &&
+          probe917.contains('iwaraSourceList'),
+      'player_probe_js 有 iwara 站点适配（api → files → sources → from:iwara 候选）');
+  check(
+      probe917.contains('isIwaraHost') &&
+          probe917.contains(r'iwara\.tv$/i.test'),
+      'iwara 适配限 iwara 域名（不影响其它站点）');
+  check(
+      click917.contains('isIwaraViewUrl') &&
+          click917.contains("x.pathname || '') === '/view'"),
+      'click_sniff_js 的 formatOfUrl 把 iwara /view 地址认成 progressive');
+  check(
+      dl917.contains('isIwaraViewUrl') && dl917.contains('isDirectMediaUrl(Uri uri)'),
+      'hls_downloader 的 isDirectMediaUrl 认 iwara /view 直链（下载走直链下载器）');
+  check(
+      pull917.contains('function ensureHead()') &&
+          pull917.contains('data-ss-pull-ring') &&
+          pull917.contains('sspullspin') &&
+          pull917.contains('translateY('),
+      '下拉刷新换成自绘圆盘头部（跟手平移 + 圆环 + 旋转弧）');
+  check(
+      readme917.contains('v0.9.17') &&
+          projectFile('docs/SPECS/v0.9.17-iwara-sniff-and-pull-anim.md')
+              .existsSync(),
+      'README 与 0.9.17 规格同步');
+
+  stdout.writeln('=== 79. 0.9.18 标题识别增强 + 下载进度（百分比 + 网速） ===');
+  final probe918 = read('lib/services/player_probe_js.dart');
+  final task918 = read('lib/models/download_task.dart');
+  final dl918 = read('lib/services/hls_downloader.dart');
+  final readme918 = read('README.md');
+  check(
+      probe918.contains('function pageTitleBest()') &&
+          probe918.contains('isPlaceholderTitle') &&
+          probe918.contains('og:title') &&
+          probe918.contains('h1'),
+      '占位标题（载入中 / Loading…）改从 og:title / h1 兜底（player_probe_js）');
+  check(
+      probe918.contains('iwaraVideoTitle') &&
+          probe918.contains('video.title') &&
+          probe918.contains('iwaraVideoTitle(video)'),
+      'iwara 的真标题来自 api 的 video.title（不再用 document.title 的占位）');
+  check(
+      read('lib/services/sniffer_js.dart').contains('isPlaceholderTitle') &&
+          read('lib/services/click_sniff_js.dart').contains('isPlaceholderTitle') &&
+          read('lib/services/video_float_js.dart').contains('floatTitle'),
+      '占位标题兜底延伸到 sniffer / click / float 三条脚本');
+  check(
+      task918.contains('class DownloadSpeedMeter') &&
+          task918.contains('formatSpeedBps') &&
+          task918.contains('int speedBps = 0') &&
+          task918.contains("'\$pct · \${formatSpeedBps(speedBps)}'"),
+      'DownloadTask 速度计 + progressText 改百分比·网速');
+  check(
+      dl918.contains('DownloadSpeedMeter()') &&
+          dl918.contains('task.speedBps = bps') &&
+          dl918.contains('task.speedBps = 0'),
+      'hls_downloader 的 tick 里喂速度计并写回 speedBps');
+  check(
+      !task918.contains('doneSegments / \$totalSegments 分片') &&
+          !task918.contains('/ \$totalSegments 分片'),
+      '进度文案不再列 分片 数');
+  check(
+      projectFile('tool/verify_v918.dart').existsSync() &&
+          readme918.contains('v0.9.18') &&
+          projectFile('docs/SPECS/v0.9.18-title-and-progress.md')
+              .existsSync(),
+      'verify_v918 / README / 0.9.18 规格就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

@@ -41,6 +41,81 @@ extension TaskStatusLabel on TaskStatus {
       this == TaskStatus.canceled;
 }
 
+/// 下载速度：最近约 1 秒窗口的字节/秒（0.9.18，进度文案用）。
+///
+/// 调用方在每收到一块数据时 `note(bytes)`（可选传 at，默认 DateTime.now）。
+/// 内部留一个采样点队列 [(at, 累计字节)]，最多 8 个；速度 = 队列首尾的差值 /
+/// 首尾时间差。窗口不足 [minWindowMs]（默认 500ms）时返回 0，避免刚开始就报虚高速度；
+/// 长时间没新数据（超过窗口）时速度自然归 0。
+class DownloadSpeedMeter {
+  DownloadSpeedMeter({int windowMs = 1500, int minWindowMs = 500})
+      : _windowMs = windowMs,
+        _minWindowMs = minWindowMs;
+
+  final int _windowMs;
+  final int _minWindowMs;
+
+  final List<int> _times = <int>[];
+  final List<int> _totals = <int>[];
+
+  void note(int totalBytes, {int? at}) {
+    final now = at ?? DateTime.now().millisecondsSinceEpoch;
+    if (_times.isNotEmpty && _times.last == now) {
+      _totals[_totals.length - 1] = totalBytes;
+      return;
+    }
+    _times.add(now);
+    _totals.add(totalBytes);
+    // 只保留窗口内的点 + 窗口外最近的一个（作为起点）
+    while (_times.length > 1 && _times[0] < now - _windowMs) {
+      if (_times.length <= 2) break;
+      _times.removeAt(0);
+      _totals.removeAt(0);
+    }
+    while (_times.length > 32) {
+      _times.removeAt(0);
+      _totals.removeAt(0);
+    }
+  }
+
+  /// 以现在（或指定时刻）算的速度，字节/秒。
+  int bytesPerSecondAt(int now) {
+    if (_times.length < 2) return 0;
+    // 末尾采样太久以前（>窗口）→ 已经停了
+    if (now - _times.last > _windowMs) return 0;
+    var i = 0;
+    while (i < _times.length - 1 && now - _times[i] > _windowMs) {
+      i++;
+    }
+    final span = _times.last - _times[i];
+    if (span < _minWindowMs) return 0;
+    final bytes = _totals.last - _totals[i];
+    if (bytes <= 0) return 0;
+    return (bytes * 1000 / span).round();
+  }
+
+  int get bytesPerSecond =>
+      bytesPerSecondAt(DateTime.now().millisecondsSinceEpoch);
+
+  void reset() {
+    _times.clear();
+    _totals.clear();
+  }
+}
+
+/// 把字节/秒格式化成 `2.4 MB/s` 这类文案（0.9.18）。
+String formatSpeedBps(int bps) {
+  if (bps <= 0) return '';
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
+  var v = bps.toDouble();
+  var i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return '${v.toStringAsFixed(v >= 100 || i == 0 ? 0 : 1)} ${units[i]}';
+}
+
 class DownloadTask {
   DownloadTask({
     required this.id,
@@ -65,6 +140,10 @@ class DownloadTask {
 
   /// 已写入字节数
   int bytes = 0;
+
+  /// 当前下载速度（字节/秒）。由下载器的速度计在 tick 里更新（0.9.18），
+  /// 是运行期量，不持久化。
+  int speedBps = 0;
 
   String? filePath;
   String? error;
@@ -176,15 +255,21 @@ class DownloadTask {
     return '${v.toStringAsFixed(v >= 100 || i == 0 ? 0 : 1)} ${units[i]}';
   }
 
+  /// 进度文案（0.9.18）：改成「百分比 + 网速」，不再列分片数。
+  ///   - 下载中：`36% · 2.4 MB/s`（还没测到速度就只显示百分比）
+  ///   - 暂停：`已暂停 · 36%`
+  ///   - 完成：`sizeText`（保持原样）
   String get progressText {
     if (status == TaskStatus.done) return sizeText;
+    final pct = '${(progress.clamp(0.0, 1.0) * 100).round()}%';
     if (status == TaskStatus.paused) {
-      return totalSegments == 0
-          ? '已暂停 · 可继续'
-          : '已暂停 · $doneSegments / $totalSegments 分片';
+      return progress > 0 ? '已暂停 · $pct' : '已暂停 · 可继续';
     }
-    if (totalSegments == 0) return '—';
-    return '$doneSegments / $totalSegments 分片';
+    if (status == TaskStatus.downloading && speedBps > 0) {
+      return '$pct · ${formatSpeedBps(speedBps)}';
+    }
+    if (totalSegments == 0 && progress <= 0) return '—';
+    return pct;
   }
 
   static String newId() {

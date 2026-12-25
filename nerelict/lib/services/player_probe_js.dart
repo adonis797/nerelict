@@ -126,6 +126,43 @@ const String kPlayerProbeJs = r'''
     } catch (e) { return ''; }
   }
 
+  // ---- 占位标题的兜底（0.9.18）----
+  // SPA 页在数据回来之前，document.title 常常是「载入中 | Iwara」「Loading...」这类
+  // 占位（站点 i18n 的 loading.title）。只读它就会把假标题填进嗅探列表和播放器。
+  // 这里识别占位，并依次从 og:title / twitter:title / <h1> 找真标题兜底；
+  // 找不到就原样返回 document.title（不猜）。
+  function isPlaceholderTitle(t) {
+    var s = String(t || '').trim();
+    if (!s) return true;
+    // 「载入中 | Iwara」「Loading… - Site」：占位词可带站点后缀
+    var core = s.split(/\s*[|\-–—·]\s*/)[0].trim();
+    if (!core) return false;
+    return /^(载入中|加载中|正在加载|Loading|loading|Loading\.{0,3}|Lade|読み込み中|読み込中|読み込み|ローディング|불러오는 중|로딩 중|Chargement|Cargando|Caricamento|Загрузка|Ładowanie)\s*\.{0,3}$/i.test(core);
+  }
+
+  function pageTitleBest() {
+    var doc = '';
+    try { doc = String(document.title || '').trim(); } catch (e) {}
+    if (!isPlaceholderTitle(doc)) return doc.slice(0, 120);
+    // 占位：先从页面元信息找真标题（站点常写 og:title / twitter:title）
+    try {
+      var meta = document.querySelector('meta[property="og:title"]') ||
+        document.querySelector('meta[name="og:title"]') ||
+        document.querySelector('meta[name="twitter:title"]');
+      var c = meta && (meta.getAttribute('content') || meta.content || '');
+      c = String(c || '').trim();
+      if (c && !isPlaceholderTitle(c)) return c.slice(0, 120);
+    } catch (e) {}
+    try {
+      var h = document.querySelector('h1');
+      var ht = h && String(h.textContent || '').replace(/\s+/g, ' ').trim();
+      if (ht && ht.length >= 2 && ht.length <= 120 && !isPlaceholderTitle(ht)) {
+        return ht.slice(0, 120);
+      }
+    } catch (e) {}
+    return doc.slice(0, 120);
+  }
+
   function isVisible(el) {
     if (!el) return false;
     try {
@@ -236,7 +273,7 @@ const String kPlayerProbeJs = r'''
     }
     var title = input.title ||
       (record && record.title) ||
-      (document.title || '').slice(0, 120);
+      pageTitleBest();
     var page = input.page || (record && record.page) ||
       (clickBound && ctx.page) || pageNow();
     var cand = {
@@ -391,6 +428,120 @@ const String kPlayerProbeJs = r'''
     }
     if (!items.length) return;
     window.__ssFlashvars = { page: location.href, items: items };
+  }
+
+  // ---- iwara 站点适配（0.9.17）----
+  // iwara 是 React SPA：视频地址来自 api.iwara.tv/video/<id> 的 fileUrl →
+  // filesq.iwara.tv/file/<id>?expires=… 返回一份 sources 数组，每档的 src.view 是
+  // 协议相对、无扩展名的 //<cdn>.iwara.tv/view?hash=…&filename=…_360.mp4&…。
+  // 后缀嗅探不认这种地址，只在本站按来源补一条「progressive、evidence:url」的候选。
+  function isIwaraHost() {
+    try { return /(^|\.)iwara\.tv$/i.test(String(location.hostname || '')); } catch (e) { return false; }
+  }
+
+  function iwaraVideoId() {
+    try {
+      var m = /^\/video\/([A-Za-z0-9]+)/.exec(String(location.pathname || ''));
+      return m ? m[1] : '';
+    } catch (e) { return ''; }
+  }
+
+  function iwaraAbsView(u) {
+    var s = String(u || '').trim();
+    if (!s) return '';
+    if (s.indexOf('//') === 0) s = 'https:' + s;
+    return absolute(s);
+  }
+
+  // sources 数组里 name 是清晰度（如 '360'），preview 是预览不是主视频。
+  function iwaraSourceList(list) {
+    var out = [];
+    if (!list || !list.length) return out;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i] || null;
+      if (!it) continue;
+      var name = String(it.name || '');
+      if (!name || name.toLowerCase() === 'preview') continue;
+      var view = it.src && it.src.view ? iwaraAbsView(it.src.view) : '';
+      if (!view) continue;
+      var qm = /(\d+)/.exec(name);
+      out.push({
+        url: view,
+        name: name,
+        quality: qm ? parseInt(qm[1], 10) : 0
+      });
+    }
+    return out;
+  }
+
+  var iwaraSeenPage = '';
+  var iwaraLoading = '';
+  var iwaraTried = {};
+
+  function iwaraReport(list, title) {
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      var label = it.quality > 0 ? it.quality + 'p' : it.name;
+      reportCandidate({
+        url: it.url,
+        from: 'iwara',
+        evidence: 'url',
+        format: 'progressive',
+        title: title,
+        quality: it.quality,
+        qualityLabel: label,
+        visible: true
+      }, false);
+    }
+  }
+
+  function iwaraFetchJson(url) {
+    try {
+      if (typeof window.fetch !== 'function') return null;
+      return window.fetch(url, {
+        credentials: 'include',
+        headers: { 'Accept': 'application/json' }
+      }).then(function (res) {
+        if (!res || !res.ok) return null;
+        return res.json();
+      }).catch(function () { return null; });
+    } catch (e) { return null; }
+  }
+
+  // iwara 的 document.title 在 SPA 加载完成前是「载入中 | Iwara」（loading.title 的
+  // 本地化文案）——只读 document.title 拿到的是假标题。真标题在 api.iwara.tv/video/<id>
+  // 的 title 字段里，与视频页 H1 一致。0.9.18 起优先用它。
+  function iwaraVideoTitle(video) {
+    var t = '';
+    try { t = String((video && video.title) || '').trim(); } catch (e) {}
+    if (t) return t.slice(0, 120);
+    try { return String(document.title || '').slice(0, 120); } catch (e) { return ''; }
+  }
+
+  function scanIwara() {
+    try {
+      if (!isIwaraHost()) return;
+      var id = iwaraVideoId();
+      if (!id) return;
+      if (iwaraSeenPage === id) return;
+      if (iwaraLoading === id) return;
+      iwaraLoading = id;
+      var finish = function (sources, title) {
+        if (iwaraLoading === id) iwaraLoading = '';
+        if (!sources || !sources.length) return;
+        iwaraSeenPage = id;
+        iwaraReport(sources, title);
+      };
+      iwaraFetchJson('https://api.iwara.tv/video/' + id).then(function (video) {
+        try {
+          var fileUrl = video && video.fileUrl ? String(video.fileUrl) : '';
+          if (!fileUrl) { finish(null, ''); return; }
+          iwaraFetchJson(fileUrl).then(function (list) {
+            finish(iwaraSourceList(list), iwaraVideoTitle(video));
+          });
+        } catch (e) { finish(null, ''); }
+      });
+    } catch (e) {}
   }
 
   function rememberSeen(key) {
@@ -633,6 +784,7 @@ const String kPlayerProbeJs = r'''
 
   window.__ssPlayerScan = function () {
     try { parseFlashvars(); } catch (e) {}
+    try { scanIwara(); } catch (e) {}
     if (document.body || document.documentElement) {
       reportCandidate({
         url: location.href,

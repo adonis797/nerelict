@@ -80,8 +80,34 @@ const String kClickSniffJs = r'''
     } catch (e) { return false; }
   }
 
+  function isPlaceholderTitle(t) {
+    var s = String(t || '').trim();
+    if (!s) return true;
+    var core = s.split(/\s*[|\-–—·]\s*/)[0].trim();
+    if (!core) return false;
+    return /^(载入中|加载中|正在加载|Loading|loading|Loading\.{0,3}|Lade|読み込み中|読み込中|読み込み|ローディング|불러오는 중|로딩 중|Chargement|Cargando|Caricamento|Загрузка|Ładowanie)\s*\.{0,3}$/i.test(core);
+  }
+
   function docTitle() {
-    try { return String(document.title || '').slice(0, 120); } catch (e) { return ''; }
+    try {
+      var t = String(document.title || '').trim();
+      if (!isPlaceholderTitle(t)) return t.slice(0, 120);
+      try {
+        var meta = document.querySelector('meta[property="og:title"]') ||
+          document.querySelector('meta[name="og:title"]') ||
+          document.querySelector('meta[name="twitter:title"]');
+        var c = meta && String(meta.getAttribute('content') || meta.content || '').trim();
+        if (c && !isPlaceholderTitle(c)) return c.slice(0, 120);
+      } catch (e) {}
+      try {
+        var h = document.querySelector('h1');
+        var ht = h && String(h.textContent || '').replace(/\s+/g, ' ').trim();
+        if (ht && ht.length >= 2 && ht.length <= 120 && !isPlaceholderTitle(ht)) {
+          return ht.slice(0, 120);
+        }
+      } catch (e) {}
+      return t.slice(0, 120);
+    } catch (e) { return ''; }
   }
 
   function referencePage() {
@@ -232,6 +258,16 @@ const String kClickSniffJs = r'''
     } catch (e) { return false; }
   }
 
+  // iwara 的视频地址是 //<cdn>.iwara.tv/view?hash=…&filename=…_360.mp4：路径没有扩展名，
+  // 按 host + 路径形状特判成 progressive（0.9.17，仅限 iwara.tv 及其子域）。
+  function isIwaraViewUrl(u) {
+    try {
+      var x = new URL(String(u), location.href);
+      return /(^|\.)iwara\.tv$/i.test(String(x.hostname || '')) &&
+        String(x.pathname || '') === '/view';
+    } catch (e) { return false; }
+  }
+
   function formatOfUrl(u) {
     var raw = String(u || '');
     var clean = raw.split('?')[0].split('#')[0];
@@ -239,6 +275,7 @@ const String kClickSniffJs = r'''
     if (DASH.test(raw)) return 'dash';
     if (TS.test(clean)) return 'segment';
     if (PROG.test(clean)) return 'progressive';
+    if (isIwaraViewUrl(u)) return 'progressive';
     return 'unknown';
   }
 

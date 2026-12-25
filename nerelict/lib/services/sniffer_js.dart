@@ -81,8 +81,36 @@ const String kSniffJs = r'''
     return location.href;
   }
 
+  // document.title 可能还是「载入中 | Iwara」「Loading…」这类 SPA 占位（0.9.18）。
+  // 占位时尝试 og:title / twitter:title / h1 兜底；找不到就原样返回。
+  function isPlaceholderTitle(t) {
+    var s = String(t || '').trim();
+    if (!s) return true;
+    var core = s.split(/\s*[|\-–—·]\s*/)[0].trim();
+    if (!core) return false;
+    return /^(载入中|加载中|正在加载|Loading|loading|Loading\.{0,3}|Lade|読み込み中|読み込中|読み込み|ローディング|불러오는 중|로딩 중|Chargement|Cargando|Caricamento|Загрузка|Ładowanie)\s*\.{0,3}$/i.test(core);
+  }
+
   function pageTitle() {
-    try { return String(document.title || '').slice(0, 120); } catch (e) { return ''; }
+    try {
+      var t = String(document.title || '').trim();
+      if (!isPlaceholderTitle(t)) return t.slice(0, 120);
+      try {
+        var meta = document.querySelector('meta[property="og:title"]') ||
+          document.querySelector('meta[name="og:title"]') ||
+          document.querySelector('meta[name="twitter:title"]');
+        var c = meta && String(meta.getAttribute('content') || meta.content || '').trim();
+        if (c && !isPlaceholderTitle(c)) return c.slice(0, 120);
+      } catch (e) {}
+      try {
+        var h = document.querySelector('h1');
+        var ht = h && String(h.textContent || '').replace(/\s+/g, ' ').trim();
+        if (ht && ht.length >= 2 && ht.length <= 120 && !isPlaceholderTitle(ht)) {
+          return ht.slice(0, 120);
+        }
+      } catch (e) {}
+      return t.slice(0, 120);
+    } catch (e) { return ''; }
   }
 
   function kindOf(u) {

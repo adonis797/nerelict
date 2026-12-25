@@ -183,6 +183,74 @@ function drag(env, from, to, target) {
   check(before === 1 && after === 1, '脚本重复注入不会挂第二套监听');
 }
 
+// ---- 0.9.17 下拉头动画：DOM 桩补 querySelector（按 setAttribute 记下的 data-ss-* 名字递归检索）----
+function makeAnimEnv() {
+  const env = makeEnv();
+  const attrsOf = new WeakMap();
+  function match(el, sel) {
+    const m = attrsOf.get(el) || {};
+    for (const k in m) {
+      const name = k.replace('data-ss-pull-', '').replace('data-ss-', '');
+      if (sel.indexOf(name) >= 0) return true;
+    }
+    return false;
+  }
+  function q(root, sel) {
+    for (const c of root.children || []) {
+      if (match(c, sel)) return c;
+      const deep = q(c, sel);
+      if (deep) return deep;
+    }
+    return null;
+  }
+  env.doc.createElement = () => {
+    const el = makeElement();
+    el.id = '';
+    el.setAttribute = (k, v) => { let m = attrsOf.get(el); if (!m) attrsOf.set(el, (m = {})); m[k] = v; };
+    el.querySelector = (sel) => q(el, sel);
+    el.appendChild = (c) => { el.children.push(c); c.parentNode = el; };
+    el.querySelectorAll = () => [];
+    return el;
+  };
+  env.headOf = () => env.body.children.find((c) => c.children.length > 0) || null;
+  return env;
+}
+
+// ---- 用例 8：0.9.17 下拉头跟手：平移 + 箭头 rotate + 圆环进度 ----
+{
+  const env = makeAnimEnv();
+  env.fire('touchstart', touch(100, env.body));
+  env.fire('touchmove', touch(140, env.body)); // dy = 40 (不足阈值)
+  const head = env.headOf();
+  check(!!head, '下拉时创建头部元素并挂到 body');
+  if (head) {
+    check(!!head.style.transform && /translateY\(/.test(head.style.transform),
+      '下拉时候头部按 dy 平移', head.style.transform);
+    check(head.style.opacity === '1', '下拉时头部可见');
+    const arrow = head.querySelector('arrow');
+    const ring = head.querySelector('ring');
+    check(!!arrow && /rotate\(/.test(arrow.style.transform || ''),
+      '箭头有 rotate 变换', arrow && arrow.style.transform);
+    check(!!ring && /rgba/.test(ring.style.borderColor || ''),
+      '圆环进度有颜色变化', ring && ring.style.borderColor);
+  }
+  env.fire('touchend', touch(140, env.body));
+}
+
+// ---- 用例 9：0.9.17 过阈值松手 → 正在刷新 + 旋转弧 ----
+{
+  const env = makeAnimEnv();
+  env.fire('touchstart', touch(100, env.body));
+  env.fire('touchmove', touch(230, env.body)); // dy = 130 > 72
+  env.fire('touchend', touch(230, env.body));
+  const head = env.headOf();
+  const ring = head && head.querySelector('[data-ss-pull-ring]');
+  const text = head && head.querySelector('text');
+  check(env.posted.length === 1, '过阈值松手仍只发一条 pull');
+  check(!!text && text.textContent === '正在刷新', '松手后文案为 正在刷新', text && text.textContent);
+  check(!!ring && /sspullspin/.test(ring.style.animation || ''), '刷新中圆环挂上旋转弧动画', ring && ring.style.animation);
+}
+
 console.log('');
 if (failures.length === 0) {
   console.log('全部通过：' + passed + ' 项');

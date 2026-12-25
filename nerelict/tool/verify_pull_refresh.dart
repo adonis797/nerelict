@@ -76,6 +76,24 @@ void main() {
   check(js.contains("'松开刷新'") && js.contains("'下拉刷新'") && js.contains("'正在刷新'"),
       '三句提示文案齐全（下拉 / 松开 / 正在刷新）');
 
+  stdout.writeln('=== 6. 0.9.17 下拉头部动画 ===');
+  check(js.contains('function ensureHead()') && js.contains('data-ss-pull-ring'),
+      '头部是自绘圆盘（圆环子节点），不再是单行文字条');
+  check(js.contains('function place(dy)') && js.contains("head.style.transform = 'translateY('"),
+      '按下拉距离跟手平移（translateY）');
+  check(js.contains('function setArrow(rotate)') && js.contains("'rotate('"),
+      '箭头随进度旋转');
+  check(js.contains('function setRing(progress)') && js.contains('borderColor'),
+      '圆环进度随下拉变化');
+  check(js.contains('@keyframes sspullspin') && js.contains('setSpin('),
+      '刷新中显示 CSS 旋转弧（@keyframes 不引外部资源）');
+  check(js.contains('var MAX_PULL = 96;') && js.contains('Math.min(MAX_PULL, dy)'),
+      '最大跟手位移有上限（96px）');
+  check(!js.contains('http://') && !js.contains('https://'),
+      '动画不引任何外部资源');
+  check(js.contains('pointer-events:none') && js.contains("'will-change:transform,opacity'"),
+      '提示层仍不吃触摸');
+
   stdout.writeln('');
   if (failures.isEmpty) {
     stdout.writeln('全部通过：$passed 项断言');
