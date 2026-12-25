@@ -6,6 +6,10 @@
 /// - 无后缀 HLS / DASH 由 `SnifferJs` 的清单与 MIME 元数据补全；
 /// - 候选统一通过 `PlayerChannel` 的 `t:'candidate'` 上报，`isTrusted` 仅在
 ///   点击门控里排除误触，不承担安全边界。
+library;
+
+import 'dart:convert';
+
 const String kPlayerProbeJs = r'''
 (function () {
   if (window.__ssPlayerInjected) {
@@ -385,6 +389,12 @@ const String kPlayerProbeJs = r'''
     return unescapeJs(out);
   }
 
+  // 找 flashvars 的对象字面量（0.9.19 起放宽写法）：
+  //   原来是 `var flashvars = {`；现在也认 `let/const flashvars = {`、`window.flashvars = {`、
+  //   `flashvars = {`，以及 `"flashvars": {` / `'flashvars': {` / `flashvars: {` 这类键值形。
+  // 认不出来的写法照旧返回 ''，不猜。
+  var FLASHVARS_HEAD = /(?:\b(?:var|let|const)\s+)?(?:window\.)?flashvars['"]?\s*[:=]\s*\{/i;
+
   function readFlashvarsLiteral() {
     var scripts = [];
     try { scripts = document.querySelectorAll('script'); } catch (e) { scripts = []; }
@@ -392,7 +402,9 @@ const String kPlayerProbeJs = r'''
       var text = '';
       try { text = scripts[i].textContent || scripts[i].innerHTML || ''; } catch (e) { text = ''; }
       if (!text || text.indexOf('flashvars') < 0) continue;
-      var m = /var\s+flashvars\s*=\s*\{/.exec(text);
+      // 引号包着的键另有前缀：`"flashvars":`。允许可选引号。
+      var m = /"flashvars"\s*:\s*\{|'flashvars'\s*:\s*\{/.exec(text);
+      if (!m) m = FLASHVARS_HEAD.exec(text);
       if (!m) continue;
       var start = text.indexOf('{', m.index);
       if (start < 0) continue;
@@ -920,7 +932,11 @@ const List<(String, String)> kFlashvarsKeys = <(String, String)>[
 /// 字符串感知地找平衡花括号，逐个键手写取值，不执行页面脚本；
 /// 没有可识别直链时返回 null
 FlashvarsInfo? parseFlashvarsHtml(String html, {String? pageUrl}) {
-  final m = RegExp(r'var\s+flashvars\s*=\s*\{').firstMatch(html);
+  // 0.9.19：放宽到 let/const/window.flashvars = {，以及 "flashvars": { 之类的键值形。
+  final m = RegExp(
+    r'''["']?flashvars["']?\s*[:=]\s*\{''',
+    caseSensitive: false,
+  ).firstMatch(html);
   if (m == null) return null;
   final start = html.indexOf('{', m.start);
   if (start < 0) return null;
@@ -1083,6 +1099,73 @@ String _jsStringField(String literal, String key) {
     i++;
   }
   return out.toString();
+}
+
+/// ── iwara 过期重取（0.9.19）──────────────────────────────────────────
+///
+/// iwara 的 view URL 带 `expires`（实测约 1 小时）：过期后 403。回源重取要
+/// 从 referer 的视频页 `/video/<id>` 拿 videoId → `api.iwara.tv/video/<id>` 的 `fileUrl`
+/// → GET 它得到 sources 数组 → 取与旧 URL 同 `filename` 分辨率档的 `src.view`。
+
+/// 从 iwara 视频页 URL 里取 video id：`/video/<id>/<slug>` → `<id>`。取不到返回 ''。
+String iwaraVideoIdFromUrl(String? pageUrl) {
+  if (pageUrl == null || pageUrl.isEmpty) return '';
+  final uri = Uri.tryParse(pageUrl);
+  if (uri == null) return '';
+  final m = RegExp(r'^/video/([A-Za-z0-9]+)').firstMatch(uri.path);
+  return m == null ? '' : m.group(1)!;
+}
+
+/// `api.iwara.tv/video/<id>` 响应里的 `fileUrl`（字符串）；不是 JSON 或没有返回 null。
+String? iwaraFileUrlFromVideoJson(String body) {
+  try {
+    final data = jsonDecode(body);
+    if (data is Map && data['fileUrl'] is String) {
+      final s = (data['fileUrl'] as String).trim();
+      return s.isEmpty ? null : s;
+    }
+  } catch (_) {}
+  return null;
+}
+
+/// `fileUrl` 返回的 sources 数组里的 view 地址列表（只留 name 不是 preview、有 view 的）。
+List<String> iwaraViewsFromSourcesJson(String body) {
+  final out = <String>[];
+  try {
+    final data = jsonDecode(body);
+    if (data is! List) return out;
+    for (final e in data) {
+      if (e is! Map) continue;
+      final name = '${e['name'] ?? ''}';
+      if (name.isEmpty || name.toLowerCase() == 'preview') continue;
+      final src = e['src'];
+      if (src is! Map) continue;
+      var view = '${src['view'] ?? ''}'.trim();
+      if (view.isEmpty) continue;
+      if (view.startsWith('//')) view = 'https:$view';
+      out.add(view);
+    }
+  } catch (_) {}
+  return out;
+}
+
+/// 旧 view URL 的 `filename` 里的分辨率段（`<fileId>_360.mp4` → `360`）。
+String iwaraResolutionOfUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  final m = uri == null ? null : RegExp('_(\\d+)\\.(?:mp4|m4v|webm|mov)', caseSensitive: false)
+      .firstMatch(uri.queryParameters['filename'] ?? '');
+  return m == null ? '' : m.group(1)!;
+}
+
+/// 从新 sources 的 view 列表里给旧 view URL 挑同分辨率的那条；找不到或没变返回 null。
+String? pickIwaraViewFor({required String staleUrl, required List<String> freshViews}) {
+  final stale = staleUrl.trim();
+  final res = iwaraResolutionOfUrl(stale);
+  for (final v in freshViews) {
+    if (v.trim() == stale) continue;
+    if (res.isNotEmpty && iwaraResolutionOfUrl(v) == res) return v.trim();
+  }
+  return null;
 }
 
 /// 打开 Nerelict 或切换标签前，暂停网页里所有 `<video>`，避免同时出声。

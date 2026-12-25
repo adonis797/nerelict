@@ -10,7 +10,7 @@ import 'package:video_player/video_player.dart';
 import '../models/media_format_hint.dart';
 import '../models/player_request.dart';
 import '../services/favorites.dart';
-import '../services/hls_downloader.dart' show isDirectMediaUrl;
+import '../services/hls_downloader.dart' show isDirectMediaUrl, isIwaraViewUrl;
 import '../services/hls_parser.dart' show HlsVariant;
 import '../services/media_source.dart';
 import '../services/native_http.dart';
@@ -20,7 +20,14 @@ import '../services/download_notify.dart';
 import '../services/playback_fallback.dart';
 import '../services/playback_error.dart';
 import '../services/player_probe_js.dart'
-    show FlashvarsInfo, parseFlashvarsHtml, refreshedFlashvarsUrl;
+    show
+        FlashvarsInfo,
+        parseFlashvarsHtml,
+        refreshedFlashvarsUrl,
+        iwaraVideoIdFromUrl,
+        iwaraFileUrlFromVideoJson,
+        iwaraViewsFromSourcesJson,
+        pickIwaraViewFor;
 import '../services/file_share.dart';
 import '../services/floating_handoff.dart';
 import '../services/player_core.dart';
@@ -620,6 +627,12 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       unawaited(_refreshExpiredToken(message));
       return;
     }
+    // iwara 的 view URL 带 expires（约 1 小时）：过期 403 时走 api → fileUrl → sources 换新 view 重试
+    if (_sawForbidden && _canRefreshIwara && !_tokenRefreshTried) {
+      _tokenRefreshTried = true;
+      unawaited(_refreshExpiredIwara(message));
+      return;
+    }
     _showFailure(message, liveProxyError);
   }
 
@@ -690,6 +703,77 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     }
     final html = utf8.decode(response.bytes, allowMalformed: true);
     return parseFlashvarsHtml(html, pageUrl: pageUrl);
+  }
+
+  /// iwara 的 view URL（`…/view?hash=…&expires=…`）且 referer 是 iwara 视频页时可回源重取
+  bool get _canRefreshIwara {
+    if (_source.local || _source.kind != MediaKind.progressive) return false;
+    final uri = Uri.tryParse(_source.url);
+    if (uri == null || !isIwaraViewUrl(uri)) return false;
+    return iwaraVideoIdFromUrl(_source.referer).isNotEmpty;
+  }
+
+  /// iwara 的 view URL 过期（expires ~1h）：拿 referer 的 video id → api → fileUrl → sources
+  /// → 同分辨率换新 view URL → 重试一次。同一次播放会话只试一次。
+  Future<void> _refreshExpiredIwara(String message) async {
+    _refreshingToken = true;
+    final referer = _source.referer!;
+    final id = iwaraVideoIdFromUrl(referer);
+    logD('Player', '403 on expired iwara view, refetch api for $id');
+    try {
+      final freshUrl = await _fetchRefreshedIwaraUrl(id, _source.raw);
+      if (!mounted || _disposed) return;
+      if (freshUrl == null) {
+        logD('Player', 'iwara refresh produced no new url');
+        _refreshingToken = false;
+        _showFailure(message, null);
+        return;
+      }
+      final old = _source;
+      _source = MediaSource.parse(
+        url: freshUrl,
+        title: old.title,
+        referer: old.referer,
+        local: false,
+        headers: old.customHeaders,
+        formatHint: MediaFormatHint.progressive,
+        ephemeralHeaders: old.ephemeralHeaders,
+      );
+      logD('Player', 'iwara view refreshed, retry once');
+      _refreshingToken = false;
+      _fallback.manualRetry();
+      await _retry();
+    } catch (e) {
+      if (!mounted || _disposed) return;
+      _refreshingToken = false;
+      logD('Player', 'iwara refresh failed: $e');
+      _showFailure(message, null);
+    }
+  }
+
+  /// 拿新 view URL：api.iwara.tv/video/`<id>` → fileUrl → GET → sources → 同分辨率
+  Future<String?> _fetchRefreshedIwaraUrl(String videoId, String staleUrl) async {
+    final headers = <String, String>{
+      'User-Agent': MediaSource.userAgent,
+      'Accept': 'application/json',
+    };
+    final api = await NativeHttp.fetch(
+      'https://api.iwara.tv/video/$videoId',
+      headers,
+    );
+    if (api == null || api.status < 200 || api.status >= 300) return null;
+    final fileUrl = iwaraFileUrlFromVideoJson(
+      utf8.decode(api.bytes, allowMalformed: true),
+    );
+    if (fileUrl == null) return null;
+    final sources = await NativeHttp.fetch(fileUrl, headers);
+    if (sources == null || sources.status < 200 || sources.status >= 300) {
+      return null;
+    }
+    final views = iwaraViewsFromSourcesJson(
+      utf8.decode(sources.bytes, allowMalformed: true),
+    );
+    return pickIwaraViewFor(staleUrl: staleUrl, freshViews: views);
   }
 
   void _showFailure(String message, String? liveProxyError) {

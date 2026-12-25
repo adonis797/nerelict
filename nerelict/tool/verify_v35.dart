@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.18+78'), 'pubspec 基础版本为 0.9.18 / code 78');
+  check(pubspec.contains('version: 0.9.19+79'), 'pubspec 基础版本为 0.9.19 / code 79');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.18'"), '设置页版本为 0.9.18');
+  check(settingsFile.contains("appVersion = '0.9.19'"), '设置页版本为 0.9.19');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 77;
+  const int publishedVersionCode = 78;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.18', '当前展示版本为 0.9.18');
+  check(semver == '0.9.19', '当前展示版本为 0.9.19');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4389,6 +4389,36 @@ void main() {
           projectFile('docs/SPECS/v0.9.18-title-and-progress.md')
               .existsSync(),
       'verify_v918 / README / 0.9.18 规格就位');
+
+  stdout.writeln('=== 80. 0.9.19 直链判定补漏（/ 结尾）+ flashvars 兜底 + iwara 过期重取 ===');
+  final dl919 = read('lib/services/hls_downloader.dart');
+  final probe919 = read('lib/services/player_probe_js.dart');
+  final page919 = read('lib/ui/player_page.dart');
+  final readme919 = read('README.md');
+  check(
+      dl919.contains(r'(?:[?#/]|$)'),
+      '_directMediaPattern 认 / 结尾（.mp4/ 直链）');
+  check(
+      probe919.contains('FLASHVARS_HEAD') &&
+          probe919.contains('"flashvars"\\s*:\\s*\\{'),
+      'flashvars 解析兜底：let/const/window./JSON 冒号形');
+  check(
+      page919.contains('_canRefreshIwara') &&
+          page919.contains('_refreshExpiredIwara') &&
+          page919.contains('api.iwara.tv/video/'),
+      'iwara view 过期（403）走 api → fileUrl → sources 换新 view 重试');
+  check(
+      probe919.contains('iwaraVideoIdFromUrl') &&
+          probe919.contains('iwaraFileUrlFromVideoJson') &&
+          probe919.contains('iwaraViewsFromSourcesJson') &&
+          probe919.contains('pickIwaraViewFor'),
+      'iwara 解析 helper 就位（player_probe_js 的 Dart 部分）');
+  check(
+      projectFile('tool/verify_v919.dart').existsSync() &&
+          readme919.contains('v0.9.19') &&
+          projectFile('docs/SPECS/v0.9.19-direct-media-and-iwara-expiry.md')
+              .existsSync(),
+      'verify_v919 / README / 0.9.19 规格就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

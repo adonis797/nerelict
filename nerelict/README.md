@@ -14,6 +14,8 @@
 
 ## 版本历史
 
+> v0.9.19 直链判定补漏 + flashvars 兜底 + iwara 过期重取。rule34video 的 `…_1080p.mp4/?v-acctoken=…` 直链（`.mp4` 后多一个 `/`）原来被 `isDirectMediaUrl` 判 false → 误弹选流面板，现 `_directMediaPattern` 认 `/` 结尾；flashvars 解析放宽到 `let/const/window.flashvars = {`、`"flashvars": {…}` 这些写法；iwara 的 view 直链带 expires（约 1 小时），过期 403 时用 referer 的 video id 走 api → fileUrl → sources 换同分辨率新 view，重试一次。
+>
 > v0.9.18 标题识别增强 + 下载进度（百分比 + 网速）。SPA 页的 `document.title` 还停在「载入中 | Iwara」这类占位时，改从 `og:title` / `twitter:title` / `<h1>` 找真标题（player probe / sniffer / click / float 四条脚本都认占位）；iwara 的真标题直接取 api 的 `video.title`。下载进度不再是「0 / 1 分片」：改成「36% · 2.4 MB/s」，新增速度计 `DownloadSpeedMeter`；暂停显示「已暂停 · 36%」。
 >
 > v0.9.17 iwara 嗅探适配 + 下拉刷新动画。iwara 视频页的直链藏在接口里、是协议相对且没有后缀的 `//<cdn>.iwara.tv/view?…`——原来按后缀判类型一条都认不出。现在页面在 iwara 视频页会走 api.iwara.tv → fileUrl → sources，把每档（`name` 为清晰度）以显式 progressive 上报到嗅探列表；点击 / 下载也认这种地址。下拉刷新换成跟手的圆盘头部：箭头随进度旋转、圆环点亮、松手转圈。

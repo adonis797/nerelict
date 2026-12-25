@@ -317,6 +317,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - **播放器内切音轨**（同上）：`video_player` 不暴露轨道选择，要切轨就得接原生 media3 `TrackSelector` 或自换播放内核，回归面覆盖后台保活、悬浮窗、截帧、进度记忆。下载侧选音轨（`preferredAudioFor`）已满足需求；若只是“记住上次选的音轨语言”，属于可单列的小改动，不与切轨混谈。
 - **字幕闭环**（0.5.0 时决定不做）：字幕只做识别与展示，不随视频下载、不做同名自动匹配。
 - **文档内置预览**：不做。将来若要补，只走系统 `ACTION_VIEW` 把文件外派给别的 App，不自研渲染。
+- **页内查找（find in page）**（2026-12-26 决定暂缓）：`WebViewController` 没有原生 find 接口，只能注入 JS 高亮 + 自绘计数条，是独立一版的工作量；用户暂不做。要重启必须先问用户。
 
 ## 已知限制与踩坑记录
 

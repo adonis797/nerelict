@@ -1527,8 +1527,10 @@ extension _FirstOrNull<T> on List<T> {
   T? get lastOrNull => isEmpty ? null : last;
 }
 
+// 0.9.19：`…_1080p.mp4/?v-acctoken=…` 的 `.mp4` 后面多一个 `/`（rule34video 的直链形态），
+// 老的正则 `(?:[?#]|$)` 不认 `/` 结尾 → isDirectMediaUrl 判 false → 误弹选流面板。
 final RegExp _directMediaPattern =
-    RegExp(r'\.(mp4|m4v|mov|webm|mkv)(?:[?#]|$)', caseSensitive: false);
+    RegExp(r'\.(mp4|m4v|mov|webm|mkv)(?:[?#/]|$)', caseSensitive: false);
 
 /// iwara 的视频直链：`https://<cdn>.iwara.tv/view?hash=…&filename=…_360.mp4&…`
 /// （路径是 `/view`，扩展名只在 query 的 filename 里；0.9.17）。
