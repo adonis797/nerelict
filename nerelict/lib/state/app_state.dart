@@ -17,6 +17,7 @@ import '../services/download_notify.dart';
 import '../services/download_store.dart';
 import '../services/favorites.dart';
 import '../services/file_manager.dart';
+import '../services/file_browser.dart';
 import '../services/file_share.dart';
 import '../services/playlist.dart';
 import '../services/hls_downloader.dart';
@@ -48,6 +49,7 @@ class AppState extends ChangeNotifier {
     this.downloadRetries,
     this.downloadSettings,
   }) {
+    FileTrash.baseDirResolver = appDownloadDir;
     _downloader = HlsDownloader(
       resolveTempDir: _partsDir,
       resolveOutputDir: appDownloadDir,
@@ -657,6 +659,72 @@ class AppState extends ChangeNotifier {
     return restored;
   }
 
+  String _retargetUnder(String path, String fromDir, String toDir) =>
+      '$toDir${path.substring(trimDirPath(fromDir).length)}';
+
+  /// 文件夹重命名 / 移动后：任务、本地续播、收藏与正在播放的本地地址同步改写
+  Future<void> noteFolderMoved({
+    required String fromDir,
+    required String toDir,
+  }) async {
+    final from = trimDirPath(fromDir);
+    final to = trimDirPath(toDir);
+    if (sameDirPath(from, to)) return;
+    for (final task in _tasks) {
+      final f = task.filePath;
+      if (f != null && isUnderDir(trimDirPath(f), from)) {
+        task.filePath = _retargetUnder(trimDirPath(f), from, to);
+      }
+      final m = task.mp4Path;
+      if (m != null && isUnderDir(trimDirPath(m), from)) {
+        task.mp4Path = _retargetUnder(trimDirPath(m), from, to);
+      }
+    }
+    await PlaybackMemory().retargetFolder(fromDir: from, toDir: to);
+    await FavoritesStore().retargetFolder(fromDir: from, toDir: to);
+    _closePlayerIfUnder(from);
+    await refreshLocalFiles(filesChanged: true);
+    _persistNow();
+  }
+
+  /// 文件夹已移入回收站：清掉任务引用、本地续播 / 收藏并刷新列表（文件系统已由调用方搬走）
+  Future<void> noteFolderTrashed(String dir) async {
+    final from = trimDirPath(dir);
+    final orphan = <DownloadTask>[];
+    for (final task in _tasks) {
+      var touched = false;
+      final f = task.filePath;
+      if (f != null && isUnderDir(trimDirPath(f), from)) {
+        task.filePath = null;
+        touched = true;
+      }
+      final m = task.mp4Path;
+      if (m != null && isUnderDir(trimDirPath(m), from)) {
+        task.mp4Path = null;
+        task.conversion = ConversionState.idle;
+        task.conversionError = null;
+        task.mp4Info = null;
+        touched = true;
+      }
+      if (touched &&
+          task.status == TaskStatus.done &&
+          task.filePath == null &&
+          task.mp4Path == null) {
+        task.detached = true;
+        task.cancelRequested = true;
+        orphan.add(task);
+      }
+    }
+    for (final task in orphan) {
+      _tasks.remove(task);
+    }
+    await PlaybackMemory().removeFolder(from);
+    await FavoritesStore().removeFolder(from);
+    _closePlayerIfUnder(from);
+    await refreshLocalFiles(filesChanged: true);
+    _persistNow();
+  }
+
   Future<void> _syncFileSideStores(String oldPath, String? nextPath) async {
     final memory = PlaybackMemory();
     final record = await memory.get('file:$oldPath');
@@ -696,6 +764,16 @@ class AppState extends ChangeNotifier {
     final current = _player;
     if (current != null && current.local && current.url == path) {
       // 正在播放的文件已被改名/删除，关闭浮层避免指向失效地址
+      _player = null;
+      _playerMode = PlayerMode.panel;
+    }
+  }
+
+  void _closePlayerIfUnder(String dir) {
+    final current = _player;
+    if (current != null &&
+      current.local &&
+      isUnderDir(trimDirPath(current.url), trimDirPath(dir))) {
       _player = null;
       _playerMode = PlayerMode.panel;
     }

@@ -4,6 +4,7 @@ import '../models/media_format_hint.dart';
 import 'ad_filter.dart';
 import 'header_policy.dart';
 import 'playback_identity.dart';
+import 'takeover_exceptions.dart';
 
 /// 返回单调递增的时钟读数。测试可注入可控实现，避免依赖墙钟。
 typedef TakeoverNow = Duration Function();
@@ -379,6 +380,7 @@ class TakeoverArbiter {
 
   bool _disposed = false;
   bool _autoTakeover = true;
+  List<String> _takeoverExceptions = const <String>[];
   bool _clickCapture = true;
   bool _visible = true;
   int _pageGeneration = 0;
@@ -402,6 +404,9 @@ class TakeoverArbiter {
   bool get disposed => _disposed;
   int get pageGeneration => _pageGeneration;
   bool get autoTakeover => _autoTakeover;
+  bool _autoFor(String pageUrl) =>
+      _autoTakeover &&
+      !TakeoverExceptions.matchesPage(pageUrl, _takeoverExceptions);
   bool get clickCapture => _clickCapture;
   bool get visible => _visible;
   bool get hasPending => _press != null || _active != null;
@@ -452,6 +457,27 @@ class TakeoverArbiter {
   void setAutoTakeover(bool value) {
     if (_disposed || _autoTakeover == value) return;
     _autoTakeover = value;
+    cancelPending();
+  }
+
+  /// 按站点跳过自动接管的例外规则；规则变化会取消待决自动接管（0.10.3）
+  void setTakeoverExceptions(List<String> rules) {
+    final normalized = <String>[
+      for (final r in rules)
+        if (TakeoverExceptions.normalizeRule(r) != null)
+          TakeoverExceptions.normalizeRule(r)!,
+    ];
+    var same = normalized.length == _takeoverExceptions.length;
+    if (same) {
+      for (var i = 0; i < normalized.length; i++) {
+        if (normalized[i] != _takeoverExceptions[i]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (_disposed || same) return;
+    _takeoverExceptions = normalized;
     cancelPending();
   }
 
@@ -656,7 +682,7 @@ class TakeoverArbiter {
     if (now - targetActive.confirmedAt > clickDeadline) return;
 
     _addCandidate(targetActive.candidates, entry);
-    if (!_autoTakeover) {
+    if (!_autoFor(targetActive.pageUrl)) {
       _maybeEmitManualFloat(targetActive, entry, now);
       return;
     }
@@ -672,7 +698,7 @@ class TakeoverArbiter {
     MediaFormatHint? formatHint,
     int? requestSeq,
   }) {
-    if (_disposed || !_autoTakeover || !_visible) return false;
+    if (_disposed || !_autoFor(url) || !_visible) return false;
     if (_directGeneration == _pageGeneration) return false;
     final normalized = _normalizeFullUrl(url);
     if (normalized == null) return false;
@@ -793,7 +819,7 @@ class TakeoverArbiter {
     active.deadlineTimer = _timers.schedule(clickDeadline, () {
       _onDeadline(active);
     });
-    if (!_autoTakeover) {
+    if (!_autoFor(pageUrl)) {
       for (final entry in initialCandidates) {
         _maybeEmitManualFloat(active, entry, confirmedAt);
       }
@@ -804,7 +830,10 @@ class TakeoverArbiter {
 
   void _refreshObservation(Duration now) {
     final active = _active;
-    if (_disposed || active == null || active.awaitingStop || !_autoTakeover) {
+    if (_disposed ||
+        active == null ||
+        active.awaitingStop ||
+        !_autoFor(active.pageUrl)) {
       return;
     }
     if (now - active.confirmedAt > clickDeadline) return;
@@ -841,11 +870,11 @@ class TakeoverArbiter {
       return;
     }
     final now = _now();
-    if (_autoTakeover && session.firstStrongAt != null) {
+    if (_autoFor(session.pageUrl) && session.firstStrongAt != null) {
       _decide(session, now);
       return;
     }
-    if (_autoTakeover && session.candidates.isNotEmpty) {
+    if (_autoFor(session.pageUrl) && session.candidates.isNotEmpty) {
       final id = session.id;
       _cancelSessionTimers(session);
       _finishActive(TakeoverPhase.cancelled);

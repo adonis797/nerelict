@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'app_paths.dart';
-import 'local_media_scanner.dart';
+import 'folder_manager.dart';
 
 /// 回收站里的一条（0.10.0 回收站页用）。
 class TrashEntry {
@@ -11,6 +11,8 @@ class TrashEntry {
     required this.size,
     required this.modifiedAt,
     this.originPath,
+    this.isDir = false,
+    this.itemCount = 1,
   });
 
   /// `.trash/` 里的实际路径
@@ -25,6 +27,12 @@ class TrashEntry {
 
   /// `.origin` 旁注记下的原路径（全盘删除才有）；没有为 null
   final String? originPath;
+
+  /// 是否是整个文件夹进回收站（0.10.3）
+  final bool isDir;
+
+  /// 文件固定 1；文件夹为子树里的文件数量
+  final int itemCount;
 }
 
 /// 删除先落进回收站，而不是直接 `delete()`。
@@ -50,21 +58,40 @@ class FileTrash {
   /// 原路径旁注的后缀。
   static const String originSuffix = '.origin';
 
+  /// 回归脚本可注入临时下载根；应用运行时不设置
+  static Future<Directory> Function()? debugDownloadDirOverride;
+
+  /// 应用启动时由 AppState 注入真实下载目录解析器，避免本文件依赖 Flutter 插件
+  static Future<Directory> Function()? baseDirResolver;
+
+  static Future<Directory> _baseDir() {
+    final resolver = debugDownloadDirOverride ?? baseDirResolver;
+    if (resolver == null) {
+      throw StateError('FileTrash download directory resolver is not configured');
+    }
+    return resolver();
+  }
+
   /// 把文件移进回收站，返回回收站里的路径；失败返回 null（调用方决定是否硬删）。
   static Future<String?> moveToTrash(String path) async {
     try {
-      final file = File(path);
-      if (!await file.exists()) return null;
-      final base = await appDownloadDir();
+      final source = trimTrailingSep(path);
+      final type =
+          await FileSystemEntity.type(source, followLinks: false);
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.directory) {
+        return null;
+      }
+      final base = await _baseDir();
       final trash = Directory(joinPath(base.path, dirName));
       if (!await trash.exists()) await trash.create(recursive: true);
-      final name = path.split(Platform.pathSeparator).last;
+      final name = source.split(Platform.pathSeparator).last;
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final target = joinPath(trash.path, '${stamp}_$name');
-      if (!await _moveFile(file, target)) return null;
+      if (!await _moveEntity(source, target)) return null;
       // 旁注写在搬完之后：搬失败就不该留下一条指向用户的假记录
       try {
-        await File('$target$originSuffix').writeAsString(path, flush: true);
+        await File('$target$originSuffix').writeAsString(source, flush: true);
       } catch (_) {}
       return target;
     } catch (_) {
@@ -78,28 +105,79 @@ class FileTrash {
   /// `DCIM` …）常常不在同一个挂载点，`rename` 会抛 `EXDEV`。全盘浏览里的文件
   /// 都在公共目录，所以这里必须留一条跨挂载点的退路——宁可多一次 IO，
   /// 也不能让“删除可撤销”在真机上直接失效。
-  static Future<bool> _moveFile(File from, String target) async {
+  static String trimTrailingSep(String path) {
+    var s = path;
+    while (s.length > 1 && s.endsWith(Platform.pathSeparator)) {
+      s = s.substring(0, s.length - 1);
+    }
+    return s;
+  }
+
+  static Future<bool> _moveEntity(String from, String target) async {
+    final type = await FileSystemEntity.type(from, followLinks: false);
+    if (type != FileSystemEntityType.file &&
+        type != FileSystemEntityType.directory) {
+      return false;
+    }
     try {
-      await from.rename(target);
+      if (type == FileSystemEntityType.directory) {
+        await Directory(from).rename(target);
+      } else {
+        await File(from).rename(target);
+      }
       return true;
     } catch (_) {
       // 落到复制路径
     }
     try {
-      await from.copy(target);
+      await _copyEntity(from, target, type);
     } catch (_) {
+      await _deleteEntity(target);
       return false;
     }
     try {
-      await from.delete();
+      await _deleteEntity(from);
     } catch (_) {
       // 源没删掉就等于没删成功：清掉副本，让调用方走原来的失败分支
-      try {
-        await File(target).delete();
-      } catch (_) {}
+      await _deleteEntity(target);
       return false;
     }
     return true;
+  }
+
+  static Future<void> _copyEntity(
+    String from,
+    String target,
+    FileSystemEntityType type,
+  ) async {
+    if (type == FileSystemEntityType.file) {
+      await File(from).copy(target);
+      return;
+    }
+    if (type != FileSystemEntityType.directory) {
+      throw FileSystemException('不支持的文件类型', from);
+    }
+    final dst = Directory(target);
+    await dst.create(recursive: true);
+    await for (final e in Directory(from).list(followLinks: false)) {
+      final name = e.path.split(Platform.pathSeparator).last;
+      await _copyEntity(e.path, joinPath(target, name), e is Directory
+          ? FileSystemEntityType.directory
+          : e is File
+              ? FileSystemEntityType.file
+              : FileSystemEntityType.link);
+    }
+  }
+
+  static Future<void> _deleteEntity(String path) async {
+    try {
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type == FileSystemEntityType.directory) {
+        await Directory(path).delete(recursive: true);
+      } else if (type == FileSystemEntityType.file) {
+        await File(path).delete();
+      }
+    } catch (_) {}
   }
 
   /// 从回收站还原，返回还原后的路径。
@@ -110,8 +188,11 @@ class FileTrash {
   /// 已经不存在的条目返回 null，调用方据此提示“撤销失败”。
   static Future<String?> restore(String trashPath) async {
     try {
-      final file = File(trashPath);
-      if (!await file.exists()) return null;
+      final type = await FileSystemEntity.type(trashPath, followLinks: false);
+      if (type != FileSystemEntityType.file &&
+          type != FileSystemEntityType.directory) {
+        return null;
+      }
       final name = trashPath.split(Platform.pathSeparator).last;
       final cut = name.indexOf('_');
       final original = cut > 0 ? name.substring(cut + 1) : name;
@@ -119,11 +200,12 @@ class FileTrash {
       final originDir = await _readOrigin(trashPath);
       final base = originDir != null && originDir.isNotEmpty
           ? Directory(originDir)
-          : await appDownloadDir();
+          : await _baseDir();
       if (!await base.exists()) await base.create(recursive: true);
 
       var target = joinPath(base.path, original);
-      if (await File(target).exists()) {
+      final targetType = await FileSystemEntity.type(target, followLinks: false);
+      if (targetType != FileSystemEntityType.notFound) {
         // 同名文件已经回来了：加个后缀，绝不覆盖
         final dot = original.lastIndexOf('.');
         final stem = dot > 0 ? original.substring(0, dot) : original;
@@ -132,7 +214,7 @@ class FileTrash {
             base.path, '${stem}_恢复_${DateTime.now().millisecondsSinceEpoch}$ext');
       }
       // 还原同样可能跨挂载点，走与删除一样的搬运逻辑
-      if (!await _moveFile(file, target)) return null;
+      if (!await _moveEntity(trashPath, target)) return null;
       await _clearOrigin(trashPath);
       return target;
     } catch (_) {
@@ -165,16 +247,21 @@ class FileTrash {
     final limit = keep ?? keepFor;
     var removed = 0;
     try {
-      final base = await appDownloadDir();
+      final base = await _baseDir();
       final trash = Directory(joinPath(base.path, dirName));
       if (!await trash.exists()) return 0;
       final now = DateTime.now();
       await for (final entity in trash.list(followLinks: false)) {
-        if (entity is! File) continue;
+        if (entity is! File && entity is! Directory) continue;
         try {
           final stat = await entity.stat();
           if (now.difference(stat.modified) > limit) {
-            await entity.delete();
+            if (entity is Directory) {
+              await entity.delete(recursive: true);
+            } else {
+              await entity.delete();
+            }
+            await _clearOrigin(entity.path);
             removed++;
           }
         } catch (_) {
@@ -191,17 +278,25 @@ class FileTrash {
     try {
       // 过期条目不再展示；启动时的后台清理尚未结束时这里也能立即收敛
       await purgeExpired();
-      final base = await appDownloadDir();
+      final base = await _baseDir();
       final trash = Directory(joinPath(base.path, dirName));
       if (!await trash.exists()) return out;
       await for (final entity in trash.list(followLinks: false)) {
-        if (entity is! File) continue;
+        if (entity is! File && entity is! Directory) continue;
         if (entity.path.endsWith(originSuffix)) continue;
         try {
           final stat = await entity.stat();
           final raw = entity.path.split(Platform.pathSeparator).last;
           final cut = raw.indexOf('_');
           final name = cut > 0 ? raw.substring(cut + 1) : raw;
+          final isDir = entity is Directory;
+          var size = isDir ? 0 : stat.size;
+          var itemCount = isDir ? 0 : 1;
+          if (isDir) {
+            final m = await FolderManager.measureFolder(entity.path);
+            size = m.bytes;
+            itemCount = m.files;
+          }
           String? origin;
           try {
             final note = File('${entity.path}$originSuffix');
@@ -213,9 +308,11 @@ class FileTrash {
           out.add(TrashEntry(
             trashPath: entity.path,
             name: name,
-            size: stat.size,
+            size: size,
             modifiedAt: stat.modified,
             originPath: origin,
+            isDir: isDir,
+            itemCount: itemCount,
           ));
         } catch (_) {}
       }
@@ -227,8 +324,7 @@ class FileTrash {
   /// 彻底删除一条回收站条目（连同 `.origin` 旁注）。
   static Future<bool> purgeOne(String trashPath) async {
     try {
-      final f = File(trashPath);
-      if (await f.exists()) await f.delete();
+      await _deleteEntity(trashPath);
       await _clearOrigin(trashPath);
       return true;
     } catch (_) {
@@ -240,13 +336,17 @@ class FileTrash {
   static Future<int> purgeAll() async {
     var n = 0;
     try {
-      final base = await appDownloadDir();
+      final base = await _baseDir();
       final trash = Directory(joinPath(base.path, dirName));
       if (!await trash.exists()) return 0;
       await for (final entity in trash.list(followLinks: false)) {
-        if (entity is! File) continue;
+        if (entity is! File && entity is! Directory) continue;
         try {
-          await entity.delete();
+          if (entity is Directory) {
+            await entity.delete(recursive: true);
+          } else {
+            await entity.delete();
+          }
           if (!entity.path.endsWith(originSuffix)) n++;
         } catch (_) {}
       }

@@ -5,11 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/download_task.dart';
+import '../services/app_paths.dart' show joinPath;
 import '../services/apk_installer.dart';
 import '../services/file_browser.dart';
 import '../services/file_index.dart';
 import '../services/file_index_cache_path.dart';
 import '../services/file_share.dart';
+import '../services/file_trash.dart';
+import '../services/folder_manager.dart';
 import '../services/local_media_scanner.dart';
 import '../services/media_meta.dart';
 import '../services/media_probe.dart';
@@ -20,8 +23,10 @@ import '../services/storage_scanner.dart';
 import '../state/app_state.dart';
 import '../state/settings_state.dart';
 import 'app_theme.dart';
+import 'dir_shortcuts_sheet.dart';
 import 'download_tasks_page.dart';
 import 'file_manager_sheet.dart';
+import 'folder_move_sheet.dart';
 import 'image_viewer_page.dart';
 import 'mp4_convert_sheet.dart';
 import 'storage_overview_page.dart';
@@ -91,6 +96,8 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   bool _allFilesOk = false;
   String? _indexCachePath;
   bool _cachePathTried = false;
+  FolderManager? _folderManager;
+  String? _folderJournalDir;
 
   // 视图结果缓存：同一快照 + 同条件重复 build 不再过滤 / 排序
   Object? _viewCacheToken;
@@ -252,8 +259,21 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     if (_cachePathTried) return _indexCachePath;
     _cachePathTried = true;
     _indexCachePath = await defaultFileIndexCachePath();
+    if (_indexCachePath != null) {
+      _folderJournalDir = joinPath(
+        File(_indexCachePath!).parent.path,
+        'folder_ops',
+      );
+      _folderManager = FolderManager(journalDir: _folderJournalDir);
+      try {
+        await _folderManager!.recoverPending();
+      } catch (_) {}
+    }
     return _indexCachePath;
   }
+
+  FolderManager get _folders =>
+      _folderManager ??= FolderManager(journalDir: _folderJournalDir);
 
   Future<void> _ensureIndex({bool force = false}) async {
     final cachePath = await _resolveIndexCachePath();
@@ -343,29 +363,35 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   void _enterDir(LocalFile dir) {
     if (!dir.isDir) return;
     _searchDebounce?.cancel();
+    final next = trimDirPath(dir.path);
     setState(() {
-      _browseDir = trimDirPath(dir.path);
+      _browseDir = next;
       _query = '';
       _searchCtrl.clear();
       _searchFocus.unfocus();
       _filter = null;
       _clearSelectionSilently();
     });
+    unawaited(context.read<SettingsState>().noteRecentDirectory(next));
   }
 
   /// 点面包屑上的某一层直接跳过去；根路径写回 null。
   void _jumpToDir(String path) {
     final root = _index.root ?? '';
     _searchDebounce?.cancel();
+    final target = trimDirPath(path);
+    final isRoot = root.isNotEmpty && sameDirPath(target, root);
     setState(() {
-      _browseDir =
-          (root.isNotEmpty && sameDirPath(path, root)) ? null : trimDirPath(path);
+      _browseDir = isRoot ? null : target;
       _query = '';
       _searchCtrl.clear();
       _searchFocus.unfocus();
       _filter = null;
       _clearSelectionSilently();
     });
+    if (!isRoot) {
+      unawaited(context.read<SettingsState>().noteRecentDirectory(target));
+    }
   }
 
   /// 退回上一级目录；目录不在当前主根下或已经到根时回根。
@@ -808,6 +834,343 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     );
   }
 
+  String _rewriteUnder(String path, String from, String to) {
+    final p = trimDirPath(path);
+    final f = trimDirPath(from);
+    final t = trimDirPath(to);
+    if (sameDirPath(p, f)) return t;
+    if (isUnderDir(p, f)) return '$t${p.substring(f.length)}';
+    return p;
+  }
+
+  Future<void> _showNewFolderDialog() async {
+    if (_view != _FilesView.storage || !_allFilesOk) return;
+    final root = trimDirPath(_rootPath);
+    if (root.isEmpty) return;
+    final parent = _scopeDir;
+    final ctrl = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('新建文件夹', style: TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: '文件夹名称'),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('创建'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) {
+      ctrl.dispose();
+      return;
+    }
+    ctrl.dispose();
+    if (raw == null || raw.trim().isEmpty) return;
+    try {
+      final path = await _folders.createFolder(
+        parent: parent,
+        name: raw,
+        root: root,
+      );
+      final stat = await Directory(path).stat();
+      _index.applyFolderAdded(LocalFile(
+        path: trimDirPath(path),
+        name: baseNameOfPath(path),
+        size: 0,
+        modifiedAt: stat.modified,
+        kind: LocalFileKind.other,
+        isDir: true,
+      ));
+      _index.markDirty();
+      unawaited(_ensureIndex());
+      if (mounted) _app.showHint('已新建文件夹 ${baseNameOfPath(path)}');
+    } on FolderConflictException catch (e) {
+      if (mounted) _app.showHint(e.message);
+    } catch (e) {
+      if (mounted) _app.showHint(e.toString());
+    }
+  }
+
+  Future<void> _showFolderMenu(LocalFile folder) async {
+    if (!folder.isDir || _view != _FilesView.storage) return;
+    final p = paletteOf(context);
+    final settings = context.read<SettingsState>();
+    final pinned = settings.isPinnedDirectory(folder.path);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: p.surface,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              leading: Icon(Icons.folder_open_outlined, size: 20, color: p.accent),
+              title: Text(
+                folder.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _enterDir(folder);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.drive_file_rename_outline, size: 20),
+              title: const Text('重命名', style: TextStyle(fontSize: 13.5)),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _renameFolder(folder);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.drive_file_move_outline, size: 20),
+              title: const Text('移动到…', style: TextStyle(fontSize: 13.5)),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _moveFolder(folder);
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                size: 20,
+              ),
+              title: Text(
+                pinned ? '取消常用目录' : '固定到常用目录',
+                style: const TextStyle(fontSize: 13.5),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                unawaited(settings.togglePinnedDirectory(folder.path));
+              },
+            ),
+            ListTile(
+              leading:
+                  const Icon(Icons.delete_outline, size: 20, color: kDanger),
+              title: const Text('删除',
+                  style: TextStyle(fontSize: 13.5, color: kDanger)),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _deleteFolder(folder);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _renameFolder(LocalFile folder) async {
+    final old = trimDirPath(folder.path);
+    final ctrl = TextEditingController(text: folder.name);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重命名文件夹', style: TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: '新的文件夹名称'),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) {
+      ctrl.dispose();
+      return;
+    }
+    ctrl.dispose();
+    if (value == null || value.trim().isEmpty) return;
+    final root = _rootPath;
+    try {
+      final next = await _folders.renameFolder(
+        source: old,
+        newName: value,
+        root: root,
+      );
+      if (sameDirPath(next, old)) return;
+      if (!mounted) return;
+      final nb = _browseDir == null ? null : _rewriteUnder(_browseDir!, old, next);
+      if (nb != _browseDir) setState(() => _browseDir = nb);
+      _index.applyFolderPathChange(old, next);
+      final settings = context.read<SettingsState>();
+      await settings.retargetDirectoryPaths(fromDir: old, toDir: next);
+      await _app.noteFolderMoved(fromDir: old, toDir: next);
+      _index.markDirty();
+      unawaited(_ensureIndex());
+      if (mounted) _app.showHint('已重命名文件夹');
+    } on FolderConflictException catch (e) {
+      if (mounted) _app.showHint(e.message);
+    } catch (e) {
+      if (mounted) _app.showHint(e.toString());
+    }
+  }
+
+  Future<void> _moveFolder(LocalFile folder) async {
+    final root = _rootPath;
+    final old = trimDirPath(folder.path);
+    final dest = await showFolderMoveSheet(
+      context,
+      snapshot: _index.snapshot,
+      root: root,
+      sourcePath: old,
+    );
+    if (dest == null || !mounted) return;
+    FolderMoveOutcome? outcome;
+    try {
+      outcome = await _folders.moveFolder(
+        source: old,
+        targetParent: dest,
+        root: root,
+      );
+    } on FolderConflictException catch (e) {
+      if (!mounted) return;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('目标位置已有同名文件夹', style: TextStyle(fontSize: 16)),
+          content: Text(
+            '不会覆盖已有内容。可自动改名为“${e.suggestedName}”后移动。',
+            style: const TextStyle(fontSize: 13),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('改名并移动'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+      try {
+        outcome = await _folders.moveFolder(
+          source: old,
+          targetParent: dest,
+          root: root,
+          desiredName: e.suggestedName,
+        );
+      } catch (e2) {
+        if (mounted) _app.showHint(e2.toString());
+        return;
+      }
+    } catch (e) {
+      if (mounted) _app.showHint(e.toString());
+      return;
+    }
+    if (!mounted) return;
+    final next = trimDirPath(outcome.path);
+    if (sameDirPath(next, old)) return;
+    final nb = _browseDir == null ? null : _rewriteUnder(_browseDir!, old, next);
+    if (nb != _browseDir) setState(() => _browseDir = nb);
+    _index.applyFolderPathChange(old, next);
+    final settings = context.read<SettingsState>();
+    await settings.retargetDirectoryPaths(fromDir: old, toDir: next);
+    await _app.noteFolderMoved(fromDir: old, toDir: next);
+    _index.markDirty();
+    unawaited(_ensureIndex());
+    if (!mounted) return;
+    final where = sameDirPath(dest, root) ? kStorageRootLabel : baseNameOfPath(dest);
+    _app.showHint(outcome.warning ?? '已移动到 $where');
+  }
+
+  Future<void> _deleteFolder(LocalFile folder) async {
+    final old = trimDirPath(folder.path);
+    final files = _index.snapshot.scopeFilesOf(old);
+    final bytes = files.fold<int>(0, (sum, f) => sum + f.size);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除文件夹？', style: TextStyle(fontSize: 16)),
+        content: Text(
+          '${folder.name}\n文件夹内 ${files.length} 个文件，共 ${_sizeText(bytes)}，'
+          '将整体移入回收站保留 7 天，期间可以撤销。',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: kDanger),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final trashed = await FileTrash.moveToTrash(old);
+    if (!mounted) return;
+    if (trashed == null) {
+      _app.showHint('移入回收站失败，文件夹未删除');
+      return;
+    }
+    _index.applyFolderRemoved(old);
+    final settings = context.read<SettingsState>();
+    await settings.removeDirectoryPath(old);
+    await _app.noteFolderTrashed(old);
+    _index.markDirty();
+    unawaited(_ensureIndex());
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('文件夹已移入回收站（保留 7 天）'),
+        action: SnackBarAction(
+          label: '撤销',
+          onPressed: () async {
+            final n = await _app.restoreFromTrash(<String>[trashed]);
+            if (n > 0) {
+              _index.markDirty();
+              unawaited(_ensureIndex());
+            }
+            if (mounted) {
+              _app.showHint(n > 0 ? '已恢复文件夹' : '恢复失败，文件夹可能已被清理');
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDirShortcuts() async {
+    if (_view != _FilesView.storage) return;
+    final target = await showDirShortcutsSheet(
+      context,
+      root: _rootPath,
+      snapshot: _index.snapshot,
+    );
+    if (target != null && mounted) _jumpToDir(target);
+  }
+
   /// 当前作用域的根（内部存储根）；没有权限时为空串。
   String get _rootPath => _index.root ?? '';
 
@@ -1009,7 +1372,13 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
           selecting: _selecting,
           selected: _selected.contains(file.path),
           onTap: () => _openFile(file),
-          onLongPress: file.isDir ? null : () => _enterSelection(file.path),
+          onLongPress: () {
+            if (file.isDir) {
+              _showFolderMenu(file);
+            } else {
+              _enterSelection(file.path);
+            }
+          },
           onMenu: file.isDir ? null : () => _showRowMenu(file),
         );
       },
@@ -1274,6 +1643,12 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
                 }
                 if (first != null) _enterSelection(first.path);
                 break;
+              case 'new_folder':
+                _showNewFolderDialog();
+                break;
+              case 'dir_shortcuts':
+                _openDirShortcuts();
+                break;
               case 'scan':
                 if (isStorage) {
                   _ensureIndex(force: true);
@@ -1308,6 +1683,11 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
           },
           itemBuilder: (_) => <PopupMenuEntry<String>>[
             const PopupMenuItem<String>(value: 'sort', child: Text('排序方式')),
+            if (isStorage && _allFilesOk)
+              const PopupMenuItem<String>(
+                value: 'new_folder',
+                child: Text('新建文件夹'),
+              ),
             const PopupMenuItem<String>(value: 'select', child: Text('批量选择')),
             PopupMenuItem<String>(
               value: 'scan',
@@ -1315,6 +1695,11 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
             ),
             const PopupMenuItem<String>(value: 'convert', child: Text('MP4 转换')),
             const PopupMenuItem<String>(value: 'downloads', child: Text('下载管理')),
+            if (isStorage && _allFilesOk)
+              const PopupMenuItem<String>(
+                value: 'dir_shortcuts',
+                child: Text('常用与最近目录'),
+              ),
             const PopupMenuItem<String>(value: 'trash', child: Text('回收站')),
             if (isStorage)
               const PopupMenuItem<String>(

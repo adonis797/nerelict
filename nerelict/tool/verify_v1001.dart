@@ -273,10 +273,15 @@ Future<void> _testRealScan() async {
             (d) => d.path.substring(root.path.length + 1).replaceAll('\\', '/'))
         .toSet();
     check(
-        dirRels.containsAll(<String>['Movies', 'Movies/2026', 'Pics', 'Mixed']),
-        '有可显示文件的目录与它的祖先都产出目录项（Movies / Movies/2026 / Pics / Mixed）');
-    check(!dirRels.contains('Empty') && !dirRels.contains('Empty/Nested'),
-        '空目录与其空子目录不出现');
+        dirRels.containsAll(<String>[
+          'Movies',
+          'Movies/2026',
+          'Pics',
+          'Mixed',
+          'Empty',
+          'Empty/Nested',
+        ]),
+        '有文件的目录祖先与真正空目录 / 空子目录都产出目录项');
     check(!dirRels.contains('OnlySegments'), '只剩 HLS 分片的目录不出现');
     check(!dirRels.contains('Junk'), '只剩下载半成品的目录不出现');
     check(result.files.every((f) => !f.isDir), '结果 files 里没有目录');
@@ -286,9 +291,9 @@ Future<void> _testRealScan() async {
     final topDirs =
         childDirsOf(result.dirs, root.path).map((d) => d.name).toSet();
     check(
-        topDirs.containsAll(<String>['Movies', 'Pics', 'Mixed']) &&
-            topDirs.length == 3,
-        '根级直接子目录只有 Movies / Pics / Mixed');
+        topDirs.containsAll(<String>['Movies', 'Pics', 'Mixed', 'Empty']) &&
+            topDirs.length == 4,
+        '根级直接子目录含 Movies / Pics / Mixed / Empty，噪音目录不出现');
     final topFiles =
         childFilesOf(result.files, root.path).map((f) => f.name).toList();
     check(topFiles.length == 1 && topFiles.single == 'root.mp4',
@@ -373,9 +378,9 @@ void _testSourceWiring() {
           ft.contains('_enterDir(file);'),
       '_openFile 先处理文件夹：进入；多选态下不可选');
   check(
-      ft.contains('onLongPress: file.isDir ? null :') &&
+      ft.contains('_showFolderMenu(file)') &&
           ft.contains('onMenu: file.isDir ? null :'),
-      '文件夹不接长按多选与行尾 ⋮ 菜单');
+      '文件夹长按打开管理菜单，行尾仍不挂文件 ⋮ 菜单');
   check(ft.contains('if (widget.selecting && !file.isDir)'), '多选框不给文件夹');
   check(ft.contains('if (widget.file.isDir) return;'), '文件夹不发起媒体元数据探测');
   check(ft.contains('file.isDir ? file.name : file.title'), '文件夹名不按扩展名截断');

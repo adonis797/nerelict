@@ -344,10 +344,11 @@ Future<void> _testWorker() async {
     check(
         out.result.complete &&
             out.result.files.length == 2 &&
-            out.result.dirs.length == 2 &&
+            out.result.dirs.length == 3 &&
             out.result.dirs.any((d) => d.name == 'Movies') &&
-            out.result.dirs.any((d) => d.name == '2026'),
-        'worker 结果含两个文件与有文件支撑的两级目录');
+            out.result.dirs.any((d) => d.name == '2026') &&
+            out.result.dirs.any((d) => d.name == 'Empty'),
+        'worker 结果含两个文件、有文件支撑的两级目录与真正空目录');
     check(chunks >= 1, '扫描过程中收到流式 chunk');
     check(!out.cancelled, '正常完成标记 cancelled = false');
 

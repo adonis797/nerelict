@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/media_format_hint.dart';
+import 'file_browser.dart';
 import 'header_policy.dart';
 
 /// 播放器内“收藏”的一条记录。
@@ -158,6 +159,55 @@ class FavoritesStore {
         kStorageKey,
         jsonEncode(items.map((e) => e.toJson()).toList()),
       );
+    } catch (_) {}
+  }
+
+  String _titleOf(String path) {
+    final name = baseNameOfPath(path);
+    final dot = name.lastIndexOf('.');
+    return dot > 0 ? name.substring(0, dot) : name;
+  }
+
+  /// 文件夹重命名 / 移动：同步本地收藏地址与标题（0.10.3）
+  Future<void> retargetFolder({
+    required String fromDir,
+    required String toDir,
+  }) async {
+    final from = trimDirPath(fromDir);
+    final to = trimDirPath(toDir);
+    if (sameDirPath(from, to)) return;
+    try {
+      final items = await all();
+      var changed = false;
+      for (var i = 0; i < items.length; i++) {
+        final e = items[i];
+        if (!e.local || !isUnderDir(trimDirPath(e.url), from)) continue;
+        final newUrl = '$to${trimDirPath(e.url).substring(from.length)}';
+        items[i] = FavoriteItem(
+          url: newUrl,
+          title: _titleOf(newUrl),
+          addedAt: e.addedAt,
+          local: true,
+          referer: e.referer,
+          headers: e.headers,
+          formatHint: e.formatHint,
+        );
+        changed = true;
+      }
+      if (changed) await _write(items);
+    } catch (_) {}
+  }
+
+  /// 文件夹进回收站：移除指向其下本地文件的收藏（0.10.3）
+  Future<void> removeFolder(String dir) async {
+    final from = trimDirPath(dir);
+    try {
+      final items = await all();
+      final before = items.length;
+      items.removeWhere(
+        (e) => e.local && isUnderDir(trimDirPath(e.url), from),
+      );
+      if (items.length != before) await _write(items);
     } catch (_) {}
   }
 }

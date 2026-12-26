@@ -307,6 +307,72 @@ class FileIndex {
     _notify();
   }
 
+  /// 目录操作后就地重建快照：新建文件夹（0.10.3）
+  void applyFolderAdded(LocalFile dir) {
+    if (!dir.isDir) return;
+    final path = trimDirPath(dir.path);
+    if (_snapshot.dirs.any((d) => sameDirPath(d.path, path))) return;
+    _snapshot = FileIndexSnapshot.build(
+      files: _snapshot.files,
+      dirs: <LocalFile>[..._snapshot.dirs, dir],
+      root: _root ?? _snapshot.root,
+      extraRoots: _extraRoots.isEmpty ? _snapshot.extraRoots : _extraRoots,
+    );
+    _notify();
+  }
+
+  /// 目录重命名 / 移动后就地改写整棵子树的路径（0.10.3）
+  void applyFolderPathChange(String from, String to) {
+    final oldDir = trimDirPath(from);
+    final newDir = trimDirPath(to);
+    if (sameDirPath(oldDir, newDir)) return;
+
+    LocalFile rewrite(LocalFile f) {
+      final p = trimDirPath(f.path);
+      if (!isUnderDir(p, oldDir) && !sameDirPath(p, oldDir)) return f;
+      final next = sameDirPath(p, oldDir)
+          ? newDir
+          : '$newDir${p.substring(oldDir.length)}';
+      return LocalFile(
+        path: next,
+        name: baseNameOfPath(next),
+        size: f.size,
+        modifiedAt: f.modifiedAt,
+        kind: f.kind,
+        isDir: f.isDir,
+      );
+    }
+
+    _snapshot = FileIndexSnapshot.build(
+      files: <LocalFile>[for (final f in _snapshot.files) rewrite(f)],
+      dirs: <LocalFile>[for (final d in _snapshot.dirs) rewrite(d)],
+      root: _root ?? _snapshot.root,
+      extraRoots: _extraRoots.isEmpty ? _snapshot.extraRoots : _extraRoots,
+    );
+    _notify();
+  }
+
+  /// 目录删除 / 移入回收站后就地移除整棵子树（0.10.3）
+  void applyFolderRemoved(String dir) {
+    final target = trimDirPath(dir);
+    bool under(LocalFile f) =>
+        isUnderDir(trimDirPath(f.path), target) ||
+        sameDirPath(trimDirPath(f.path), target);
+    _snapshot = FileIndexSnapshot.build(
+      files: <LocalFile>[
+        for (final f in _snapshot.files)
+          if (!under(f)) f,
+      ],
+      dirs: <LocalFile>[
+        for (final d in _snapshot.dirs)
+          if (!under(d)) d,
+      ],
+      root: _root ?? _snapshot.root,
+      extraRoots: _extraRoots.isEmpty ? _snapshot.extraRoots : _extraRoots,
+    );
+    _notify();
+  }
+
   List<LocalFile> _pruneDirsAfterMove(
     String from,
     List<LocalFile> remaining,

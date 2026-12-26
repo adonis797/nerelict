@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.10.2+82'), 'pubspec 基础版本为 0.10.2 / code 82');
+  check(pubspec.contains('version: 0.10.3+83'), 'pubspec 基础版本为 0.10.3 / code 83');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.10.2'"), '设置页版本为 0.10.2');
+  check(settingsFile.contains("appVersion = '0.10.3'"), '设置页版本为 0.10.3');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 81;
+  const int publishedVersionCode = 82;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.10.2', '当前展示版本为 0.10.2');
+  check(semver == '0.10.3', '当前展示版本为 0.10.3');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -1105,7 +1105,10 @@ void main() {
   final trash37 = read('lib/services/file_trash.dart');
   check(trash37.contains('originSuffix') && trash37.contains('_readOrigin'),
       '回收站记录原路径，撤销回到删除前的目录');
-  check(trash37.contains('_moveFile') && trash37.contains('from.copy(target)'),
+  check(
+      trash37.contains('_moveEntity') &&
+          trash37.contains('_copyEntity') &&
+          trash37.contains('File(from).copy(target)'),
       '跨挂载点时 rename 失败退回“复制 + 删源”（Android 11+ 公共目录与私有目录不同挂载点）');
   check(files37.contains('_applyMoved'), '改名 / 删除后就地回写全盘列表');
   // 返回键必须先把“页面自己的子状态”问一遍：
@@ -1740,7 +1743,7 @@ void main() {
       overviewPage.contains('deleteDownloadedFile') &&
           !overviewPage.contains('File(path).delete()'),
       '删除走 AppState → FileTrash，不在页面里硬删');
-  check(read('lib/services/file_trash.dart').contains('from.copy(target)'),
+  check(read('lib/services/file_trash.dart').contains('File(from).copy(target)'),
       '回收站保留“复制 + 删源”退路（Android 11+ 跨挂载点 EXDEV）');
 
   // ---- 下载完成通知：两端名字一致 ----
@@ -4493,11 +4496,11 @@ void main() {
           filesTab101.contains('_index.snapshot.countsFor(_scopeDir)'),
       '筛选与搜索以当前目录子树为范围，根级仍是全盘口径');
   check(
-      filesTab101.contains('onLongPress: file.isDir ? null :') &&
+      filesTab101.contains('_showFolderMenu(file)') &&
           filesTab101.contains('onMenu: file.isDir ? null :') &&
           filesTab101.contains('if (widget.selecting && !file.isDir)') &&
           filesTab101.contains('if (widget.file.isDir) return;'),
-      '文件夹不参与多选 / 行菜单 / 元数据探测');
+      '文件夹可长按管理，不参与多选 / 行内 ⋮ / 元数据探测');
   check(
       projectFile('tool/verify_v1001.dart').existsSync() &&
           readme101.contains('v0.10.1') &&
@@ -4550,6 +4553,82 @@ void main() {
           readme102.contains('v0.10.2') &&
           projectFile('docs/SPECS/v0.10.2-index-engine.md').existsSync(),
       '上限放宽到 5 万；verify_v1002 / bench_file_index / README / 0.10.2 规格就位');
+
+  stdout.writeln('=== 84. 0.10.3 目录管理完整版 + 按站点自动接管例外 ===');
+  final folderMgr103 = read('lib/services/folder_manager.dart');
+  final trash103 = read('lib/services/file_trash.dart');
+  final filesTab103 = read('lib/ui/files_tab.dart');
+  final settings103 = read('lib/state/settings_state.dart');
+  final settingsTab103 = read('lib/ui/settings_tab.dart');
+  final arbiter103 = read('lib/services/takeover_arbiter.dart');
+  final session103 = read('lib/services/browser_session.dart');
+  final windows103 = read('lib/ui/browser_windows_page.dart');
+  final readme103 = read('README.md');
+  check(
+      folderMgr103.contains('class FolderManager') &&
+          folderMgr103.contains('createFolder(') &&
+          folderMgr103.contains('renameFolder(') &&
+          folderMgr103.contains('moveFolder(') &&
+          folderMgr103.contains('_moveByCopy(') &&
+          folderMgr103.contains('recoverPending(') &&
+          folderMgr103.contains('_verifyManifest(') &&
+          folderMgr103.contains('FolderConflictException'),
+      'FolderManager：新建 / 重命名 / 移动 / 冲突 / 日志恢复与校验');
+  check(
+      trash103.contains('final bool isDir') &&
+          trash103.contains('_copyEntity(') &&
+          trash103.contains('Directory(path).delete(recursive: true)') &&
+          trash103.contains('measureFolder(') &&
+          read('lib/ui/trash_page.dart').contains("entry.isDir ? '文件夹"),
+      '回收站支持目录条目、递归搬运 / 还原 / 彻底删除');
+  check(
+      read('lib/services/storage_scanner.dart')
+              .contains('files.isEmpty &&') &&
+          read('lib/services/storage_scanner.dart').contains('dirs.isEmpty') &&
+          read('lib/services/file_index.dart').contains('void applyFolderAdded') &&
+          read('lib/services/file_index.dart')
+              .contains('void applyFolderPathChange') &&
+          read('lib/services/file_index.dart')
+              .contains('void applyFolderRemoved'),
+      '真正空目录可扫描；FileIndex 支持目录新增 / 路径改写 / 子树移除');
+  check(
+      filesTab103.contains('_showNewFolderDialog') &&
+          filesTab103.contains('_showFolderMenu') &&
+          filesTab103.contains('_renameFolder') &&
+          filesTab103.contains('_moveFolder') &&
+          filesTab103.contains('_deleteFolder') &&
+          filesTab103.contains('_openDirShortcuts') &&
+          filesTab103.contains('showFolderMoveSheet') &&
+          filesTab103.contains('FileTrash.moveToTrash(old)') &&
+          filesTab103.contains('noteFolderMoved') &&
+          filesTab103.contains('noteFolderTrashed'),
+      '文件页长按文件夹管理与最近 / 常用入口接线');
+  check(
+      settings103.contains("_kRecentDirs = 'recent_dirs'") &&
+          settings103.contains("_kPinnedDirs = 'pinned_dirs'") &&
+          settings103.contains("_kTakeoverExceptions = 'takeover_exceptions'") &&
+          settings103.contains('noteRecentDirectory') &&
+          settings103.contains('togglePinnedDirectory') &&
+          settings103.contains('retargetDirectoryPaths') &&
+          settings103.contains('removeDirectoryPath'),
+      '最近 / 常用目录与例外规则持久化、目录迁移');
+  check(
+      arbiter103.contains('setTakeoverExceptions') &&
+          arbiter103.contains('_autoFor(') &&
+          arbiter103.contains('TakeoverExceptions.matchesPage') &&
+          session103.contains('setTakeoverExceptions') &&
+          windows103.contains('setTakeoverExceptions(_settings.takeoverExceptions)') &&
+          settingsTab103.contains('自动接管例外站点') &&
+          settingsTab103.contains('_showTakeoverExceptions') &&
+          projectFile('lib/services/takeover_exceptions.dart').existsSync(),
+      '按站点跳过自动接管：规则匹配、设置 UI、会话同步、不自动打开/停声');
+  check(
+      projectFile('lib/ui/folder_move_sheet.dart').existsSync() &&
+          projectFile('lib/ui/dir_shortcuts_sheet.dart').existsSync() &&
+          projectFile('tool/verify_v1003.dart').existsSync() &&
+          readme103.contains('v0.10.3') &&
+          projectFile('docs/SPECS/v0.10.3-folder-management.md').existsSync(),
+      '移动选择器 / 常用面板 / verify_v1003 / README / 0.10.3 规格就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

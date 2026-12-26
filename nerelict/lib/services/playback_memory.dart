@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/media_format_hint.dart';
+import 'file_browser.dart';
 import 'header_policy.dart';
 
 /// 一条播放进度记忆（断点续播 / 下载页“继续观看”入口的数据源）。
@@ -242,6 +243,78 @@ class PlaybackMemory {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove(kStorageKey);
         await prefs.remove(kLegacyStorageKey);
+      } catch (_) {}
+    });
+  }
+
+  String _retargetPath(String path, String fromDir, String toDir) =>
+      '$toDir${path.substring(trimDirPath(fromDir).length)}';
+
+  String _titleOf(String path) {
+    final name = baseNameOfPath(path);
+    final dot = name.lastIndexOf('.');
+    return dot > 0 ? name.substring(0, dot) : name;
+  }
+
+  /// 文件夹重命名 / 移动：同步本地续播记录的 url 与 file: 键（0.10.3）
+  Future<void> retargetFolder({
+    required String fromDir,
+    required String toDir,
+  }) async {
+    final from = trimDirPath(fromDir);
+    final to = trimDirPath(toDir);
+    if (sameDirPath(from, to)) return;
+    await _enqueue(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final items = await _readAll();
+        var changed = false;
+        for (var i = 0; i < items.length; i++) {
+          final r = items[i];
+          if (!r.local || !isUnderDir(trimDirPath(r.url), from)) continue;
+          final newUrl = _retargetPath(trimDirPath(r.url), from, to);
+          items[i] = PlaybackRecord(
+            key: 'file:$newUrl',
+            url: newUrl,
+            title: _titleOf(newUrl),
+            positionMs: r.positionMs,
+            durationMs: r.durationMs,
+            speed: r.speed,
+            updatedAt: r.updatedAt,
+            local: true,
+            referer: r.referer,
+            customHeaders: r.customHeaders,
+            formatHint: r.formatHint,
+          );
+          changed = true;
+        }
+        if (!changed) return;
+        final seen = <String>{};
+        items.removeWhere((r) => !seen.add(r.key));
+        await prefs.setString(
+          kStorageKey,
+          jsonEncode(items.map((r) => r.toJson()).toList()),
+        );
+      } catch (_) {}
+    });
+  }
+
+  /// 文件夹进回收站：移除其下本地文件的续播记录（0.10.3）
+  Future<void> removeFolder(String dir) async {
+    final from = trimDirPath(dir);
+    await _enqueue(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final items = await _readAll();
+        final before = items.length;
+        items.removeWhere(
+          (r) => r.local && isUnderDir(trimDirPath(r.url), from),
+        );
+        if (items.length == before) return;
+        await prefs.setString(
+          kStorageKey,
+          jsonEncode(items.map((r) => r.toJson()).toList()),
+        );
       } catch (_) {}
     });
   }

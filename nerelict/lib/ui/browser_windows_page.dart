@@ -321,7 +321,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     for (final session in _sessions.values.toList(growable: false)) {
       session
         ..setAutoTakeover(_settings.autoTakeover)
-        ..setClickCapture(_settings.clickCapture);
+        ..setClickCapture(_settings.clickCapture)
+        ..setTakeoverExceptions(_settings.takeoverExceptions);
     }
   }
 
@@ -586,7 +587,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     _sessions[id] = session;
     session
       ..setAutoTakeover(_settings.autoTakeover)
-      ..setClickCapture(_settings.clickCapture);
+      ..setClickCapture(_settings.clickCapture)
+      ..setTakeoverExceptions(_settings.takeoverExceptions);
     _syncSessionVisibility();
     _hostTicker.tick();
     // 0.8.3：冷启动恢复时活动标签的 view 可能晚于别的标签就绪，

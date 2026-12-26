@@ -222,7 +222,7 @@ Future<StorageScanResult> scanAllStorage({
   );
 }
 
-Future<void> _walk(
+Future<bool> _walk(
   Directory dir,
   List<LocalFile> out,
   List<LocalFile> dirsOut,
@@ -230,24 +230,24 @@ Future<void> _walk(
   required int depth,
   required bool includeNoise,
 }) async {
-  if (ctx.cancelled) return;
-  if (ctx.files >= kStorageScanMaxFiles) return;
-  if (depth > kStorageScanMaxDepth) return;
+  if (ctx.cancelled) return false;
+  if (ctx.files >= kStorageScanMaxFiles) return false;
+  if (depth > kStorageScanMaxDepth) return false;
 
   final name = _baseName(dir.path);
   // 任意层级的隐藏目录跳过
-  if (name.startsWith('.')) return;
+  if (name.startsWith('.')) return false;
   // 系统/应用私有目录任意层级都跳过
-  if (kStorageSkipDirs.contains(name)) return;
+  if (kStorageSkipDirs.contains(name)) return false;
   if (!includeNoise && kNoiseDirNames.contains(name.toLowerCase())) {
     ctx.noiseDirs++;
-    return;
+    return false;
   }
   // 带 .nomedia 的目录等于“声明此处不是媒体”——缓存、缩略图、解密前的
   // 私有素材都会这么标；系统媒体库同样不索引，这里保持一致。
   if (depth > 1 && !includeNoise && await _hasNoMediaMarker(dir)) {
     ctx.noiseDirs++;
-    return;
+    return false;
   }
 
   // 目录项只在它有子孙文件被收录时才吐出去（见文件收录处），这里先登记候选。
@@ -278,7 +278,7 @@ Future<void> _walk(
     await for (final entity in dir.list(followLinks: false)) {
       if (ctx.cancel()) {
         ctx.cancelled = true;
-        return;
+        return false;
       }
       if (_baseName(entity.path).startsWith('.')) continue;
       if (entity is Directory) {
@@ -302,10 +302,10 @@ Future<void> _walk(
 
   for (final file in files) {
     if (ctx.cancel()) {
-      ctx.cancelled = true;
-      return;
-    }
-    if (ctx.files >= kStorageScanMaxFiles) return;
+        ctx.cancelled = true;
+        return false;
+      }
+    if (ctx.files >= kStorageScanMaxFiles) return false;
 
     final itemName = _baseName(file.path);
     if (looksLikePartFile(itemName)) {
@@ -370,11 +370,39 @@ Future<void> _walk(
     return byPriority != 0 ? byPriority : a.path.compareTo(b.path);
   });
 
+  var childVisible = false;
   for (final child in dirs) {
-    if (ctx.cancelled || ctx.files >= kStorageScanMaxFiles) return;
-    await _walk(child, out, dirsOut, ctx,
-        depth: depth + 1, includeNoise: includeNoise);
+    if (ctx.cancelled || ctx.files >= kStorageScanMaxFiles) return false;
+    if (await _walk(child, out, dirsOut, ctx,
+        depth: depth + 1, includeNoise: includeNoise)) {
+      childVisible = true;
+    }
   }
+
+  // 真正空的目录（没有非隐藏文件 / 子目录）也产出目录项，供“新建文件夹”后可见；
+  // 只剩被过滤的分片 / 半成品 / 空文件 / 噪音子目录的目录仍不产出
+  if (ctx.collectDirs && depth > 1) {
+    final path = trimDirPath(dir.path);
+    if (!ctx.emittedDirs.contains(path) &&
+        !childVisible &&
+        files.isEmpty &&
+        dirs.isEmpty) {
+      String? p = path;
+      var added = false;
+      while (p != null) {
+        final entry = ctx.dirCandidates[p];
+        if (entry == null) break;
+        if (ctx.emittedDirs.add(p)) {
+          dirsOut.add(entry);
+          added = true;
+        }
+        p = parentDirOf(p);
+      }
+      if (added) ctx.emit(out, dirsOut);
+    }
+    return ctx.emittedDirs.contains(path);
+  }
+  return childVisible || ctx.emittedDirs.isNotEmpty;
 }
 
 int _dirPriority(String name) {

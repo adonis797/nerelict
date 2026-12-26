@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/theme_mode.dart';
+import '../services/file_browser.dart';
 import '../services/streaming_proxy.dart';
+import '../services/takeover_exceptions.dart';
 
 /// 播放缓存上限的可选档位（MB），设置页与持久化共用。
 const List<int> kCacheLimitOptionsMb = <int>[64, 128, 256, 512, 1024];
@@ -64,6 +68,12 @@ class SettingsState extends ChangeNotifier {
   static const _kFilesSortBy = 'files_sort_by';
   static const _kFilesSortDesc = 'files_sort_desc';
 
+  /// 0.10.3：目录管理最近 / 常用与按站点自动接管例外
+  static const _kRecentDirs = 'recent_dirs';
+  static const _kPinnedDirs = 'pinned_dirs';
+  static const _kTakeoverExceptions = 'takeover_exceptions';
+  static const int maxRecentDirs = 8;
+
   /// 用户自选下载位置（SAF 目录树 URI）与友好名称，由 AppState 读取
   static const kDownloadDirUri = 'download_dir_uri';
   static const kDownloadDirName = 'download_dir_name';
@@ -117,6 +127,10 @@ class SettingsState extends ChangeNotifier {
   /// 文件页排序（0.10.0）：字段值同 files_tab 的 `_SortBy` 的 name。
   String _filesSortBy = 'modified';
   bool _filesSortDesc = true;
+
+  List<String> _recentDirs = <String>[];
+  List<String> _pinnedDirs = <String>[];
+  List<String> _takeoverExceptions = <String>[];
 
   bool _ready = false;
 
@@ -179,6 +193,10 @@ class SettingsState extends ChangeNotifier {
   /// 文件页排序字段（0.10.0）：'modified' | 'name' | 'size' | 'duration'。
   String get filesSortBy => _filesSortBy;
   bool get filesSortDesc => _filesSortDesc;
+  List<String> get recentDirs => List<String>.unmodifiable(_recentDirs);
+  List<String> get pinnedDirs => List<String>.unmodifiable(_pinnedDirs);
+  List<String> get takeoverExceptions =>
+      List<String>.unmodifiable(_takeoverExceptions);
 
   Future<void> load() async {
     try {
@@ -223,6 +241,18 @@ class SettingsState extends ChangeNotifier {
         _filesSortBy = sortBy!;
       }
       _filesSortDesc = prefs.getBool(_kFilesSortDesc) ?? true;
+      _recentDirs = _decodeStringList(prefs.getString(_kRecentDirs));
+      if (_recentDirs.length > maxRecentDirs) {
+        _recentDirs = _recentDirs.sublist(0, maxRecentDirs);
+      }
+      _pinnedDirs = _decodeStringList(prefs.getString(_kPinnedDirs));
+      _takeoverExceptions = <String>{
+        for (final raw in _decodeStringList(
+          prefs.getString(_kTakeoverExceptions),
+        ))
+          if (TakeoverExceptions.normalizeRule(raw) != null)
+            TakeoverExceptions.normalizeRule(raw)!,
+      }.toList();
     } catch (_) {
       // 读不到就用默认值，不影响启动
     }
@@ -459,5 +489,130 @@ class SettingsState extends ChangeNotifier {
       await prefs.setString(_kFilesSortBy, by);
       await prefs.setBool(_kFilesSortDesc, desc);
     } catch (_) {}
+  }
+
+  static List<String> _decodeStringList(dynamic raw) {
+    if (raw is! String || raw.trim().isEmpty) return <String>[];
+    try {
+      final list = jsonDecode(raw);
+      if (list is! List) return <String>[];
+      return <String>[
+        for (final e in list)
+          if (e is String && e.trim().isNotEmpty) e.trim(),
+      ];
+    } catch (_) {
+      return <String>[];
+    }
+  }
+
+  Future<void> _saveStringList(String key, List<String> values) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(key, jsonEncode(values));
+    } catch (_) {}
+  }
+
+  String _retargetDir(String path, String from, String to) {
+    final p = trimDirPath(path);
+    if (sameDirPath(p, from)) return to;
+    if (isUnderDir(p, from)) return '$to${p.substring(from.length)}';
+    return p;
+  }
+
+  /// 进入目录时记入最近；最多 8 条、去重后置顶（0.10.3）
+  Future<void> noteRecentDirectory(String path) async {
+    final p = trimDirPath(path);
+    if (p.isEmpty) return;
+    _recentDirs.removeWhere((e) => sameDirPath(e, p));
+    _recentDirs.insert(0, p);
+    if (_recentDirs.length > maxRecentDirs) {
+      _recentDirs = _recentDirs.sublist(0, maxRecentDirs);
+    }
+    notifyListeners();
+    await _saveStringList(_kRecentDirs, _recentDirs);
+  }
+
+  /// 固定 / 取消固定常用目录（0.10.3）
+  Future<void> togglePinnedDirectory(String path) async {
+    final p = trimDirPath(path);
+    if (p.isEmpty) return;
+    final existed = _pinnedDirs.any((e) => sameDirPath(e, p));
+    if (existed) {
+      _pinnedDirs.removeWhere((e) => sameDirPath(e, p));
+    } else {
+      _pinnedDirs.removeWhere((e) => sameDirPath(e, p));
+      _pinnedDirs.add(p);
+    }
+    notifyListeners();
+    await _saveStringList(_kPinnedDirs, _pinnedDirs);
+  }
+
+  bool isPinnedDirectory(String path) =>
+      _pinnedDirs.any((e) => sameDirPath(e, path));
+
+  /// 文件夹重命名 / 移动后同步最近与常用目录（0.10.3）
+  Future<void> retargetDirectoryPaths({
+    required String fromDir,
+    required String toDir,
+  }) async {
+    final from = trimDirPath(fromDir);
+    final to = trimDirPath(toDir);
+    if (sameDirPath(from, to)) return;
+    var changed = false;
+    List<String> mapList(List<String> src) {
+      final out = <String>[];
+      for (final e in src) {
+        final next = _retargetDir(e, from, to);
+        if (next != e) changed = true;
+        if (!out.any((x) => sameDirPath(x, next))) out.add(next);
+      }
+      return out;
+    }
+
+    final recent = mapList(_recentDirs);
+    final pinned = mapList(_pinnedDirs);
+    if (!changed) return;
+    _recentDirs = recent;
+    _pinnedDirs = pinned;
+    notifyListeners();
+    await _saveStringList(_kRecentDirs, _recentDirs);
+    await _saveStringList(_kPinnedDirs, _pinnedDirs);
+  }
+
+  /// 文件夹被删除 / 移入回收站后清除失效记录（0.10.3）
+  Future<void> removeDirectoryPath(String path) async {
+    final p = trimDirPath(path);
+    bool affected(String e) =>
+        sameDirPath(e, p) || isUnderDir(trimDirPath(e), p);
+    final recent = _recentDirs.where((e) => !affected(e)).toList();
+    final pinned = _pinnedDirs.where((e) => !affected(e)).toList();
+    if (recent.length == _recentDirs.length &&
+        pinned.length == _pinnedDirs.length) {
+      return;
+    }
+    _recentDirs = recent;
+    _pinnedDirs = pinned;
+    notifyListeners();
+    await _saveStringList(_kRecentDirs, _recentDirs);
+    await _saveStringList(_kPinnedDirs, _pinnedDirs);
+  }
+
+  /// 新增一条自动接管例外；格式非法返回 false（0.10.3）
+  Future<bool> addTakeoverException(String raw) async {
+    final rule = TakeoverExceptions.normalizeRule(raw);
+    if (rule == null) return false;
+    if (_takeoverExceptions.contains(rule)) return true;
+    _takeoverExceptions = <String>[..._takeoverExceptions, rule];
+    notifyListeners();
+    await _saveStringList(_kTakeoverExceptions, _takeoverExceptions);
+    return true;
+  }
+
+  Future<void> removeTakeoverException(String raw) async {
+    final rule = TakeoverExceptions.normalizeRule(raw) ?? raw;
+    if (!_takeoverExceptions.contains(rule)) return;
+    _takeoverExceptions = _takeoverExceptions.where((e) => e != rule).toList();
+    notifyListeners();
+    await _saveStringList(_kTakeoverExceptions, _takeoverExceptions);
   }
 }

@@ -174,6 +174,12 @@ class BrowserSession {
     if (value) _maybeStartDirectMedia();
   }
 
+  /// 按站点跳过自动接管的例外规则（0.10.3）
+  void setTakeoverExceptions(List<String> rules) {
+    if (_disposed) return;
+    _arbiter.setTakeoverExceptions(rules);
+  }
+
   void setClickCapture(bool value) {
     if (_disposed) return;
     final wasEnabled = _arbiter.clickCapture;

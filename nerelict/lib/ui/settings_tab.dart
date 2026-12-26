@@ -22,7 +22,7 @@ import 'widgets/app_menu.dart';
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
 
-  static const String appVersion = '0.10.2';
+  static const String appVersion = '0.10.3';
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -97,6 +97,16 @@ class _SettingsTabState extends State<SettingsTab> {
           icon: Icons.ads_click_outlined,
           keywords: const <String>['点击', '浮层', '弹窗', '嗅探', '点开才加载'],
           value: s.clickCapture ? '已开启' : '已关闭',
+          page: _playbackPage,
+        ),
+        _SettingsEntry(
+          title: '自动接管例外站点',
+          category: '视频播放',
+          icon: Icons.block_outlined,
+          keywords: const <String>['例外', '站点', '域名', '预览', '不自动接管'],
+          value: s.takeoverExceptions.isEmpty
+              ? '未设置'
+              : '${s.takeoverExceptions.length} 条',
           page: _playbackPage,
         ),
         _SettingsEntry(
@@ -683,7 +693,132 @@ List<Widget> _playbackPage(
         ),
       ],
     ),
+    _SettingCard(
+      titles: const <String>['自动接管例外站点'],
+      children: <Widget>[
+        ListTile(
+          leading: Icon(Icons.block_outlined, color: p.accent),
+          title: const Text('自动接管例外站点'),
+          subtitle: Text(
+            settings.takeoverExceptions.isEmpty
+                ? '未设置 · 所有站点按全局开关自动接管'
+                : '${settings.takeoverExceptions.length} 条规则 · 命中站点保留网页预览，仅嗅探与手动入口',
+          ),
+          trailing: const Icon(Icons.chevron_right, size: 18),
+          onTap: () => _showTakeoverExceptions(context, settings),
+        ),
+      ],
+    ),
   ];
+}
+
+Future<void> _showTakeoverExceptions(
+  BuildContext context,
+  SettingsState settings,
+) async {
+  final controller = TextEditingController();
+  String? error;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) {
+        final rules = settings.takeoverExceptions;
+        Future<void> add() async {
+          final ok = await settings.addTakeoverException(controller.text);
+          if (!ctx.mounted) return;
+          setLocal(() {
+            if (ok) {
+              controller.clear();
+              error = null;
+            } else {
+              error = '格式无效：输入域名（如 example.com）或域名加路径（如 example.com/videos）';
+            }
+          });
+        }
+
+        return AlertDialog(
+          title: const Text('自动接管例外站点', style: TextStyle(fontSize: 16)),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                const Text(
+                  '命中这些站点时只跳过自动接管，视频继续在网页内预览；嗅探、下载与手动入口仍然可用。',
+                  style: TextStyle(fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                if (rules.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text('还没有例外规则', style: TextStyle(fontSize: 12)),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: <Widget>[
+                        for (final r in rules)
+                          ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(r, style: const TextStyle(fontSize: 13)),
+                            trailing: IconButton(
+                              tooltip: '删除规则',
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () async {
+                                await settings.removeTakeoverException(r);
+                                if (ctx.mounted) setLocal(() {});
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: controller,
+                        onSubmitted: (_) => add(),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          hintText: 'example.com 或 example.com/videos',
+                        ),
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: add,
+                      child: const Text('添加'),
+                    ),
+                  ],
+                ),
+                if (error != null) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(
+                    error!,
+                    style: const TextStyle(fontSize: 11.5, color: kDanger),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('关闭'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  controller.dispose();
 }
 
 List<Widget> _playerPage(

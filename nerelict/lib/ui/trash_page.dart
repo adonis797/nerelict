@@ -62,7 +62,8 @@ class _TrashPageState extends State<TrashPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('彻底删除？', style: TextStyle(fontSize: 16)),
         content: Text(
-          '${e.name}\n${shareSizeText(e.size)} 将从回收站彻底删除，无法再还原。',
+          '${e.name}\n${e.isDir ? '文件夹 · ${e.itemCount} 项 · ' : ''}'
+          '${shareSizeText(e.size)} 将从回收站彻底删除，无法再还原。',
           style: const TextStyle(fontSize: 12.5),
         ),
         actions: <Widget>[
@@ -218,6 +219,12 @@ class _TrashRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
       child: Row(
         children: <Widget>[
+          Icon(
+            entry.isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+            size: 22,
+            color: p.textSub,
+          ),
+          const SizedBox(width: 9),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -230,6 +237,7 @@ class _TrashRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
+                  '${entry.isDir ? '文件夹 · ${entry.itemCount} 项 · ' : ''}'
                   '${shareSizeText(entry.size)} · $_originLabel',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
