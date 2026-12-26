@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.10.4+84'), 'pubspec 基础版本为 0.10.4 / code 84');
+  check(pubspec.contains('version: 0.10.5+85'), 'pubspec 基础版本为 0.10.5 / code 85');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.10.4'"), '设置页版本为 0.10.4');
+  check(settingsFile.contains("appVersion = '0.10.5'"), '设置页版本为 0.10.5');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 83;
+  const int publishedVersionCode = 84;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.10.4', '当前展示版本为 0.10.4');
+  check(semver == '0.10.5', '当前展示版本为 0.10.5');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4684,6 +4684,47 @@ void main() {
           readme104.contains('v0.10.4') &&
           projectFile('docs/SPECS/v0.10.4-category-pages.md').existsSync(),
       'verify_v1004 / README / 0.10.4 规格就位');
+
+  stdout.writeln('=== 86. 0.10.5 视频页真实封面：原生抽帧 / 版本缓存 / 卡片封面 ===');
+  final thumbService105 = read('lib/services/video_thumbnail_service.dart');
+  final thumbKey105 = read('lib/services/video_thumbnail_key.dart');
+  final categoryPage105 = read('lib/ui/file_category_page.dart');
+  final mainNative105 = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
+  final readme105 = read('README.md');
+  check(
+      mainNative105.contains('"thumbnail" ->') &&
+          mainNative105.contains('getScaledFrameAtTime') &&
+          mainNative105.contains('OPTION_CLOSEST_SYNC') &&
+          mainNative105.contains('Bitmap.CompressFormat.JPEG') &&
+          mainNative105.contains('tmp.renameTo(out)') &&
+          mainNative105.contains('result.success(outPath)'),
+      'MEDIA 通道原生抽帧：工作线程 / 缩放取帧 / JPEG 编码 / 原子落盘');
+  check(
+      thumbKey105.contains('videoThumbnailCacheName') &&
+          thumbKey105.contains('0x01000193') &&
+          thumbKey105.contains('0x27d4eb2d') &&
+          thumbService105.contains('class VideoThumbnailService') &&
+          thumbService105.contains("MethodChannel('com.nerelict/media')") &&
+          thumbService105.contains('maxConcurrent = 2') &&
+          thumbService105.contains('maxDimension = 384') &&
+          thumbService105.contains('maxCachedFiles = 500') &&
+          thumbService105.contains('getApplicationSupportDirectory()'),
+      'Dart 封面服务：版本化双哈希键、2 并发队列、同键去重、500 淘汰与私有目录缓存');
+  check(
+      categoryPage105.contains('class _VideoThumbnail extends StatefulWidget') &&
+          categoryPage105.contains('VideoThumbnailService.instance.thumbnail(widget.file)') &&
+          categoryPage105.contains('Image.file(') &&
+          categoryPage105.contains('cacheWidth: 320') &&
+          categoryPage105.contains('Icons.play_arrow_rounded') &&
+          categoryPage105.contains('errorBuilder: (_, __, ___) => _placeholder()') &&
+          categoryPage105.contains('_VideoThumbnail(file: f, p: p)'),
+      '视频卡片展示真实封面、播放叠标，加载 / 失败时回退类型占位');
+  check(
+      projectFile('tool/verify_v1005.dart').existsSync() &&
+          readme105.contains('v0.10.5') &&
+          projectFile('docs/SPECS/v0.10.5-video-thumbnails.md').existsSync(),
+      'verify_v1005 / README / 0.10.5 规格就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

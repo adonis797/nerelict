@@ -32,6 +32,7 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -39,6 +40,9 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 private class NativeHttpStreamJob(
     val id: Int,
@@ -795,6 +799,124 @@ class MainActivity : FlutterActivity() {
                             } finally {
                                 try {
                                     retriever?.release()
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }.start()
+                    }
+
+                    "thumbnail" -> {
+                        val path = call.argument<String>("path")
+                        val outPath = call.argument<String>("outPath")
+                        val maxDim = (call.argument<Number>("maxDimension") ?: 384)
+                            .toInt().coerceIn(96, 768)
+                        if (path.isNullOrEmpty() || outPath.isNullOrEmpty()) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        // 抽帧与缩放都在工作线程；Android 直接编码为小尺寸 JPEG，
+                        // 列表只读这个确定性缓存文件，不在 UI 线程碰解码器
+                        Thread {
+                            var retriever: MediaMetadataRetriever? = null
+                            var decoded: Bitmap? = null
+                            var scaled: Bitmap? = null
+                            var tmpFile: File? = null
+                            try {
+                                val input = File(path)
+                                if (!input.exists() || input.length() <= 0L) {
+                                    throw IllegalStateException("视频文件不存在或为空")
+                                }
+                                retriever = MediaMetadataRetriever()
+                                retriever.setDataSource(path)
+                                val durationMs = retriever.extractMetadata(
+                                    MediaMetadataRetriever.METADATA_KEY_DURATION
+                                )?.toLongOrNull() ?: 0L
+                                val posUs = if (durationMs > 0L) {
+                                    min(durationMs / 10L, 1000L) * 1000L
+                                } else {
+                                    0L
+                                }
+                                val srcW = retriever.extractMetadata(
+                                    MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
+                                )?.toIntOrNull() ?: 0
+                                val srcH = retriever.extractMetadata(
+                                    MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT
+                                )?.toIntOrNull() ?: 0
+                                val rotation = retriever.extractMetadata(
+                                    MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION
+                                )?.toIntOrNull() ?: 0
+                                val normalLandscape = rotation != 90 && rotation != 270
+                                if (Build.VERSION.SDK_INT >= 27 &&
+                                    normalLandscape && srcW > 0 && srcH > 0
+                                ) {
+                                    val ratio = min(
+                                        1.0,
+                                        maxDim.toDouble() / max(srcW, srcH).toDouble()
+                                    )
+                                    val dstW = max(1, (srcW * ratio).roundToInt())
+                                    val dstH = max(1, (srcH * ratio).roundToInt())
+                                    decoded = retriever.getScaledFrameAtTime(
+                                        posUs,
+                                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                        dstW,
+                                        dstH,
+                                    )
+                                }
+                                if (decoded == null) {
+                                    decoded = retriever.getFrameAtTime(
+                                        posUs,
+                                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                    ) ?: retriever.frameAtTime
+                                }
+                                val frame = decoded
+                                    ?: throw IllegalStateException("没有可解码的视频画面")
+                                val finalBitmap: Bitmap
+                                if (max(frame.width, frame.height) > maxDim) {
+                                    val ratio = maxDim.toDouble() /
+                                        max(frame.width, frame.height).toDouble()
+                                    val w = max(1, (frame.width * ratio).roundToInt())
+                                    val h = max(1, (frame.height * ratio).roundToInt())
+                                    scaled = Bitmap.createScaledBitmap(frame, w, h, true)
+                                    finalBitmap = scaled ?: frame
+                                } else {
+                                    finalBitmap = frame
+                                }
+                                val out = File(outPath)
+                                out.parentFile?.mkdirs()
+                                val tmp = File("$outPath.tmp")
+                                tmpFile = tmp
+                                if (tmp.exists()) tmp.delete()
+                                FileOutputStream(tmp).use { stream ->
+                                    if (!finalBitmap.compress(
+                                            Bitmap.CompressFormat.JPEG, 82, stream
+                                        )
+                                    ) {
+                                        throw IOException("封面编码失败")
+                                    }
+                                    stream.flush()
+                                }
+                                if (!tmp.renameTo(out)) {
+                                    if (out.exists()) out.delete()
+                                    if (!tmp.renameTo(out)) {
+                                        throw IOException("封面缓存落盘失败")
+                                    }
+                                }
+                                tmpFile = null
+                                runOnUiThread { result.success(outPath) }
+                            } catch (_: Exception) {
+                                runOnUiThread { result.success(null) }
+                            } finally {
+                                try {
+                                    retriever?.release()
+                                } catch (_: Exception) {
+                                }
+                                try {
+                                    if (tmpFile != null && tmpFile.exists()) tmpFile.delete()
+                                } catch (_: Exception) {
+                                }
+                                try {
+                                    if (scaled != null && scaled !== decoded) scaled.recycle()
+                                    decoded?.recycle()
                                 } catch (_: Exception) {
                                 }
                             }

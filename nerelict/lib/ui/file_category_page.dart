@@ -9,6 +9,7 @@ import '../services/file_index.dart';
 import '../services/file_kinds.dart';
 import '../services/video_category_model.dart';
 import '../services/video_category_store.dart';
+import '../services/video_thumbnail_service.dart';
 import '../state/app_state.dart';
 import 'app_theme.dart';
 import 'image_viewer_page.dart';
@@ -1071,20 +1072,7 @@ class _VideoCategoryViewState extends State<_VideoCategoryView> {
                                                 : p.textDisabled,
                                           ),
                                         ),
-                                      Container(
-                                        width: 52,
-                                        height: 52,
-                                        decoration: BoxDecoration(
-                                          color: _kindTint(LocalFileKind.video)
-                                              .withValues(alpha: 0.16),
-                                          borderRadius: BorderRadius.circular(11),
-                                        ),
-                                        child: Icon(
-                                          Icons.play_circle_fill_rounded,
-                                          color: _kindTint(LocalFileKind.video),
-                                          size: 32,
-                                        ),
-                                      ),
+                                      _VideoThumbnail(file: f, p: p),
                                       const SizedBox(width: 10),
                                       Expanded(
                                         child: Column(
@@ -1205,6 +1193,108 @@ class _VideoCategoryViewState extends State<_VideoCategoryView> {
               onCancel: _closeSelection,
             )
           : null,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 视频封面：原生抽帧缓存 + 加载占位 / 失败回退
+// ---------------------------------------------------------------------------
+
+class _VideoThumbnail extends StatefulWidget {
+  const _VideoThumbnail({required this.file, required this.p});
+
+  final LocalFile file;
+  final AppPalette p;
+
+  @override
+  State<_VideoThumbnail> createState() => _VideoThumbnailState();
+}
+
+class _VideoThumbnailState extends State<_VideoThumbnail> {
+  String? _path;
+
+  String get _identity =>
+      '${widget.file.path}|${widget.file.size}|'
+      '${widget.file.modifiedAt.millisecondsSinceEpoch}';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldId = '${oldWidget.file.path}|${oldWidget.file.size}|'
+        '${oldWidget.file.modifiedAt.millisecondsSinceEpoch}';
+    if (oldId != _identity) {
+      _path = null;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final id = _identity;
+    final path = await VideoThumbnailService.instance.thumbnail(widget.file);
+    if (!mounted || id != _identity) return;
+    if (path != null && File(path).existsSync()) {
+      setState(() => _path = path);
+    }
+  }
+
+  Widget _placeholder() {
+    final tint = _kindTint(LocalFileKind.video);
+    return Container(
+      color: tint.withValues(alpha: 0.16),
+      alignment: Alignment.center,
+      child: Icon(Icons.play_circle_fill_rounded, color: tint, size: 30),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final path = _path;
+    return Container(
+      width: 104,
+      height: 68,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: widget.p.border),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          if (path != null)
+            Image.file(
+              File(path),
+              fit: BoxFit.cover,
+              cacheWidth: 320,
+              filterQuality: FilterQuality.low,
+              errorBuilder: (_, __, ___) => _placeholder(),
+            )
+          else
+            _placeholder(),
+          if (path != null)
+            Center(
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.46),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: 19,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
