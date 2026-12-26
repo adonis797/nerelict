@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.10.3+83'), 'pubspec 基础版本为 0.10.3 / code 83');
+  check(pubspec.contains('version: 0.10.4+84'), 'pubspec 基础版本为 0.10.4 / code 84');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.10.3'"), '设置页版本为 0.10.3');
+  check(settingsFile.contains("appVersion = '0.10.4'"), '设置页版本为 0.10.4');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 82;
+  const int publishedVersionCode = 83;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.10.3', '当前展示版本为 0.10.3');
+  check(semver == '0.10.4', '当前展示版本为 0.10.4');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4629,6 +4629,61 @@ void main() {
           readme103.contains('v0.10.3') &&
           projectFile('docs/SPECS/v0.10.3-folder-management.md').existsSync(),
       '移动选择器 / 常用面板 / verify_v1003 / README / 0.10.3 规格就位');
+
+  stdout.writeln('=== 85. 0.10.4 分类独立页面：视频分类 / 图片相册 / 类型定制 ===');
+  final categoryPage104 = read('lib/ui/file_category_page.dart');
+  final categoryModel104 = read('lib/services/video_category_model.dart');
+  final categoryStore104 = read('lib/services/video_category_store.dart');
+  final filesTab104 = read('lib/ui/files_tab.dart');
+  final appState104 = read('lib/state/app_state.dart');
+  final readme104 = read('README.md');
+  check(
+      categoryModel104.contains('class VideoCategory') &&
+          categoryModel104.contains('encodeVideoCategories') &&
+          categoryModel104.contains('decodeVideoCategories') &&
+          categoryModel104.contains('setVideoCategoryMembers') &&
+          categoryModel104.contains('retargetVideoCategoryFolder') &&
+          categoryModel104.contains('removeVideoCategoryFolder') &&
+          categoryStore104.contains('class VideoCategoryStore extends ChangeNotifier') &&
+          categoryStore104.contains('nerelict_video_classification_v1'),
+      '视频分类纯模型（编解码 / 成员增删 / 路径迁移）与持久化 store 就位');
+  check(
+      filesTab104.contains('void _openCategory(LocalFileKind kind)') &&
+          filesTab104.contains('FileCategoryPage(') &&
+          filesTab104.contains('onSelect: _openCategory') &&
+          filesTab104.contains('downloadsOnly: !isStorage') &&
+          filesTab104.contains('_openCategory(kind);') &&
+          filesTab104.contains('Future<bool> _deleteFiles'),
+      '分类宫格与存储概览改为独立路由；下载视图隔离取数；删除动作回传成功状态');
+  check(
+      categoryPage104.contains('class _VideoCategoryView') &&
+          categoryPage104.contains('_showAssignSheet') &&
+          categoryPage104.contains('CheckboxListTile(') &&
+          categoryPage104.contains('tristate: true') &&
+          categoryPage104.contains('_manageCategories') &&
+          categoryPage104.contains('_createCategory'),
+      '视频页：自建分类管理 + 单个 / 多选归类 + 半选态');
+  check(
+      categoryPage104.contains('class _ImageGalleryView') &&
+          categoryPage104.contains('Image.file(') &&
+          categoryPage104.contains('cacheWidth: 360') &&
+          categoryPage104.contains('ImageViewerPage(') &&
+          categoryPage104.contains('SliverGridDelegateWithFixedCrossAxisCount') &&
+          categoryPage104.contains('onLongPress: () => _toggle(f.path)'),
+      '图片页：自适应相册网格 + 缓存缩略图 + 全屏预览 + 多选');
+  check(
+      categoryPage104.contains('class _SimpleKindView') &&
+          categoryPage104.contains('actions.installApk') &&
+          categoryPage104.contains('_showCommonFileMenu') &&
+          appState104.contains('VideoCategoryStore.instance.retargetFile(oldPath, nextPath)') &&
+          appState104.contains('VideoCategoryStore.instance.retargetFolder(from, to)') &&
+          appState104.contains('VideoCategoryStore.instance.removeFolder(from)'),
+      '各类型使用贴合内容的卡片布局；文件 / 目录迁移与删除同步视频分类');
+  check(
+      projectFile('tool/verify_v1004.dart').existsSync() &&
+          readme104.contains('v0.10.4') &&
+          projectFile('docs/SPECS/v0.10.4-category-pages.md').existsSync(),
+      'verify_v1004 / README / 0.10.4 规格就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

@@ -24,6 +24,7 @@ import '../services/hls_downloader.dart';
 import '../services/file_trash.dart';
 import '../services/native_http.dart';
 import '../services/user_agent.dart';
+import '../services/video_category_store.dart';
 import '../services/web_probe.dart';
 import '../services/hls_parser.dart' show HlsMasterPlaylist;
 import '../services/header_policy.dart';
@@ -682,6 +683,7 @@ class AppState extends ChangeNotifier {
     }
     await PlaybackMemory().retargetFolder(fromDir: from, toDir: to);
     await FavoritesStore().retargetFolder(fromDir: from, toDir: to);
+    await VideoCategoryStore.instance.retargetFolder(from, to);
     _closePlayerIfUnder(from);
     await refreshLocalFiles(filesChanged: true);
     _persistNow();
@@ -720,6 +722,7 @@ class AppState extends ChangeNotifier {
     }
     await PlaybackMemory().removeFolder(from);
     await FavoritesStore().removeFolder(from);
+    await VideoCategoryStore.instance.removeFolder(from);
     _closePlayerIfUnder(from);
     await refreshLocalFiles(filesChanged: true);
     _persistNow();
@@ -752,6 +755,7 @@ class AppState extends ChangeNotifier {
     } else {
       await favorites.retarget(oldPath, nextPath, _baseName(nextPath));
     }
+    await VideoCategoryStore.instance.retargetFile(oldPath, nextPath);
   }
 
   String _baseName(String path) {

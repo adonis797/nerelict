@@ -25,6 +25,7 @@ import '../state/settings_state.dart';
 import 'app_theme.dart';
 import 'dir_shortcuts_sheet.dart';
 import 'download_tasks_page.dart';
+import 'file_category_page.dart';
 import 'file_manager_sheet.dart';
 import 'folder_move_sheet.dart';
 import 'image_viewer_page.dart';
@@ -466,6 +467,40 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     }
   }
 
+  /// 分类宫格点击：跳转到该类型自己的路由页面（0.10.4）
+  void _openCategory(LocalFileKind kind) {
+    final isStorage = _view == _FilesView.storage;
+    if (isStorage && !_allFilesOk) return;
+    final scopeLabel = isStorage
+        ? (_browseDir == null ? kStorageRootLabel : baseNameOfPath(_browseDir!))
+        : '下载目录';
+    final actions = FileCategoryActions(
+      openVideo: (f) =>
+          _app.openPlayer(url: f.path, title: f.title, local: true),
+      installApk: (f) => unawaited(_installApk(f)),
+      manageFiles: _manageFiles,
+      deleteFiles: _deleteFiles,
+      shareFile: _shareFile,
+    );
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => FileCategoryPage(
+              kind: kind,
+              root: _rootPath,
+              scopeDir: _scopeDir,
+              extraRoots: _index.extraRoots,
+              scopeLabel: scopeLabel,
+              actions: actions,
+              downloadsOnly: !isStorage,
+            ),
+          ),
+        )
+        .then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
   /// 打开看图页：只把同一批图片传进去，左右滑动就有了上下文。
   void _openImage(LocalFile file) {
     final all = _view == _FilesView.storage ? _index.files : _app.localFiles;
@@ -622,13 +657,16 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       MaterialPageRoute<void>(
         builder: (_) => StorageOverviewPage(
           onOpenFile: _openFile,
-          onFilter: (kind) => setState(() {
-            _view = _FilesView.storage;
-            // 概览是整机口径：点类型回文件页看的是全盘该类型，不在某个子目录里
-            _browseDir = null;
-            _filter = kind;
-            _clearSelectionSilently();
-          }),
+          onFilter: (kind) {
+            setState(() {
+              _view = _FilesView.storage;
+              // 概览是整机口径：点类型进入全盘该类型的独立页面
+              _browseDir = null;
+              _filter = null;
+              _clearSelectionSilently();
+            });
+            _openCategory(kind);
+          },
         ),
       ),
     );
@@ -693,8 +731,8 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _deleteFiles(List<LocalFile> files) async {
-    if (files.isEmpty) return;
+  Future<bool> _deleteFiles(List<LocalFile> files) async {
+    if (files.isEmpty) return false;
     final total = files.fold<int>(0, (sum, f) => sum + f.size);
     final ok = await showDialog<bool>(
       context: context,
@@ -720,16 +758,16 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (ok != true || !mounted) return;
+    if (ok != true || !mounted) return false;
     final trashed = await _app.deleteDownloadedFiles(files.map((f) => f.path));
     for (final f in files) {
       _applyMoved(f.path, null);
     }
     _clearSelection();
     _onFilesChanged();
-    if (!mounted) return;
+    if (!mounted) return true;
     // 删除先落回收站，给一次反悔的机会；误触的代价从“文件没了”降到“点一下撤销”
-    if (trashed.isEmpty) return;
+    if (trashed.isEmpty) return true;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('已删除 ${files.length} 项（在回收站保留 7 天）'),
@@ -744,6 +782,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
         ),
       ),
     );
+    return true;
   }
 
   /// 行菜单首项的图标与文案随类型走：视频播、图片看、安装包装。
@@ -1548,9 +1587,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
               counts: counts,
               total: scopedCount,
               selected: _filter,
-              onSelect: (kind) => setState(() {
-                _filter = _filter == kind ? null : kind;
-              }),
+              onSelect: _openCategory,
               p: p,
             ),
           if (!_selecting &&

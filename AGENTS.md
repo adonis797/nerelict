@@ -77,6 +77,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 | `verify_v1000.dart` / `verify_v1001.dart` | 0.10.0 文件管理体验与 0.10.1 目录浏览回归（纯 Dart） |
 | `verify_v1002.dart` | 0.10.2 索引引擎：目录树快照、版本化缓存编解码 / 校验 / 原子写、worker 实际走 Isolate 与取消、冷启动恢复 + 后台校验 |
 | `verify_v1003.dart` | 0.10.3 目录管理：文件夹创建 / 改名 / 移动 / 冲突 / 防进入子孙 / 跨挂载点日志恢复、目录回收站、目录级索引回写、接管例外规则与仲裁 |
+| `verify_v1004.dart` | 0.10.4 分类独立页：视频分类模型编解码 / 成员增删 / 路径迁移、相册与各类型页面源码接线、文件页路由与 AppState 同步 |
 | `bench_file_index.dart` | 5k / 12k / 30k 索引构建、旧平表对比、缓存编解码与真实磁盘 worker 响应基准（手动运行，不是断言脚本） |
 | `verify_mp4_timeline.dart` | 转封装时间轴算法：B 帧重排识别、等间隔网格重建、缺段缺口（纯算法，不依赖设备） |
 | `verify_share.dart` | 分享路径判定（声明目录内/外、300MB 确认门槛、副本命名与 MIME）与存储概览聚合、Top N 排序（纯 Dart） |
@@ -279,6 +280,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
     `scanAllStorage` 的 `includeNoise` 只留给回归脚本验证过滤本身。
 - **文件索引走快照 / worker / 版本缓存（0.10.2）**：文件页用 `FileIndexSnapshot` 的 `directDirsOf` / `directFilesOf` / `countsFor` / `scopeFilesOf` / `scopeDirsOf` 取数，**不要退回在 build 里线性扫 `FileIndex.files`**；扫描只经 `StorageScanWorker`（不可用时回退当前 isolate）；缓存格式变化必须递增 `FileIndexCache.schemaVersion` 并保留 `NERIDX01` 魔数 + FNV-1a 校验 + 原子替换；就地改名 / 删除走 `applyMove` 重建快照并清理空目录项。
 - **目录写操作先校验再落盘（0.10.3）**：只允许操作主根之下目录，禁止改根；重命名 / 移动不覆盖同名目标（冲突只给 `_2` 建议名）；禁止移入自身或子孙；跨挂载点必须走操作日志 + 隐藏 staging + 文件数 / 字节校验 + rename + 删源，**校验不通过绝不删源**；目录回收站与文件共用 `.trash` + `.origin`，还原冲突追加 `_恢复_<时间戳>`；真正空目录显示、只剩噪音 / 分片的目录仍隐藏。按站点自动接管例外只在仲裁器跳过自动接管 / 停声，嗅探、下载与手动入口必须保留，不要改成全局关闭。
+- **分类宫格走独立类型路由（0.10.4）**：`FilesTab` 的宫格 / 概览入口只 `push FileCategoryPage`，不要再写回原地 `_filter`；类型页复用同一套文件动作回调，索引 / AppState 变化自动刷新；存储视图按当前目录子树取数，下载视图只取 `AppState.localFiles`。视频用户分类以完整路径存 JSON，绝不存文件名；文件 / 目录改名、移动、删除必须同步 `VideoCategoryStore`。图片相册缩略图必须带 `cacheWidth` 与错误占位；安装包卡片保留下载确认后走原生 `ApkInstaller`，不要在 UI 里绕过安装流程。
 - 注释与文档用简体中文，全角标点，引号用“”，不用直角引号；代码标识符用反引号。
 - 换行符按 `.gitattributes`：文本 LF，`*.bat` CRLF。`gradlew` 必须保持 LF，否则 Linux/CI 无法执行。
 
