@@ -7,6 +7,9 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -918,6 +921,142 @@ class MainActivity : FlutterActivity() {
                                     if (scaled != null && scaled !== decoded) scaled.recycle()
                                     decoded?.recycle()
                                 } catch (_: Exception) {
+                                }
+                            }
+                        }.start()
+                    }
+
+                    "imageThumbnail" -> {
+                        val path = call.argument<String>("path")
+                        val outPath = call.argument<String>("outPath")
+                        val maxDim = (call.argument<Number>("maxDimension") ?: 384)
+                            .toInt().coerceIn(96, 768)
+                        if (path.isNullOrEmpty() || outPath.isNullOrEmpty()) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        // 相册缩略图：只读尺寸→inSampleSize 降采样→EXIF 方向→缩放→小 JPEG
+                        Thread {
+                            var decoded: Bitmap? = null
+                            var oriented: Bitmap? = null
+                            var scaled: Bitmap? = null
+                            var tmpFile: File? = null
+                            try {
+                                val input = File(path)
+                                if (!input.exists() || input.length() <= 0L) {
+                                    throw IllegalStateException("图片不存在或为空")
+                                }
+                                val bounds = BitmapFactory.Options().apply {
+                                    inJustDecodeBounds = true
+                                }
+                                BitmapFactory.decodeFile(path, bounds)
+                                val srcW = bounds.outWidth
+                                val srcH = bounds.outHeight
+                                if (srcW <= 0 || srcH <= 0) {
+                                    throw IllegalStateException("无法识别图片尺寸")
+                                }
+                                var sample = 1
+                                while (max(srcW / sample, srcH / sample) > maxDim * 2 &&
+                                    sample < 64
+                                ) {
+                                    sample *= 2
+                                }
+                                val options = BitmapFactory.Options().apply {
+                                    inSampleSize = sample
+                                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                                }
+                                val decodedBitmap = BitmapFactory.decodeFile(path, options)
+                                    ?: throw IllegalStateException("图片解码失败")
+                                decoded = decodedBitmap
+                                val orientation = try {
+                                    ExifInterface(path).getAttributeInt(
+                                        ExifInterface.TAG_ORIENTATION,
+                                        ExifInterface.ORIENTATION_NORMAL,
+                                    )
+                                } catch (_: Exception) {
+                                    ExifInterface.ORIENTATION_NORMAL
+                                }
+                                val matrix = Matrix()
+                                when (orientation) {
+                                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL ->
+                                        matrix.postScale(-1f, 1f)
+                                    ExifInterface.ORIENTATION_ROTATE_180 ->
+                                        matrix.postRotate(180f)
+                                    ExifInterface.ORIENTATION_FLIP_VERTICAL ->
+                                        matrix.postScale(1f, -1f)
+                                    ExifInterface.ORIENTATION_TRANSPOSE -> {
+                                        matrix.postRotate(90f)
+                                        matrix.postScale(-1f, 1f)
+                                    }
+                                    ExifInterface.ORIENTATION_ROTATE_90 ->
+                                        matrix.postRotate(90f)
+                                    ExifInterface.ORIENTATION_TRANSVERSE -> {
+                                        matrix.postRotate(270f)
+                                        matrix.postScale(-1f, 1f)
+                                    }
+                                    ExifInterface.ORIENTATION_ROTATE_270 ->
+                                        matrix.postRotate(270f)
+                                }
+                                val base: Bitmap = if (!matrix.isIdentity) {
+                                    oriented = Bitmap.createBitmap(
+                                        decodedBitmap, 0, 0,
+                                        decodedBitmap.width, decodedBitmap.height,
+                                        matrix, true,
+                                    )
+                                    oriented!!
+                                } else {
+                                    decodedBitmap
+                                }
+                                val maxSide = max(base.width, base.height)
+                                val finalBitmap: Bitmap = if (maxSide > maxDim) {
+                                    val ratio = maxDim.toDouble() / maxSide.toDouble()
+                                    val dstW = max(1, (base.width * ratio).roundToInt())
+                                    val dstH = max(1, (base.height * ratio).roundToInt())
+                                    scaled = Bitmap.createScaledBitmap(base, dstW, dstH, true)
+                                    scaled!!
+                                } else {
+                                    base
+                                }
+                                val out = File(outPath)
+                                out.parentFile?.mkdirs()
+                                val tmp = File("$outPath.tmp")
+                                tmpFile = tmp
+                                if (tmp.exists()) tmp.delete()
+                                FileOutputStream(tmp).use { stream ->
+                                    if (!finalBitmap.compress(
+                                            Bitmap.CompressFormat.JPEG, 82, stream
+                                        )
+                                    ) {
+                                        throw IOException("缩略图编码失败")
+                                    }
+                                    stream.flush()
+                                }
+                                if (!tmp.renameTo(out)) {
+                                    if (out.exists()) out.delete()
+                                    if (!tmp.renameTo(out)) {
+                                        throw IOException("缩略图缓存落盘失败")
+                                    }
+                                }
+                                tmpFile = null
+                                runOnUiThread { result.success(outPath) }
+                            } catch (_: Throwable) {
+                                runOnUiThread { result.success(null) }
+                            } finally {
+                                try {
+                                    if (tmpFile != null && tmpFile!!.exists()) tmpFile!!.delete()
+                                } catch (_: Throwable) {
+                                }
+                                try {
+                                    if (scaled != null && scaled !== decoded && scaled !== oriented) {
+                                        scaled!!.recycle()
+                                    }
+                                    if (oriented != null && oriented !== decoded) {
+                                        oriented!!.recycle()
+                                    }
+                                    if (decoded != null && !decoded!!.isRecycled) {
+                                        decoded!!.recycle()
+                                    }
+                                } catch (_: Throwable) {
                                 }
                             }
                         }.start()

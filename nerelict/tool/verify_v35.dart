@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.10.5+85'), 'pubspec 基础版本为 0.10.5 / code 85');
+  check(pubspec.contains('version: 0.10.6+86'), 'pubspec 基础版本为 0.10.6 / code 86');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.10.5'"), '设置页版本为 0.10.5');
+  check(settingsFile.contains("appVersion = '0.10.6'"), '设置页版本为 0.10.6');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 84;
+  const int publishedVersionCode = 85;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.10.5', '当前展示版本为 0.10.5');
+  check(semver == '0.10.6', '当前展示版本为 0.10.6');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4688,6 +4688,7 @@ void main() {
   stdout.writeln('=== 86. 0.10.5 视频页真实封面：原生抽帧 / 版本缓存 / 卡片封面 ===');
   final thumbService105 = read('lib/services/video_thumbnail_service.dart');
   final thumbKey105 = read('lib/services/video_thumbnail_key.dart');
+  final thumbCore105 = read('lib/services/thumbnail_key_core.dart');
   final categoryPage105 = read('lib/ui/file_category_page.dart');
   final mainNative105 = read(
       'android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
@@ -4702,8 +4703,9 @@ void main() {
       'MEDIA 通道原生抽帧：工作线程 / 缩放取帧 / JPEG 编码 / 原子落盘');
   check(
       thumbKey105.contains('videoThumbnailCacheName') &&
-          thumbKey105.contains('0x01000193') &&
-          thumbKey105.contains('0x27d4eb2d') &&
+          thumbKey105.contains('thumbnailCacheName') &&
+          thumbCore105.contains('0x01000193') &&
+          thumbCore105.contains('0x27d4eb2d') &&
           thumbService105.contains('class VideoThumbnailService') &&
           thumbService105.contains("MethodChannel('com.nerelict/media')") &&
           thumbService105.contains('maxConcurrent = 2') &&
@@ -4725,6 +4727,70 @@ void main() {
           readme105.contains('v0.10.5') &&
           projectFile('docs/SPECS/v0.10.5-video-thumbnails.md').existsSync(),
       'verify_v1005 / README / 0.10.5 规格就位');
+
+  stdout.writeln('=== 87. 0.10.6 相册 2.0：分组 / 收藏隐藏 / 缩略图缓存 / 批量移动 ===');
+  final albumPage106 = read('lib/ui/file_category_page.dart');
+  final albumModel106 = read('lib/services/album_state_model.dart');
+  final albumStore106 = read('lib/services/album_store.dart');
+  final imageThumb106 = read('lib/services/image_thumbnail_service.dart');
+  final photoMove106 = read('lib/services/photo_move_manager.dart');
+  final mainNative106 = read(
+      'android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
+  final appState106 = read('lib/state/app_state.dart');
+  final readme106 = read('README.md');
+  check(
+      albumModel106.contains('class AlbumState') &&
+          albumModel106.contains('encodeAlbumState') &&
+          albumModel106.contains('setAlbumFavorite') &&
+          albumModel106.contains('setAlbumHidden') &&
+          albumModel106.contains('retargetAlbumFolder') &&
+          albumStore106.contains('class AlbumStore extends ChangeNotifier') &&
+          albumStore106.contains('nerelict_album_state_v1'),
+      '相册模型：收藏 / 隐藏 / 分组持久化，文件与目录路径迁移');
+  check(
+      mainNative106.contains('"imageThumbnail" ->') &&
+          mainNative106.contains('inJustDecodeBounds = true') &&
+          mainNative106.contains('inSampleSize = sample') &&
+          mainNative106.contains('ExifInterface(path)') &&
+          mainNative106.contains('Bitmap.CompressFormat.JPEG, 82') &&
+          mainNative106.contains('tmp.renameTo(out)'),
+      '原生 imageThumbnail：BitmapFactory 边界读取 / 降采样 / EXIF 方向 / JPEG 原子缓存');
+  check(
+      imageThumb106.contains("invokeMethod<String>(\n        'imageThumbnail'") &&
+          imageThumb106.contains('maxConcurrent = 2') &&
+          imageThumb106.contains('maxDimension = 384') &&
+          imageThumb106.contains('maxCachedFiles = 800') &&
+          imageThumb106.contains(r"'thumbnails${Platform.pathSeparator}image'") &&
+          imageThumb106.contains('_inflight') &&
+          imageThumb106.contains('_failed'),
+      '图片缩略图 Dart 服务：私有目录缓存 / 2 并发 / 384 边长 / 800 淘汰');
+  check(
+      albumPage106.contains('enum _AlbumFilter { all, favorites, hidden }') &&
+          albumPage106.contains("label: '收藏'") &&
+          albumPage106.contains("label: '已隐藏'") &&
+          albumPage106.contains('List<_PhotoGroup> _groups') &&
+          albumPage106.contains('CustomScrollView(') &&
+          albumPage106.contains('_ImageSelectionBar(') &&
+          albumPage106.contains('showPhotoMoveSheet(') &&
+          albumPage106.contains('PhotoMoveManager().moveFiles') &&
+          albumPage106.contains('class _PhotoThumbnail extends StatefulWidget') &&
+          albumPage106.contains('cacheWidth: 360'),
+      '相册 UI：全部 / 收藏 / 已隐藏 + 按天 / 按月分组 + 收藏隐藏移动操作 + 磁盘缩略图');
+  check(
+      photoMove106.contains('class PhotoMoveManager') &&
+          photoMove106.contains('.nerelict_filemove_') &&
+          photoMove106.contains('renameHook') &&
+          appState106.contains('AlbumStore.instance.retargetFolder(from, to)') &&
+          appState106.contains('AlbumStore.instance.removeFolder(from)') &&
+          appState106.contains('AlbumStore.instance.retargetFile(oldPath, nextPath)') &&
+          appState106.contains('Future<void> noteFilesMoved(List<PhotoMovePair> moves)'),
+      'PhotoMoveManager 同名后缀 / 复制回退，AppState 同步相册标记与批量移动旁路');
+  check(
+      projectFile('tool/verify_v1006.dart').existsSync() &&
+          projectFile('lib/ui/photo_move_sheet.dart').existsSync() &&
+          readme106.contains('v0.10.6') &&
+          projectFile('docs/SPECS/v0.10.6-album-v2.md').existsSync(),
+      'verify_v1006 / 移动目标选择器 / README / 0.10.6 规格就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

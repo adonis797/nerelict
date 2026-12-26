@@ -4,15 +4,19 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/album_store.dart';
 import '../services/file_browser.dart';
 import '../services/file_index.dart';
 import '../services/file_kinds.dart';
+import '../services/image_thumbnail_service.dart';
+import '../services/photo_move_manager.dart';
 import '../services/video_category_model.dart';
 import '../services/video_category_store.dart';
 import '../services/video_thumbnail_service.dart';
 import '../state/app_state.dart';
 import 'app_theme.dart';
 import 'image_viewer_page.dart';
+import 'photo_move_sheet.dart';
 
 /// 类型页需要的文件动作（由文件页提供，保持任务 / 索引 / 回收站同一套语义）
 class FileCategoryActions {
@@ -138,6 +142,8 @@ class _FileCategoryPageState extends State<FileCategoryPage> {
       case LocalFileKind.image:
         return _ImageGalleryView(
           files: files,
+          root: widget.root,
+          initialDir: widget.downloadsOnly ? widget.root : widget.scopeDir,
           scopeLabel: widget.scopeLabel,
           actions: widget.actions,
           folderLabel: _folderLabel,
@@ -224,6 +230,7 @@ AppBar _categoryAppBar({
   int selectedCount = 0,
   VoidCallback? onCloseSelection,
   VoidCallback? onSelectAll,
+  List<Widget>? selectionActions,
   List<Widget>? extraActions,
 }) {
   if (selecting) {
@@ -237,6 +244,7 @@ AppBar _categoryAppBar({
       ),
       title: Text('已选 $selectedCount 项', style: const TextStyle(fontSize: 16)),
       actions: <Widget>[
+        if (selectionActions != null) ...selectionActions,
         if (onSelectAll != null)
           IconButton(
             tooltip: '全选当前列表',
@@ -516,7 +524,8 @@ class _VideoCategoryViewState extends State<_VideoCategoryView> {
   }
 
   void _pruneSelection() {
-    final paths = widget.files.map((e) => e.path).toSet();
+    // 当前视频视图不再包含的视频（移出当前分类）也退出选择
+    final paths = _visible.map((e) => e.path).toSet();
     _selected.removeWhere((p) => !paths.contains(p));
     if (_selected.isEmpty) _selecting = false;
   }
@@ -1306,6 +1315,8 @@ class _VideoThumbnailState extends State<_VideoThumbnail> {
 class _ImageGalleryView extends StatefulWidget {
   const _ImageGalleryView({
     required this.files,
+    required this.root,
+    required this.initialDir,
     required this.scopeLabel,
     required this.actions,
     required this.folderLabel,
@@ -1313,6 +1324,8 @@ class _ImageGalleryView extends StatefulWidget {
   });
 
   final List<LocalFile> files;
+  final String root;
+  final String initialDir;
   final String scopeLabel;
   final FileCategoryActions actions;
   final String Function(LocalFile) folderLabel;
@@ -1322,23 +1335,113 @@ class _ImageGalleryView extends StatefulWidget {
   State<_ImageGalleryView> createState() => _ImageGalleryViewState();
 }
 
+enum _AlbumFilter { all, favorites, hidden }
+
+class _PhotoGroup {
+  _PhotoGroup(this.key, this.title);
+  final String key;
+  final String title;
+  final List<LocalFile> files = <LocalFile>[];
+}
+
+String _albumWeekday(int weekday) =>
+    const <String>['一', '二', '三', '四', '五', '六', '日'][weekday - 1];
+
+String _albumDayTitle(DateTime d, DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(d.year, d.month, d.day);
+  final diff = today.difference(day).inDays;
+  if (diff == 0) return '今天 · ${d.month}月${d.day}日';
+  if (diff == 1) return '昨天 · ${d.month}月${d.day}日';
+  if (d.year == now.year) {
+    return '${d.month}月${d.day}日 周${_albumWeekday(day.weekday)}';
+  }
+  return '${d.year}年${d.month}月${d.day}日 周${_albumWeekday(day.weekday)}';
+}
+
 class _ImageGalleryViewState extends State<_ImageGalleryView> {
+  final AlbumStore _album = AlbumStore.instance;
+  _AlbumFilter _filter = _AlbumFilter.all;
   bool _selecting = false;
   final Set<String> _selected = <String>{};
 
   @override
+  void initState() {
+    super.initState();
+    _album.addListener(_onAlbum);
+    unawaited(_album.ensureLoaded());
+  }
+
+  @override
+  void dispose() {
+    _album.removeListener(_onAlbum);
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant _ImageGalleryView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final paths = widget.files.map((e) => e.path).toSet();
+    _pruneSelection();
+  }
+
+  void _onAlbum() {
+    if (!mounted) return;
+    setState(_pruneSelection);
+  }
+
+  void _pruneSelection() {
+    // 当前相册视图不再包含的照片（取消收藏 / 取消隐藏）也要退出选择
+    final paths = _visible.map((e) => e.path).toSet();
     _selected.removeWhere((p) => !paths.contains(p));
     if (_selected.isEmpty) _selecting = false;
   }
 
-  void _open(int index) {
+  List<LocalFile> get _visible {
+    final hidden = _album.hidden;
+    final favorites = _album.favorites;
+    switch (_filter) {
+      case _AlbumFilter.all:
+        return widget.files.where((f) => !hidden.contains(f.path)).toList();
+      case _AlbumFilter.favorites:
+        return widget.files
+            .where((f) => favorites.contains(f.path) && !hidden.contains(f.path))
+            .toList();
+      case _AlbumFilter.hidden:
+        return widget.files.where((f) => hidden.contains(f.path)).toList();
+    }
+  }
+
+  List<_PhotoGroup> _groups(List<LocalFile> visible, String mode) {
+    final now = DateTime.now();
+    final map = <String, _PhotoGroup>{};
+    for (final f in visible) {
+      final d = f.modifiedAt.toLocal();
+      final String key;
+      final String title;
+      if (mode == 'month') {
+        key = '${d.year}-${d.month}';
+        title = '${d.year}年${d.month}月';
+      } else {
+        key = '${d.year}-${d.month}-${d.day}';
+        title = _albumDayTitle(d, now);
+      }
+      final group = map[key] ??= _PhotoGroup(key, title);
+      group.files.add(f);
+    }
+    return map.values.toList(growable: false);
+  }
+
+  void _toast(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _open(List<LocalFile> visible, int index) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ImageViewerPage(
-          files: widget.files,
+          files: visible,
           initialIndex: index,
         ),
       ),
@@ -1360,6 +1463,15 @@ class _ImageGalleryViewState extends State<_ImageGalleryView> {
     });
   }
 
+  void _setFilter(_AlbumFilter filter) {
+    if (_filter == filter) return;
+    setState(() {
+      _filter = filter;
+      _selecting = false;
+      _selected.clear();
+    });
+  }
+
   Future<void> _shareSelected(List<LocalFile> selected) async {
     if (selected.length != 1) return;
     await widget.actions.shareFile(selected.single);
@@ -1372,12 +1484,153 @@ class _ImageGalleryViewState extends State<_ImageGalleryView> {
     _close();
   }
 
+  Future<void> _toggleFavoriteSelected(List<LocalFile> selected) async {
+    if (selected.isEmpty) return;
+    await _album.toggleFavorites(selected.map((e) => e.path));
+  }
+
+  Future<void> _toggleHiddenSelected(List<LocalFile> selected) async {
+    if (selected.isEmpty) return;
+    await _album.toggleHidden(selected.map((e) => e.path));
+    if (mounted) _close();
+  }
+
+  Future<void> _moveSelected(List<LocalFile> selected) async {
+    if (selected.isEmpty) return;
+    if (widget.root.isEmpty) {
+      _toast('未授权内部存储，无法移动照片');
+      return;
+    }
+    final target = await showPhotoMoveSheet(
+      context,
+      snapshot: FileIndex.instance.snapshot,
+      root: widget.root,
+      initialDir: widget.initialDir,
+      movingCount: selected.length,
+    );
+    if (target == null || !mounted) return;
+    final index = FileIndex.instance;
+    try {
+      final result = await PhotoMoveManager().moveFiles(
+        sources: selected.map((e) => e.path),
+        targetParent: target,
+        root: widget.root,
+      );
+      for (final pair in result.moved) {
+        index.applyMove(pair.from, pair.to);
+      }
+      if (result.moved.isNotEmpty) {
+        if (!mounted) return;
+        await context.read<AppState>().noteFilesMoved(result.moved);
+        index.markDirty();
+      }
+      if (!mounted) return;
+      if (result.moved.isNotEmpty) _close();
+      final where =
+          sameDirPath(target, widget.root) ? kStorageRootLabel : baseNameOfPath(target);
+      if (result.failures.isEmpty) {
+        _toast(result.moved.isEmpty
+            ? '所选照片已经在目标文件夹'
+            : '已移动 ${result.moved.length} 张照片到 $where');
+      } else {
+        _toast(
+          '已移动 ${result.moved.length} 张，${result.failures.length} 张失败：'
+          '${result.failures.first.error}',
+        );
+      }
+    } catch (e) {
+      if (mounted) _toast(e.toString());
+    }
+  }
+
+  Widget _albumChip({
+    required String label,
+    required int count,
+    required bool selected,
+    required VoidCallback onTap,
+    IconData? icon,
+  }) {
+    final p = widget.p;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: selected ? p.accent.withValues(alpha: 0.18) : p.surface,
+        shape: StadiumBorder(
+          side: BorderSide(color: selected ? p.accent : p.border),
+        ),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (icon != null) ...<Widget>[
+                  Icon(icon,
+                      size: 14, color: selected ? p.accent : p.textSub),
+                  const SizedBox(width: 4),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: selected ? p.accent : p.text,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: selected ? p.accent : p.textFaint,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = widget.p;
     final files = widget.files;
+    final visible = _visible;
     final selected =
         files.where((f) => _selected.contains(f.path)).toList(growable: false);
+    final allFav = selected.isNotEmpty &&
+        selected.every((f) => _album.favorites.contains(f.path));
+    final allHidden =
+        selected.isNotEmpty && selected.every((f) => _album.hidden.contains(f.path));
+    final hiddenCount = files.where((f) => _album.hidden.contains(f.path)).length;
+    final favoriteCount = files
+        .where((f) =>
+            _album.favorites.contains(f.path) && !_album.hidden.contains(f.path))
+        .length;
+    final allCount = files.length - hiddenCount;
+    final groupBy = _album.groupBy;
+    final groups = _groups(visible, groupBy);
+    final indexOf = <String, int>{
+      for (var i = 0; i < visible.length; i++) visible[i].path: i,
+    };
+
+    final String emptyTitle;
+    final String emptyHint;
+    if (_filter == _AlbumFilter.favorites) {
+      emptyTitle = '还没有收藏的照片';
+      emptyHint = '在全部照片里长按或进入多选，点“收藏”就会出现在这里';
+    } else if (_filter == _AlbumFilter.hidden) {
+      emptyTitle = '隐藏相册是空的';
+      emptyHint = '多选照片后点“隐藏”会移到这里；隐藏只作用于相册，文件页仍可见';
+    } else {
+      emptyTitle = _kindEmptyTitle(LocalFileKind.image);
+      emptyHint = _kindHint(LocalFileKind.image);
+    }
+
     return Scaffold(
       backgroundColor: p.bg,
       appBar: _categoryAppBar(
@@ -1385,15 +1638,27 @@ class _ImageGalleryViewState extends State<_ImageGalleryView> {
         p: p,
         kind: LocalFileKind.image,
         scopeLabel: widget.scopeLabel,
-        count: files.length,
+        count: visible.length,
         selecting: _selecting,
         selectedCount: selected.length,
         onCloseSelection: _close,
-        onSelectAll: () => setState(() {
-          _selected
-            ..clear()
-            ..addAll(files.map((f) => f.path));
-        }),
+        onSelectAll: visible.isEmpty
+            ? null
+            : () => setState(() {
+                  _selecting = true;
+                  _selected
+                    ..clear()
+                    ..addAll(visible.map((f) => f.path));
+                }),
+        selectionActions: _selecting && selected.length == 1
+            ? <Widget>[
+                IconButton(
+                  tooltip: '分享所选',
+                  icon: const Icon(Icons.share_outlined, size: 20),
+                  onPressed: () => _shareSelected(selected),
+                ),
+              ]
+            : null,
         extraActions: _selecting
             ? null
             : <Widget>[
@@ -1402,23 +1667,90 @@ class _ImageGalleryViewState extends State<_ImageGalleryView> {
                   icon: const Icon(Icons.checklist, size: 21),
                   onPressed: () => setState(() => _selecting = true),
                 ),
+                PopupMenuButton<String>(
+                  tooltip: '相册分组',
+                  icon: const Icon(Icons.tune, size: 21),
+                  onSelected: (v) => _album.setGroupBy(v),
+                  itemBuilder: (_) => <PopupMenuEntry<String>>[
+                    PopupMenuItem<String>(
+                      value: 'day',
+                      child: Row(
+                        children: <Widget>[
+                          Icon(Icons.check,
+                              size: 16,
+                              color: groupBy == 'day'
+                                  ? p.accent
+                                  : Colors.transparent),
+                          const SizedBox(width: 7),
+                          const Text('按天分组', style: TextStyle(fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'month',
+                      child: Row(
+                        children: <Widget>[
+                          Icon(Icons.check,
+                              size: 16,
+                              color: groupBy == 'month'
+                                  ? p.accent
+                                  : Colors.transparent),
+                          const SizedBox(width: 7),
+                          const Text('按月分组', style: TextStyle(fontSize: 13)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ],
       ),
-      body: files.isEmpty
-          ? _CategoryEmpty(
-              kind: LocalFileKind.image,
-              title: _kindEmptyTitle(LocalFileKind.image),
-              hint: _kindHint(LocalFileKind.image),
-              p: p,
-            )
-          : Column(
+      body: Column(
+        children: <Widget>[
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 5, 12, 4),
               children: <Widget>[
-                _CategoryHintBar(
-                  text: _kindHint(LocalFileKind.image),
-                  p: p,
+                _albumChip(
+                  label: '全部',
+                  count: allCount,
+                  selected: _filter == _AlbumFilter.all,
+                  onTap: () => _setFilter(_AlbumFilter.all),
                 ),
-                Expanded(
-                  child: LayoutBuilder(
+                _albumChip(
+                  label: '收藏',
+                  icon: Icons.favorite_outline,
+                  count: favoriteCount,
+                  selected: _filter == _AlbumFilter.favorites,
+                  onTap: () => _setFilter(_AlbumFilter.favorites),
+                ),
+                _albumChip(
+                  label: '已隐藏',
+                  icon: Icons.visibility_off_outlined,
+                  count: hiddenCount,
+                  selected: _filter == _AlbumFilter.hidden,
+                  onTap: () => _setFilter(_AlbumFilter.hidden),
+                ),
+              ],
+            ),
+          ),
+          _CategoryHintBar(
+            text: _album.loaded
+                ? '${groupBy == 'month' ? '按月' : '按天'}分组 · '
+                    '点开预览，长按多选可收藏 / 移动 / 隐藏'
+                : '正在读取相册…',
+            p: p,
+          ),
+          Expanded(
+            child: visible.isEmpty
+                ? _CategoryEmpty(
+                    kind: LocalFileKind.image,
+                    title: emptyTitle,
+                    hint: emptyHint,
+                    p: p,
+                  )
+                : LayoutBuilder(
                     builder: (_, constraints) {
                       final w = constraints.maxWidth;
                       final cols = w >= 900
@@ -1430,122 +1762,381 @@ class _ImageGalleryViewState extends State<_ImageGalleryView> {
                                   : w >= 430
                                       ? 4
                                       : 3;
-                      return GridView.builder(
-                        padding: const EdgeInsets.fromLTRB(4, 0, 4, 20),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: cols,
-                          crossAxisSpacing: 3,
-                          mainAxisSpacing: 3,
-                        ),
-                        itemCount: files.length,
-                        itemBuilder: (_, i) {
-                          final f = files[i];
-                          final isSelected = _selected.contains(f.path);
-                          return GestureDetector(
-                            onTap: () =>
-                                _selecting ? _toggle(f.path) : _open(i),
-                            onLongPress: () => _toggle(f.path),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(7),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: <Widget>[
-                                  Image.file(
-                                    File(f.path),
-                                    fit: BoxFit.cover,
-                                    cacheWidth: 360,
-                                    filterQuality: FilterQuality.low,
-                                    errorBuilder: (_, __, ___) => Container(
-                                      color: _kindTint(LocalFileKind.image)
-                                          .withValues(alpha: 0.15),
-                                      child: Icon(
-                                        Icons.broken_image_outlined,
-                                        color: _kindTint(LocalFileKind.image),
-                                        size: 28,
+                      return CustomScrollView(
+                        slivers: <Widget>[
+                          for (var gi = 0; gi < groups.length; gi++) ...<Widget>[
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(
+                                  14, gi == 0 ? 2 : 12, 14, 6),
+                              sliver: SliverToBoxAdapter(
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: <Widget>[
+                                    Text(
+                                      groups[gi].title,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: p.text,
                                       ),
                                     ),
-                                  ),
-                                  IgnorePointer(
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: <Color>[
-                                            Colors.transparent,
-                                            Colors.transparent,
-                                            Colors.black.withValues(alpha: 0.45),
-                                          ],
-                                          stops: const <double>[
-                                            0,
-                                            0.72,
-                                            1,
-                                          ],
-                                        ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      '${groups[gi].files.length} 张',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: p.textFaint,
                                       ),
                                     ),
-                                  ),
-                                  if (!_selecting)
-                                    Positioned(
-                                      left: 5,
-                                      right: 5,
-                                      bottom: 4,
-                                      child: Text(
-                                        _shortDate(f.modifiedAt),
-                                        maxLines: 1,
-                                        style: const TextStyle(
-                                          fontSize: 8.5,
-                                          color: Colors.white70,
-                                        ),
-                                      ),
-                                    ),
-                                  if (isSelected)
-                                    DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        color: p.accent.withValues(alpha: 0.24),
-                                        border: Border.all(
-                                            color: p.accent, width: 2),
-                                        borderRadius: BorderRadius.circular(7),
-                                      ),
-                                    ),
-                                  if (_selecting)
-                                    Positioned(
-                                      top: 5,
-                                      right: 5,
-                                      child: Icon(
-                                        isSelected
-                                            ? Icons.check_circle
-                                            : Icons.radio_button_unchecked,
-                                        size: 20,
-                                        color: isSelected
-                                            ? p.accent
-                                            : Colors.white70,
-                                      ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
-                          );
-                        },
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              sliver: SliverGrid(
+                                delegate: SliverChildBuilderDelegate(
+                                  (context, i) {
+                                    final f = groups[gi].files[i];
+                                    final isSelected = _selected.contains(f.path);
+                                    final isHidden =
+                                        _album.hidden.contains(f.path);
+                                    final isFavorite =
+                                        _album.favorites.contains(f.path);
+                                    return _AlbumPhotoTile(
+                                      file: f,
+                                      p: p,
+                                      selecting: _selecting,
+                                      selected: isSelected,
+                                      favorite: isFavorite,
+                                      hidden: isHidden,
+                                      onTap: () => _selecting
+                                          ? _toggle(f.path)
+                                          : _open(visible, indexOf[f.path] ?? 0),
+                                      onLongPress: () => _toggle(f.path),
+                                    );
+                                  },
+                                  childCount: groups[gi].files.length,
+                                ),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: cols,
+                                  crossAxisSpacing: 3,
+                                  mainAxisSpacing: 3,
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SliverToBoxAdapter(child: SizedBox(height: 20)),
+                        ],
                       );
                     },
                   ),
-                ),
-              ],
-            ),
+          ),
+        ],
+      ),
       bottomNavigationBar: _selecting
-          ? _SelectionActionBar(
+          ? _ImageSelectionBar(
               p: p,
-              count: selected.length,
-              onShare: selected.length == 1
-                  ? () => _shareSelected(selected)
-                  : null,
+              favorite: allFav,
+              hidden: allHidden,
+              onFavorite: selected.isEmpty
+                  ? null
+                  : () => _toggleFavoriteSelected(selected),
+              onMove: selected.isEmpty ? null : () => _moveSelected(selected),
+              onHidden: selected.isEmpty
+                  ? null
+                  : () => _toggleHiddenSelected(selected),
               onDelete: selected.isEmpty
-                  ? () {}
+                  ? null
                   : () => _deleteSelected(selected),
-              onCancel: _close,
             )
           : null,
+    );
+  }
+}
+
+class _AlbumPhotoTile extends StatelessWidget {
+  const _AlbumPhotoTile({
+    required this.file,
+    required this.p,
+    required this.selecting,
+    required this.selected,
+    required this.favorite,
+    required this.hidden,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final LocalFile file;
+  final AppPalette p;
+  final bool selecting;
+  final bool selected;
+  final bool favorite;
+  final bool hidden;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(7),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            _PhotoThumbnail(file: file, p: p),
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Colors.transparent,
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.45),
+                    ],
+                    stops: const <double>[0, 0.72, 1],
+                  ),
+                ),
+              ),
+            ),
+            if (!selecting)
+              Positioned(
+                left: 5,
+                bottom: 4,
+                child: Text(
+                  _shortDate(file.modifiedAt),
+                  maxLines: 1,
+                  style: const TextStyle(fontSize: 8.5, color: Colors.white70),
+                ),
+              ),
+            if (!selecting && favorite)
+              Positioned(
+                left: 4,
+                top: 4,
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.42),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.favorite,
+                      size: 12, color: Color(0xFFFF6B81)),
+                ),
+              ),
+            if (!selecting && hidden)
+              Positioned(
+                left: 4,
+                top: 4,
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.42),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.visibility_off_outlined,
+                      size: 12, color: Colors.white70),
+                ),
+              ),
+            if (selected)
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: p.accent.withValues(alpha: 0.24),
+                  border: Border.all(color: p.accent, width: 2),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+              ),
+            if (selecting)
+              Positioned(
+                top: 5,
+                right: 5,
+                child: Icon(
+                  selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                  size: 20,
+                  color: selected ? p.accent : Colors.white70,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PhotoThumbnail extends StatefulWidget {
+  const _PhotoThumbnail({required this.file, required this.p});
+
+  final LocalFile file;
+  final AppPalette p;
+
+  @override
+  State<_PhotoThumbnail> createState() => _PhotoThumbnailState();
+}
+
+class _PhotoThumbnailState extends State<_PhotoThumbnail> {
+  String? _thumbPath;
+  bool _nativeFailed = false;
+
+  String get _identity =>
+      '${widget.file.path}|${widget.file.size}|'
+      '${widget.file.modifiedAt.millisecondsSinceEpoch}';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PhotoThumbnail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldId = '${oldWidget.file.path}|${oldWidget.file.size}|'
+        '${oldWidget.file.modifiedAt.millisecondsSinceEpoch}';
+    if (oldId != _identity) {
+      _thumbPath = null;
+      _nativeFailed = false;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final id = _identity;
+    final path = await ImageThumbnailService.instance.thumbnail(widget.file);
+    if (!mounted || id != _identity) return;
+    if (path != null && File(path).existsSync()) {
+      setState(() {
+        _thumbPath = path;
+        _nativeFailed = false;
+      });
+    } else {
+      setState(() => _nativeFailed = true);
+    }
+  }
+
+  Widget _placeholder() {
+    final tint = _kindTint(LocalFileKind.image);
+    return Container(
+      color: tint.withValues(alpha: 0.16),
+      alignment: Alignment.center,
+      child: Icon(Icons.image_outlined, color: tint, size: 28),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final path = _thumbPath;
+    if (path != null) {
+      return Image.file(
+        File(path),
+        fit: BoxFit.cover,
+        cacheWidth: 360,
+        filterQuality: FilterQuality.low,
+        errorBuilder: (_, __, ___) => _fallbackOriginal(),
+      );
+    }
+    if (_nativeFailed) return _fallbackOriginal();
+    return _placeholder();
+  }
+
+  Widget _fallbackOriginal() {
+    return Image.file(
+      File(widget.file.path),
+      fit: BoxFit.cover,
+      cacheWidth: 360,
+      filterQuality: FilterQuality.low,
+      errorBuilder: (_, __, ___) => _placeholder(),
+    );
+  }
+}
+
+class _ImageSelectionBar extends StatelessWidget {
+  const _ImageSelectionBar({
+    required this.p,
+    required this.favorite,
+    required this.hidden,
+    required this.onFavorite,
+    required this.onMove,
+    required this.onHidden,
+    required this.onDelete,
+  });
+
+  final AppPalette p;
+  final bool favorite;
+  final bool hidden;
+  final VoidCallback? onFavorite;
+  final VoidCallback? onMove;
+  final VoidCallback? onHidden;
+  final VoidCallback? onDelete;
+
+  Widget _action({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onTap,
+    Color? color,
+  }) {
+    final c = onTap == null ? p.textDisabled : (color ?? p.text);
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(icon, size: 20, color: c),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(fontSize: 10.5, color: c)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(6, 3, 6, 4),
+        decoration: BoxDecoration(
+          color: p.surface,
+          border: Border(top: BorderSide(color: p.border)),
+        ),
+        child: Row(
+          children: <Widget>[
+            _action(
+              icon: favorite ? Icons.favorite : Icons.favorite_border,
+              label: favorite ? '取消收藏' : '收藏',
+              color: favorite ? const Color(0xFFFF6B81) : p.text,
+              onTap: onFavorite,
+            ),
+            _action(
+              icon: Icons.drive_file_move_outline,
+              label: '移动到…',
+              onTap: onMove,
+            ),
+            _action(
+              icon: hidden ? Icons.visibility : Icons.visibility_off_outlined,
+              label: hidden ? '取消隐藏' : '隐藏',
+              onTap: onHidden,
+            ),
+            _action(
+              icon: Icons.delete_outline,
+              label: '删除',
+              color: kDanger,
+              onTap: onDelete,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

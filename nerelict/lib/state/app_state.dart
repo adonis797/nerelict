@@ -24,6 +24,8 @@ import '../services/hls_downloader.dart';
 import '../services/file_trash.dart';
 import '../services/native_http.dart';
 import '../services/user_agent.dart';
+import '../services/album_store.dart';
+import '../services/photo_move_manager.dart';
 import '../services/video_category_store.dart';
 import '../services/web_probe.dart';
 import '../services/hls_parser.dart' show HlsMasterPlaylist;
@@ -684,6 +686,7 @@ class AppState extends ChangeNotifier {
     await PlaybackMemory().retargetFolder(fromDir: from, toDir: to);
     await FavoritesStore().retargetFolder(fromDir: from, toDir: to);
     await VideoCategoryStore.instance.retargetFolder(from, to);
+    await AlbumStore.instance.retargetFolder(from, to);
     _closePlayerIfUnder(from);
     await refreshLocalFiles(filesChanged: true);
     _persistNow();
@@ -723,7 +726,28 @@ class AppState extends ChangeNotifier {
     await PlaybackMemory().removeFolder(from);
     await FavoritesStore().removeFolder(from);
     await VideoCategoryStore.instance.removeFolder(from);
+    await AlbumStore.instance.removeFolder(from);
     _closePlayerIfUnder(from);
+    await refreshLocalFiles(filesChanged: true);
+    _persistNow();
+  }
+
+  /// 相册批量移动完成后同步任务引用、续播 / 收藏 / 视频分类 / 相册标记（磁盘已由调用方搬完）
+  Future<void> noteFilesMoved(List<PhotoMovePair> moves) async {
+    if (moves.isEmpty) return;
+    final mapping = <String, String>{
+      for (final p in moves) p.from: p.to,
+    };
+    for (final task in _tasks) {
+      final f = task.filePath;
+      if (f != null && mapping.containsKey(f)) task.filePath = mapping[f];
+      final m = task.mp4Path;
+      if (m != null && mapping.containsKey(m)) task.mp4Path = mapping[m];
+    }
+    for (final pair in moves) {
+      await _syncFileSideStores(pair.from, pair.to);
+      _closePlayerIfPlaying(pair.from);
+    }
     await refreshLocalFiles(filesChanged: true);
     _persistNow();
   }
@@ -756,6 +780,7 @@ class AppState extends ChangeNotifier {
       await favorites.retarget(oldPath, nextPath, _baseName(nextPath));
     }
     await VideoCategoryStore.instance.retargetFile(oldPath, nextPath);
+    await AlbumStore.instance.retargetFile(oldPath, nextPath);
   }
 
   String _baseName(String path) {
