@@ -89,12 +89,9 @@ void _testSniffKind() {
   // 音频
   check(sniffKind(const [0xFF, 0xFB, 0x90, 0x00]) == LocalFileKind.audio,
       'MP3 帧同步识别为音频');
-  check(sniffKind(_bytes('ID3\x04\x00')) == LocalFileKind.audio,
-      'ID3 头识别为音频');
-  check(sniffKind(_bytes('fLaC\x00')) == LocalFileKind.audio,
-      'FLAC 魔数识别为音频');
-  check(sniffKind(_bytes('OggS\x00')) == LocalFileKind.audio,
-      'OggS 识别为音频');
+  check(sniffKind(_bytes('ID3\x04\x00')) == LocalFileKind.audio, 'ID3 头识别为音频');
+  check(sniffKind(_bytes('fLaC\x00')) == LocalFileKind.audio, 'FLAC 魔数识别为音频');
+  check(sniffKind(_bytes('OggS\x00')) == LocalFileKind.audio, 'OggS 识别为音频');
   check(sniffKind(_bytes('RIFF\x24\x00\x00\x00WAVE')) == LocalFileKind.audio,
       'RIFF/WAVE 识别为音频');
   check(sniffKind(_bytes('RIFF\x24\x00\x00\x00AVI ')) == LocalFileKind.video,
@@ -107,8 +104,7 @@ void _testSniffKind() {
       'JPEG 魔数识别为图片');
   check(sniffKind(const [0x89, 0x50, 0x4E, 0x47]) == LocalFileKind.image,
       'PNG 魔数识别为图片');
-  check(sniffKind(_bytes('GIF89a')) == LocalFileKind.image,
-      'GIF 魔数识别为图片');
+  check(sniffKind(_bytes('GIF89a')) == LocalFileKind.image, 'GIF 魔数识别为图片');
   check(sniffKind(const [0x42, 0x4D, 0x00, 0x00]) == LocalFileKind.image,
       'BMP 魔数识别为图片');
   check(sniffKind(_bytes('\x00\x00\x00\x18ftypheic')) == LocalFileKind.image,
@@ -117,21 +113,23 @@ void _testSniffKind() {
       'AVIF ftyp 识别为图片');
 
   // 文档
-  check(sniffKind(_bytes('%PDF-1.4')) == LocalFileKind.document,
-      'PDF 魔数识别为文档');
+  check(sniffKind(_bytes('%PDF-1.4')) == LocalFileKind.document, 'PDF 魔数识别为文档');
 
   // 压缩包
   check(sniffKind(const [0x50, 0x4B, 0x03, 0x04]) == LocalFileKind.archive,
       'ZIP 魔数识别为压缩包');
-  check(sniffKind(const [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) ==
-      LocalFileKind.archive, '7z 魔数识别为压缩包');
-  check(sniffKind(const [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07]) ==
-      LocalFileKind.archive, 'RAR 魔数识别为压缩包');
+  check(
+      sniffKind(const [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) ==
+          LocalFileKind.archive,
+      '7z 魔数识别为压缩包');
+  check(
+      sniffKind(const [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07]) ==
+          LocalFileKind.archive,
+      'RAR 魔数识别为压缩包');
 
   // 空/未知
   check(sniffKind(const <int>[]) == null, '空头返回 null（交给扩展名兜底）');
-  check(sniffKind(const [0x00, 0x00, 0x00, 0x00]) == null,
-      '未知头返回 null');
+  check(sniffKind(const [0x00, 0x00, 0x00, 0x00]) == null, '未知头返回 null');
 
   // 扩展名映射扩充
   check(kindOfName('a.flac') == LocalFileKind.audio, '.flac 归音频');
@@ -156,9 +154,12 @@ Future<void> _testUiXmlFilter(Directory root) async {
 
   final result = await scanAllStorage(root: root.path);
   final names = result.files.map((f) => f.name).toSet();
+  final dirNames = result.dirs.map((d) => d.name).toList();
   check(!names.contains('ui.xml'), '根目录 ui.xml（uiautomator 产物）不进文件页');
   check(names.contains('keep.xml'), '用户文档目录里的 XML 照旧列出');
   check(names.contains('report.xml'), '子目录里的 XML 不受影响（不是扩展名一刀切）');
+  check(dirNames.contains('Documents') && dirNames.contains('share'),
+      '有可显示文件的目录会产出目录项');
 }
 
 Future<void> _testScan(Directory root) async {
@@ -197,11 +198,11 @@ Future<void> _testScan(Directory root) async {
   await write('.secret/y.txt', const [1, 2, 3]);
   await write('sub/deep.mp4', _bytes('\x00\x00\x00\x18ftypisom'));
   await write('sub/.nested_skip.txt', const [1, 2, 3]);
-  await write(
-      'deep/d1/d2/d3/d4/d5/d6/d7/d8/file.bin', const [1, 2, 3, 4]);
+  await write('deep/d1/d2/d3/d4/d5/d6/d7/d8/file.bin', const [1, 2, 3, 4]);
 
   final result = await scanAllStorage(root: root.path);
   final names = result.files.map((f) => f.name).toSet();
+  final dirNames = result.dirs.map((d) => d.name).toList();
 
   check(result.complete, '扫描正常完成');
   check(!result.truncated, '小目录不触发截断');
@@ -218,19 +219,28 @@ Future<void> _testScan(Directory root) async {
   check(!names.contains('.nested_skip.txt'), '跳过子目录内的隐藏文件');
   check(!names.contains('file.bin'), '超过最大深度时不进入');
 
+  // 0.10.1：目录项只列主根之下、子孙里有可显示文件的目录
+  check(result.files.every((f) => !f.isDir), 'files 里不混入目录');
+  check(result.dirs.every((d) => d.isDir && d.size == 0), '目录项 isDir 且没有大小');
+  check(dirNames.length == 1 && dirNames.single == 'sub',
+      '目录项只列子孙里有可显示文件的目录（sub；deep 子树全被过滤）');
+  check(!result.dirs.any((d) => d.path == root.path), '根目录自身不是目录项');
+  check(result.dirs.single.typeLabel == '文件夹', '目录项的类型文案是“文件夹”');
+  check(result.dirs.single.path.endsWith('sub'), '目录项路径是完整绝对路径');
+
   // 类型识别校验
-  LocalFile? byName(String n) =>
-      result.files.cast<LocalFile?>().firstWhere((f) => f?.name == n,
-          orElse: () => null);
+  LocalFile? byName(String n) => result.files
+      .cast<LocalFile?>()
+      .firstWhere((f) => f?.name == n, orElse: () => null);
   check(byName('movie.mp4')?.kind == LocalFileKind.video, 'movie.mp4 判视频');
   check(byName('song.mp3')?.kind == LocalFileKind.audio, 'song.mp3 判音频');
   check(byName('photo.JPG')?.kind == LocalFileKind.image, 'photo.JPG 判图片');
-  check(byName('noext_png')?.kind == LocalFileKind.image,
-      '无扩展名文件靠魔数识别为图片');
+  check(byName('noext_png')?.kind == LocalFileKind.image, '无扩展名文件靠魔数识别为图片');
 
   // 取消语义
   var cancelled = false;
-  final partial = await scanAllStorage(root: root.path, cancel: () => cancelled);
+  final partial =
+      await scanAllStorage(root: root.path, cancel: () => cancelled);
   check(partial.complete, '取消前先跑完，结果为完整');
   check(partial.files.isNotEmpty, '取消前已收集到文件');
 }
@@ -290,6 +300,23 @@ Future<void> _testNoiseFilter(Directory root) async {
       '忽略计数覆盖分片与半成品（segcache 6 + Download 4 + 半成品 1）');
   check(result.skippedNoiseDirs >= 2, '缓存目录跳过计数大于等于 2');
 
+  // 0.10.1：没有可显示文件的目录不列为目录项（空壳、纯分片、只剩半成品）
+  final dirsRel = <String>{
+    for (final d in result.dirs)
+      d.path.substring(root.path.length + 1).replaceAll('\\', '/'),
+  };
+  check(
+      dirsRel.contains('Download') &&
+          dirsRel.contains('DCIM') &&
+          dirsRel.contains('zzz') &&
+          dirsRel.contains('few'),
+      '有可显示文件的目录全部列为目录项（Download / DCIM / zzz / few）');
+  check(!dirsRel.contains('segcache'), '只剩分片的目录不列为目录项');
+  check(!dirsRel.contains('Cache') && !dirsRel.contains('appcache'),
+      '被跳过的缓存 / .nomedia 目录不列为目录项');
+  check(!dirsRel.contains('parts'), '只剩下载半成品的目录不列为目录项');
+  check(result.dirs.every((d) => d.isDir), '目录项都带 isDir');
+
   // 优先级：Download 先于 zzz（即使 zzz 名字排后面）
   final order = result.files
       .map((f) => f.path.substring(root.path.length + 1).replaceAll('\\', '/'))
@@ -303,9 +330,19 @@ Future<void> _testNoiseFilter(Directory root) async {
     for (final f in all.files)
       f.path.substring(root.path.length + 1).replaceAll('\\', '/'),
   };
+  final allDirsRel = <String>{
+    for (final d in all.dirs)
+      d.path.substring(root.path.length + 1).replaceAll('\\', '/'),
+  };
   check(allRel.contains('segcache/0.ts'), 'includeNoise 时列出分片');
   check(allRel.contains('Cache/thumb.jpg'), 'includeNoise 时列出缓存目录');
   check(allRel.contains('appcache/hidden.png'), 'includeNoise 时列出 .nomedia 目录');
   check(!allRel.contains('parts/seg_${'a' * 64}.bin'),
       'includeNoise 也不列下载半成品（没有可用数据）');
+  check(
+      allDirsRel.contains('segcache') &&
+          allDirsRel.contains('Cache') &&
+          allDirsRel.contains('appcache'),
+      'includeNoise 时这些目录重新成为目录项');
+  check(!allDirsRel.contains('parts'), 'includeNoise 也不把只剩半成品的目录列为目录项');
 }

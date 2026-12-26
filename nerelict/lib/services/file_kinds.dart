@@ -431,3 +431,35 @@ class LocalFile {
 
   static LocalFileKind kindOf(String name) => kindOfName(name);
 }
+
+/// 全盘列表里「这个文件在哪」：把绝对路径去掉根前缀，只剩所在目录（0.10.0）。
+///
+/// - 在 root 下：`/storage/emulated/0/DCIM/a.jpg` → `DCIM`；
+/// - 在 root 的深层：`/storage/emulated/0/Download/x/y.mp4` → `Download/x`；
+/// - 文件就在 root 目录里：`'内部存储'`；
+/// - 不在 root 下（例如 Android/data 的下载目录这条 extraRoot）：从 `extraRoot`
+///   去掉后取相对目录；匹配不上返回 `'…'`。
+/// 只做纯字符串前缀判断，不做 IO、不做路径归一化（调用方传的都是同一形状的路径）。
+String relativeDirOf(String path, String root, {List<String> extraRoots = const <String>[]}) {
+  String rel(String base) {
+    final b = base.endsWith('/') ? base.substring(0, base.length - 1) : base;
+    if (b.isEmpty || path == b) return '';
+    if (path.startsWith('$b/')) return path.substring(b.length + 1);
+    return '';
+  }
+
+  // extraRoot 更具体，先判（下载目录在 Android/data 下，也会被 root 前缀命中）
+  for (final e in extraRoots) {
+    final r = rel(e);
+    if (r.isNotEmpty) {
+      final cut = r.lastIndexOf('/');
+      return cut < 0 ? '下载目录' : r.substring(0, cut);
+    }
+  }
+  final inRoot = rel(root);
+  if (inRoot.isNotEmpty) {
+    final cut = inRoot.lastIndexOf('/');
+    return cut < 0 ? '内部存储' : inRoot.substring(0, cut);
+  }
+  return '…';
+}

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../models/download_task.dart';
 import '../services/apk_installer.dart';
+import '../services/file_browser.dart';
 import '../services/file_index.dart';
 import '../services/file_share.dart';
 import '../services/local_media_scanner.dart';
@@ -15,12 +16,14 @@ import '../services/share_policy.dart' show shareSizeText;
 import '../services/storage_access.dart';
 import '../services/storage_scanner.dart';
 import '../state/app_state.dart';
+import '../state/settings_state.dart';
 import 'app_theme.dart';
 import 'download_tasks_page.dart';
 import 'file_manager_sheet.dart';
 import 'image_viewer_page.dart';
 import 'mp4_convert_sheet.dart';
 import 'storage_overview_page.dart';
+import 'trash_page.dart';
 
 /// 排序维度。`duration` 只对已探测过元数据的视频有意义，拿不到的排末尾。
 enum _SortBy { modified, name, size, duration }
@@ -57,6 +60,10 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 当前分类筛选；null 表示“全部”
   LocalFileKind? _filter;
 
+  /// 当前浏览的子目录（0.10.1）；null 表示内部存储根。
+  /// 只对存储视图有意义，下载目录视图不看它。
+  String? _browseDir;
+
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   String _query = '';
@@ -83,11 +90,25 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     _app.addListener(_onAppNotify);
     _index.addListener(_onIndexChanged);
     WidgetsBinding.instance.addObserver(this);
+    // 0.10.0：恢复上次选的排序（切走再回来 / 重启后不再回到默认）
+    _restoreSort();
     _refreshAccess();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _loadResume();
     });
+  }
+
+  /// 从 SettingsState 读回排序（0.10.0）。
+  void _restoreSort() {
+    final s = context.read<SettingsState>();
+    for (final v in _SortBy.values) {
+      if (v.name == s.filesSortBy) {
+        _sortBy = v;
+        break;
+      }
+    }
+    _sortDesc = s.filesSortDesc;
   }
 
   @override
@@ -101,7 +122,18 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   }
 
   void _onIndexChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // 重扫落地后当前目录可能已经没了：退到最近一个仍存在的上级（没有就回根）。
+    // 扫描进行中的增量快照不参与判断，免得目录先出现后消失时把人踢回根。
+    if (_browseDir != null && !_index.scanning && _index.hasResult) {
+      final next = nearestExistingDir(
+        _browseDir,
+        root: _index.root ?? '',
+        dirs: _index.dirs,
+      );
+      if (next != _browseDir) _browseDir = next;
+    }
+    setState(() {});
   }
 
   /// AppState 的通知很密（下载进度 8Hz），这里只做一次廉价的判断：
@@ -121,11 +153,14 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 系统返回只问**栈顶路由**（`Navigator.maybePop` 里的 `lastEntry`），
   /// 所以以前挂在 `AppState` 上的拦截器永远不会被调用——多选 / 搜索中按返回，
   /// 整页会直接关掉。现在由本页自己挂 `PopScope`，`canPop` 就是这个 getter。
+  bool get _inFolder => _view == _FilesView.storage && _browseDir != null;
+
   bool get _canLeaveFiles =>
       !_selecting &&
       _query.isEmpty &&
       _view != _FilesView.downloads &&
-      _filter == null;
+      _filter == null &&
+      !_inFolder;
 
   /// 系统返回的优先级：退多选 → 退搜索 → 退“下载”视图 → 退筛选。
   ///
@@ -147,7 +182,10 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     }
     if (_filter != null) {
       setState(() => _filter = null);
+      return;
     }
+    // 0.10.1：筛选也退完了，才是回上一级目录
+    if (_inFolder) _goUpDir();
   }
 
   @override
@@ -171,6 +209,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     }
     if (!ok) {
       // 权限被收回：旧结果不再可信，清掉等下次授权
+      if (_browseDir != null) setState(() => _browseDir = null);
       _index.reset();
       return;
     }
@@ -214,6 +253,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   void _switchToStorage() {
     setState(() {
       _view = _FilesView.storage;
+      _browseDir = null;
       _filter = null;
       _clearSelection();
     });
@@ -257,6 +297,52 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     });
   }
 
+  /// 进入一个子目录（0.10.1）。多选态下文件夹不可选，也不进目录。
+  void _enterDir(LocalFile dir) {
+    if (!dir.isDir) return;
+    setState(() {
+      _browseDir = trimDirPath(dir.path);
+      _query = '';
+      _searchCtrl.clear();
+      _searchFocus.unfocus();
+      _filter = null;
+      _clearSelectionSilently();
+    });
+  }
+
+  /// 点面包屑上的某一层直接跳过去；根路径写回 null。
+  void _jumpToDir(String path) {
+    final root = _index.root ?? '';
+    setState(() {
+      _browseDir =
+          (root.isNotEmpty && sameDirPath(path, root)) ? null : trimDirPath(path);
+      _query = '';
+      _searchCtrl.clear();
+      _searchFocus.unfocus();
+      _filter = null;
+      _clearSelectionSilently();
+    });
+  }
+
+  /// 退回上一级目录；目录不在当前主根下或已经到根时回根。
+  void _goUpDir() {
+    final cur = _browseDir;
+    if (cur == null) return;
+    final root = _index.root ?? '';
+    final parent = parentDirOf(cur);
+    final String? next = (root.isEmpty ||
+            parent == null ||
+            sameDirPath(parent, root) ||
+            !isUnderDir(cur, root))
+        ? null
+        : parent;
+    setState(() {
+      _browseDir = next;
+      _filter = null;
+      _clearSelectionSilently();
+    });
+  }
+
   Future<void> _openDownloads() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const DownloadTasksPage()),
@@ -284,6 +370,12 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 全盘视图与下载目录共用同一套写操作：重命名与删除走 `AppState` 的统一方法，
   /// 删除先落回收站（并记下原目录），误删仍可撤销。
   void _openFile(LocalFile file) {
+    // 0.10.1：文件夹是导航项——点一下进入；多选态下文件夹不可选
+    if (file.isDir) {
+      if (_selecting) return;
+      _enterDir(file);
+      return;
+    }
     if (_selecting) {
       _toggleSelect(file.path);
       return;
@@ -307,19 +399,25 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 打开看图页：只把同一批图片传进去，左右滑动就有了上下文。
   void _openImage(LocalFile file) {
     final all = _view == _FilesView.storage ? _index.files : _app.localFiles;
-    final images = _visibleFiles(all)
+    final dirs = _view == _FilesView.storage ? _index.dirs : const <LocalFile>[];
+    final images = _visibleEntries(all, dirs)
         .where((f) => f.kind == LocalFileKind.image && !f.isDir)
         .toList();
-    if (images.isEmpty) {
+    var at = images.indexWhere((f) => f.path == file.path);
+    // 从存储概览点进来的图片可能不在当前目录清单里：要看的这张本身必须在队列里
+    if (images.isEmpty && file.kind != LocalFileKind.image) {
       _manageFiles(<String>[file.path]);
       return;
     }
-    final at = images.indexWhere((f) => f.path == file.path);
+    if (at < 0) {
+      images.insert(0, file);
+      at = 0;
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ImageViewerPage(
           files: images,
-          initialIndex: at < 0 ? 0 : at,
+          initialIndex: at,
         ),
       ),
     );
@@ -456,6 +554,8 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
           onOpenFile: _openFile,
           onFilter: (kind) => setState(() {
             _view = _FilesView.storage;
+            // 概览是整机口径：点类型回文件页看的是全盘该类型，不在某个子目录里
+            _browseDir = null;
             _filter = kind;
             _clearSelectionSilently();
           }),
@@ -664,18 +764,83 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     );
   }
 
-  /// 筛选 + 搜索 + 排序后的可见列表。
-  List<LocalFile> _visibleFiles(List<LocalFile> all) {
+  /// 当前作用域的根（内部存储根）；没有权限时为空串。
+  String get _rootPath => _index.root ?? '';
+
+  /// 宫格计数 / 筛选 / 搜索的范围根：子目录里是那一层，根级回落到存储根。
+  String get _scopeDir => _browseDir ?? _rootPath;
+
+  bool _matchesQuery(LocalFile f, String q) {
+    // 除了文件名，也匹配类型词与扩展名：输“m3u8”“视频”都能命中；
+    // 0.10.0 起也匹配完整路径里的目录名（按文件夹找）
+    return f.name.toLowerCase().contains(q) ||
+        f.path.toLowerCase().contains(q) ||
+        f.typeLabel.toLowerCase().contains(q) ||
+        f.kind.label.contains(q) ||
+        f.extension.contains(q);
+  }
+
+  /// 宫格计数与筛选 / 搜索的取数范围：当前目录整棵子树里的文件。
+  /// 根级 = 全盘文件（含额外下载目录里的成品）；下载目录视图 = 下载目录全部文件。
+  List<LocalFile> _scopeFiles(List<LocalFile> files) {
+    if (_view != _FilesView.storage) {
+      return files.where((f) => !f.isDir).toList();
+    }
+    final root = _rootPath;
+    final plain = files.where((f) => !f.isDir).toList();
+    if (root.isEmpty) return plain;
+    return scopeFilesOf(plain, dir: _scopeDir, root: root).toList();
+  }
+
+  /// 目录浏览 + 分类筛选 + 搜索 + 排序后的可见列表（0.10.1）。
+  ///
+  /// 存储视图：
+  /// - 无搜索、无筛选：只列当前目录的直接子目录与直接文件；
+  /// - 只按类型筛选：当前目录子树里该类型的全部文件（递归、平铺）；
+  /// - 搜索：当前目录子树里命中的目录（仅未按类型筛选时）+ 命中的文件。
+  /// 下载目录视图保持 0.10.0 的平铺筛选。目录恒排在文件前。
+  List<LocalFile> _visibleEntries(List<LocalFile> files, List<LocalFile> dirs) {
     final q = _query.trim().toLowerCase();
-    final list = all.where((f) {
-      if (_filter != null && f.kind != _filter) return false;
-      if (q.isEmpty) return true;
-      // 除了文件名，也匹配类型词与扩展名：输“m3u8”“视频”都能命中
-      return f.name.toLowerCase().contains(q) ||
-          f.typeLabel.toLowerCase().contains(q) ||
-          f.kind.label.contains(q) ||
-          f.extension.contains(q);
-    }).toList();
+    final isStorage = _view == _FilesView.storage;
+    final List<LocalFile> list;
+    if (isStorage) {
+      final root = _rootPath;
+      final dir = _scopeDir;
+      final plain = files.where((f) => !f.isDir).toList();
+      final scoped = root.isEmpty
+          ? plain
+          : scopeFilesOf(plain, dir: dir, root: root).toList();
+      if (q.isEmpty && _filter == null) {
+        list = root.isEmpty
+            ? <LocalFile>[]
+            : <LocalFile>[
+                ...childDirsOf(dirs, dir),
+                ...childFilesOf(plain, dir),
+              ];
+      } else {
+        final out = <LocalFile>[];
+        if (_filter == null && q.isNotEmpty && root.isNotEmpty) {
+          for (final d in scopeDirsOf(dirs, dir: dir, root: root)) {
+            if (d.name.toLowerCase().contains(q)) out.add(d);
+          }
+        }
+        for (final f in scoped) {
+          if (_filter != null && f.kind != _filter) continue;
+          if (q.isNotEmpty && !_matchesQuery(f, q)) continue;
+          out.add(f);
+        }
+        list = out;
+      }
+    } else {
+      final out = <LocalFile>[];
+      for (final f in files) {
+        if (f.isDir) continue;
+        if (_filter != null && f.kind != _filter) continue;
+        if (q.isNotEmpty && !_matchesQuery(f, q)) continue;
+        out.add(f);
+      }
+      list = out;
+    }
 
     int compare(LocalFile a, LocalFile b) {
       final r = switch (_sortBy) {
@@ -687,8 +852,117 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       return _sortDesc ? -r : r;
     }
 
-    list.sort(compare);
+    list.sort((a, b) {
+      // 目录恒在前；分组内再按所选维度排，值相同用名称兜底保证顺序稳定
+      if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+      final r = compare(a, b);
+      if (r != 0) return r;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
     return list;
+  }
+
+  /// 全盘视图递归结果（筛选 / 搜索）里逐行标出所在目录；直接子项清单靠面包屑说明位置。
+  String _dirLabelFor(LocalFile file, {required bool isStorage}) {
+    if (!isStorage) return '';
+    if (_filter == null && _query.trim().isEmpty) return '';
+    return relativeDirOf(
+      file.path,
+      _rootPath,
+      extraRoots: _index.extraRoots,
+    );
+  }
+
+  /// 列表标题：说明当前看到的这一份清单是什么。
+  String _listTitle(bool isStorage) {
+    if (!isStorage) return '下载目录';
+    if (_query.trim().isNotEmpty) return '搜索结果';
+    if (_filter != null) {
+      return _inFolder ? '${_filter!.label} · 含子文件夹' : '全部${_filter!.label}';
+    }
+    if (_inFolder) return baseNameOfPath(_browseDir!);
+    return kStorageRootLabel;
+  }
+
+  /// 列表区（加载中 / 未授权 / 空态 / 清单）按状态分支。
+  Widget _buildListArea({
+    required AppPalette p,
+    required bool isStorage,
+    required bool scanning,
+    required bool hasTasks,
+    required List<LocalFile> files,
+    required List<LocalFile> dirs,
+    required List<LocalFile> visible,
+  }) {
+    final nothingScanned = files.isEmpty && (!isStorage || dirs.isEmpty);
+    if (scanning && nothingScanned) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2, color: p.accent),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              isStorage ? '正在扫描整个存储…' : '正在扫描下载目录…',
+              style: TextStyle(fontSize: 12.5, color: p.textFaint),
+            ),
+          ],
+        ),
+      );
+    }
+    if (isStorage && !_allFilesOk) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.lock_outline, size: 44, color: p.textDisabled),
+            const SizedBox(height: 10),
+            Text('需要“所有文件访问权限”才能扫描整个存储',
+                style: TextStyle(fontSize: 12.5, color: p.textFaint)),
+          ],
+        ),
+      );
+    }
+    if (files.isEmpty && (!isStorage || dirs.isEmpty)) {
+      return _EmptyState(
+        p: p,
+        hasTasks: hasTasks,
+        isStorage: isStorage,
+        onBrowse: () => Navigator.of(context).maybePop(),
+        onOpenDownloads: _openDownloads,
+      );
+    }
+    if (visible.isEmpty) {
+      if (isStorage && _filter == null && _query.trim().isEmpty) {
+        return _FolderEmpty(p: p, atRoot: !_inFolder);
+      }
+      return _FilterEmpty(p: p, kind: _filter, query: _query);
+    }
+    final listKey =
+        'files-list:${isStorage ? (_browseDir ?? 'root') : 'downloads'}|${_filter?.name ?? ''}|${_query.trim()}';
+    return ListView.builder(
+      key: ValueKey<String>(listKey),
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+      itemCount: visible.length,
+      itemBuilder: (context, i) {
+        final file = visible[i];
+        final dirLabel = _dirLabelFor(file, isStorage: isStorage);
+        return _FileRow(
+          key: ValueKey(file.path),
+          file: file,
+          dirLabel: dirLabel,
+          selecting: _selecting,
+          selected: _selected.contains(file.path),
+          onTap: () => _openFile(file),
+          onLongPress: file.isDir ? null : () => _enterSelection(file.path),
+          onMenu: file.isDir ? null : () => _showRowMenu(file),
+        );
+      },
+    );
   }
 
   /// 时长排序只读已缓存的元数据：不能为了排序把整个目录解码一遍。
@@ -734,6 +1008,10 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
                       _sortDesc = entry.$1 == _SortBy.modified;
                     }
                   });
+                  // 0.10.0：记住排序选择
+                  context
+                      .read<SettingsState>()
+                      .setFilesSort(_sortBy.name, _sortDesc);
                   Navigator.of(ctx).pop();
                 },
               ),
@@ -762,14 +1040,17 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     final p = paletteOf(context);
     final isStorage = _view == _FilesView.storage;
     final files = isStorage ? _index.files : state.localFiles;
-    final visible = _visibleFiles(files);
+    final dirs = isStorage ? _index.dirs : const <LocalFile>[];
+    final visible = _visibleEntries(files, dirs);
     final scanning = isStorage && _index.scanning;
+    // 宫格计数与筛选 / 搜索的范围：当前目录整棵子树（根级 = 全盘）
+    final scoped = _scopeFiles(files);
 
     // 缓存只为仍然存在的文件保留，避免删改后越积越多
     MediaProbe.instance.retainOnly(files.map((f) => f.path).toSet());
 
     final counts = <LocalFileKind, int>{};
-    for (final f in files) {
+    for (final f in scoped) {
       counts[f.kind] = (counts[f.kind] ?? 0) + 1;
     }
 
@@ -787,7 +1068,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       child: Scaffold(
       // 与设置页同一个原因：文件页已是独立路由，透明会露出 Material 底色（黑）。
       backgroundColor: p.bg,
-      appBar: _selecting ? _selectionAppBar(files) : _normalAppBar(state, visible),
+      appBar: _selecting ? _selectionAppBar(visible) : _normalAppBar(state, visible),
       body: Column(
         children: <Widget>[
           // 横幅自己订阅进度：只有这一小块按 8Hz 重建，列表不受影响
@@ -809,14 +1090,28 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
             controller: _searchCtrl,
             focusNode: _searchFocus,
             onChanged: (v) => setState(() => _query = v),
+            hint: isStorage && _inFolder
+                ? '搜索当前文件夹及子文件夹'
+                : '搜索文件或类型',
             p: p,
           ),
+          // 0.10.1：进了子目录才出现面包屑；每一段可点，直接跳回那一层
+          if (isStorage && _inFolder)
+            _Breadcrumb(
+              crumbs: breadcrumbOf(
+                _browseDir,
+                root: _rootPath,
+                extraRoots: _index.extraRoots,
+              ),
+              onTap: _jumpToDir,
+              p: p,
+            ),
           if (isStorage && !_allFilesOk)
             _AccessCard(p: p, onGrant: _requestAccess)
           else
             _KindGrid(
               counts: counts,
-              total: files.length,
+              total: scoped.length,
               selected: _filter,
               onSelect: (kind) => setState(() {
                 _filter = _filter == kind ? null : kind;
@@ -830,7 +1125,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
               _resume != null)
             _RecentSection(record: _resume!, p: p, onOpen: _openResume),
           _ListHeader(
-            title: isStorage ? '全部文件' : '下载目录',
+            title: _listTitle(isStorage),
             count: visible.length,
             sortLabel: _sortLabel,
             onSort: () => _showSortSheet(p),
@@ -840,70 +1135,15 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
             p: p,
           ),
           Expanded(
-            child: scanning && files.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: p.accent),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          '正在扫描整个存储…',
-                          style:
-                              TextStyle(fontSize: 12.5, color: p.textFaint),
-                        ),
-                      ],
-                    ),
-                  )
-                : isStorage && !_allFilesOk
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(Icons.lock_outline,
-                                size: 44, color: p.textDisabled),
-                            const SizedBox(height: 10),
-                            Text('需要“所有文件访问权限”才能扫描整个存储',
-                                style: TextStyle(
-                                    fontSize: 12.5, color: p.textFaint)),
-                          ],
-                        ),
-                      )
-                    : files.isEmpty
-                        ? _EmptyState(
-                            p: p,
-                            hasTasks: hasTasks,
-                            isStorage: isStorage,
-                            onBrowse: () => Navigator.of(context).maybePop(),
-                            onOpenDownloads: _openDownloads,
-                          )
-                        : visible.isEmpty
-                            ? _FilterEmpty(
-                                p: p, kind: _filter, query: _query)
-                            : ListView.builder(
-                                padding:
-                                    const EdgeInsets.fromLTRB(8, 0, 8, 24),
-                                itemCount: visible.length,
-                                itemBuilder: (context, i) {
-                                  final file = visible[i];
-                                  return _FileRow(
-                                    key: ValueKey(file.path),
-                                    file: file,
-                                    selecting: _selecting,
-                                    selected:
-                                        _selected.contains(file.path),
-                                    onTap: () => _openFile(file),
-                                    onLongPress: () =>
-                                        _enterSelection(file.path),
-                                    onMenu: () => _showRowMenu(file),
-                                  );
-                                },
-                              ),
+            child: _buildListArea(
+              p: p,
+              isStorage: isStorage,
+              scanning: scanning,
+              hasTasks: hasTasks,
+              files: files,
+              dirs: dirs,
+              visible: visible,
+            ),
           ),
         ],
       ),
@@ -924,6 +1164,21 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   AppBar _normalAppBar(AppState state, List<LocalFile> visible) {
     final isStorage = _view == _FilesView.storage;
     return AppBar(
+      // 0.10.1：存储视图的返回箭头与系统返回同一顺序——先把子状态逐层退掉
+      // （多选由 _selectionAppBar 管；这里是搜索 / 筛选 / 子目录），都退完再离开页面。
+      leading: isStorage
+          ? IconButton(
+              tooltip: '返回',
+              icon: const Icon(Icons.arrow_back, size: 20),
+              onPressed: () {
+                if (!_canLeaveFiles) {
+                  _unwindSubState();
+                } else {
+                  Navigator.of(context).maybePop();
+                }
+              },
+            )
+          : null,
       title: Text(
         isStorage ? '文件管理' : '下载目录',
         style: const TextStyle(fontSize: 17),
@@ -943,7 +1198,14 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
                 _showSortSheet(paletteOf(context));
                 break;
               case 'select':
-                final first = visible.isEmpty ? null : visible.first;
+                // 0.10.1：清单里文件夹排在最前，批量选择只能从文件开始
+                LocalFile? first;
+                for (final f in visible) {
+                  if (!f.isDir) {
+                    first = f;
+                    break;
+                  }
+                }
                 if (first != null) _enterSelection(first.path);
                 break;
               case 'scan':
@@ -966,6 +1228,16 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
               case 'view_downloads':
                 _switchToDownloads();
                 break;
+              case 'trash':
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const TrashPage()),
+                ).then((_) {
+                  if (!mounted) return;
+                  setState(() {});
+                  // 还原会把索引标脏；回到文件页立即补扫，恢复的文件不用等下一次触发
+                  if (_view == _FilesView.storage) _ensureIndex();
+                });
+                break;
             }
           },
           itemBuilder: (_) => <PopupMenuEntry<String>>[
@@ -977,6 +1249,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
             ),
             const PopupMenuItem<String>(value: 'convert', child: Text('MP4 转换')),
             const PopupMenuItem<String>(value: 'downloads', child: Text('下载管理')),
+            const PopupMenuItem<String>(value: 'trash', child: Text('回收站')),
             if (isStorage)
               const PopupMenuItem<String>(
                 value: 'view_downloads',
@@ -993,8 +1266,8 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     );
   }
 
-  AppBar _selectionAppBar(List<LocalFile> files) {
-    final total = files
+  AppBar _selectionAppBar(List<LocalFile> visible) {
+    final total = visible
         .where((f) => _selected.contains(f.path))
         .fold<int>(0, (sum, f) => sum + f.size);
     return AppBar(
@@ -1013,7 +1286,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
           onPressed: () => setState(() {
             _selected
               ..clear()
-              ..addAll(_visibleFiles(files).map((f) => f.path));
+              ..addAll(visible.where((f) => !f.isDir).map((f) => f.path));
           }),
         ),
       ],
@@ -1049,6 +1322,99 @@ String _relativeDate(DateTime t) {
   }
   return '${t.year}-${t.month.toString().padLeft(2, '0')}-'
       '${t.day.toString().padLeft(2, '0')}';
+}
+
+/// 面包屑（0.10.1）：只在存储视图的子目录里出现，说明「我在哪」，每一段可点
+/// 横向滚动并默认停在末尾——路径再深，当前这一层始终看得见；短路径仍从左侧起排
+class _Breadcrumb extends StatefulWidget {
+  const _Breadcrumb({
+    required this.crumbs,
+    required this.onTap,
+    required this.p,
+  });
+
+  final List<DirCrumb> crumbs;
+  final ValueChanged<String> onTap;
+  final AppPalette p;
+
+  @override
+  State<_Breadcrumb> createState() => _BreadcrumbState();
+}
+
+class _BreadcrumbState extends State<_Breadcrumb> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleScrollToEnd();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Breadcrumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final before = oldWidget.crumbs.map((c) => c.path).join('\n');
+    final after = widget.crumbs.map((c) => c.path).join('\n');
+    if (before != after) _scheduleScrollToEnd();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _scheduleScrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final end = _scroll.position.maxScrollExtent;
+      if (end > 0) _scroll.jumpTo(end);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final crumbs = widget.crumbs;
+    if (crumbs.isEmpty) return const SizedBox.shrink();
+    return SizedBox(
+      width: double.infinity,
+      height: 30,
+      child: SingleChildScrollView(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+        child: Row(
+          children: <Widget>[
+            for (var i = 0; i < crumbs.length; i++) ...<Widget>[
+              if (i > 0)
+                Icon(Icons.chevron_right,
+                    size: 14, color: widget.p.textDisabled),
+              InkWell(
+                onTap: () => widget.onTap(crumbs[i].path),
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+                  child: Text(
+                    crumbs[i].label,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: i == crumbs.length - 1
+                          ? widget.p.text
+                          : widget.p.textSub,
+                      fontWeight: i == crumbs.length - 1
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// 未授权时的引导卡：说清楚“为什么需要”和“开了能得到什么”，而不是只弹一个按钮。
@@ -1109,12 +1475,14 @@ class _SearchField extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.onChanged,
+    this.hint = '搜索文件或类型',
     required this.p,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final ValueChanged<String> onChanged;
+  final String hint;
   final AppPalette p;
 
   @override
@@ -1130,7 +1498,7 @@ class _SearchField extends StatelessWidget {
           style: TextStyle(fontSize: 12.5, color: p.text),
           decoration: InputDecoration(
             isDense: true,
-            hintText: '搜索文件或类型',
+            hintText: hint,
             hintStyle: TextStyle(fontSize: 12.5, color: p.textFaint),
             prefixIcon: Icon(Icons.search, size: 17, color: p.textFaint),
             prefixIconConstraints:
@@ -1444,9 +1812,9 @@ class _ListHeader extends StatelessWidget {
   }
 }
 
-/// 单行文件：图标/缩略图 + 名字 + 一行元信息 + `⋮`。
+/// 单行条目：文件夹（`›`，点了进入）或文件（`⋮` 行尾菜单）。
 ///
-/// 元数据懒加载：首帧同步读缓存，没有就异步补一次；补完只重建这一行。
+/// 文件的元数据懒加载：首帧同步读缓存，没有就异步补一次；补完只重建这一行。
 class _FileRow extends StatefulWidget {
   const _FileRow({
     super.key,
@@ -1456,14 +1824,22 @@ class _FileRow extends StatefulWidget {
     required this.onTap,
     required this.onLongPress,
     required this.onMenu,
+    this.dirLabel = '',
   });
 
   final LocalFile file;
   final bool selecting;
   final bool selected;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
-  final VoidCallback onMenu;
+
+  /// 文件夹为 null：不可多选。
+  final VoidCallback? onLongPress;
+
+  /// 文件夹为 null：行尾画 `›` 而不是 `⋮`。
+  final VoidCallback? onMenu;
+
+  /// 全盘递归结果（筛选 / 搜索）里的相对目录（0.10.0）；直接子项清单与下载目录留空。
+  final String dirLabel;
 
   @override
   State<_FileRow> createState() => _FileRowState();
@@ -1475,6 +1851,8 @@ class _FileRowState extends State<_FileRow> {
   @override
   void initState() {
     super.initState();
+    // 0.10.1：文件夹没有可探测的媒体元数据，不占探测队列
+    if (widget.file.isDir) return;
     _meta = MediaProbe.instance.peek(widget.file);
     if (_meta == null) _loadMeta();
   }
@@ -1484,6 +1862,10 @@ class _FileRowState extends State<_FileRow> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.file.path != widget.file.path ||
         oldWidget.file.size != widget.file.size) {
+      if (widget.file.isDir) {
+        _meta = null;
+        return;
+      }
       _meta = MediaProbe.instance.peek(widget.file);
       if (_meta == null) _loadMeta();
     }
@@ -1495,7 +1877,9 @@ class _FileRowState extends State<_FileRow> {
     setState(() => _meta = meta);
   }
 
-  IconData get _icon => switch (widget.file.kind) {
+  IconData get _icon => widget.file.isDir
+      ? Icons.folder_outlined
+      : switch (widget.file.kind) {
         LocalFileKind.video => widget.file.isMp4
             ? Icons.video_file_outlined
             : Icons.movie_outlined,
@@ -1523,8 +1907,8 @@ class _FileRowState extends State<_FileRow> {
     parts.add(_relativeDate(file.modifiedAt));
     final subtitle = parts.join(' · ');
 
-    final warn = meta?.attention ?? false;
-    final isImage = file.kind == LocalFileKind.image;
+    final warn = !file.isDir && (meta?.attention ?? false);
+    final isImage = !file.isDir && file.kind == LocalFileKind.image;
 
     return Material(
       color: widget.selected
@@ -1542,7 +1926,7 @@ class _FileRowState extends State<_FileRow> {
           ),
           child: Row(
             children: <Widget>[
-              if (widget.selecting)
+              if (widget.selecting && !file.isDir)
                 Padding(
                   padding: const EdgeInsets.only(right: 8, left: 4),
                   child: Icon(
@@ -1575,7 +1959,8 @@ class _FileRowState extends State<_FileRow> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      file.title,
+                      // 文件夹名里的点不是扩展名（`v1.2` 不能显示成 `v1`）
+                      file.isDir ? file.name : file.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 13, color: p.text),
@@ -1590,11 +1975,39 @@ class _FileRowState extends State<_FileRow> {
                         color: warn ? kDanger : p.textFaint,
                       ),
                     ),
+                    if (widget.dirLabel.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Row(
+                        children: <Widget>[
+                          Icon(Icons.folder_outlined,
+                              size: 11, color: p.textSub),
+                          const SizedBox(width: 3),
+                          Expanded(
+                            child: Text(
+                              widget.dirLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: p.textSub,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
               ),
               if (widget.selecting)
                 const SizedBox(width: 4)
+              else if (file.isDir)
+                // 文件夹是导航项：不给 ⋮ 菜单，只留一个“可进入”的方向
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, right: 12),
+                  child: Icon(Icons.chevron_right,
+                      size: 18, color: p.textFaint),
+                )
               else
                 // 44dp 触控区：图标只有 18dp，热区太小会被整行的点击抢走
                 SizedBox(
@@ -1919,6 +2332,41 @@ class _FilterEmpty extends StatelessWidget {
   }
 }
 
+/// 当前目录没有可显示项（0.10.1）：与「筛选 / 搜索无结果」「整个存储没扫到文件」分开说。
+class _FolderEmpty extends StatelessWidget {
+  const _FolderEmpty({required this.p, this.atRoot = false});
+
+  final AppPalette p;
+
+  /// 根级仍为空通常只发生在：文件全在额外下载目录里、根下没有可直接列的项。
+  final bool atRoot;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.folder_open_outlined, size: 42, color: p.textDisabled),
+            const SizedBox(height: 10),
+            Text(
+              atRoot ? '这里没有可直接查看的文件' : '这个文件夹里没有可显示的内容',
+              style: TextStyle(fontSize: 12.5, color: p.textFaint),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              atRoot ? '试试上方搜索，或切到“下载目录”' : '返回上一级，或换个文件夹看看',
+              style: TextStyle(fontSize: 11, color: p.textDisabled),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 全盘扫描遇到读不出的条目：结果可能不完整，提示但不打断使用。
 class _StorageIncompleteBanner extends StatelessWidget {
   const _StorageIncompleteBanner({required this.p, required this.errors});
@@ -1984,4 +2432,3 @@ class _StorageTruncatedBanner extends StatelessWidget {
     );
   }
 }
-

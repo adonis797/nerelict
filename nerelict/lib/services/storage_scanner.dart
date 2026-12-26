@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'file_browser.dart';
 import 'file_kinds.dart';
 
 /// 递归扫描“整个内部存储”的结果。
@@ -11,6 +12,7 @@ class StorageScanResult {
     required this.files,
     required this.complete,
     required this.truncated,
+    this.dirs = const <LocalFile>[],
     this.errors = 0,
     this.scannedDirs = 0,
     this.ignoredSegments = 0,
@@ -18,6 +20,10 @@ class StorageScanResult {
   });
 
   final List<LocalFile> files;
+
+  /// 目录项（0.10.1 目录浏览用）：主根之下、通过过滤、且子孙里至少有一个
+  /// 可显示文件的目录。根目录自身与额外根子树不在这里；`files` 仍只含文件。
+  final List<LocalFile> dirs;
 
   /// 是否完整遍历（枚举或单个条目读取出错都会置 false）
   final bool complete;
@@ -44,9 +50,13 @@ class _ScanContext {
   /// 返回 true 表示要中止扫描
   final bool Function() cancel;
 
-  /// 增量回调：扫描过程中把“到目前为止的结果”交出去，界面可以先显示
-  /// 已扫到的部分，而不是等整轮结束。按 [kScanChunkIntervalMs] 节流。
-  final void Function(List<LocalFile> partial)? onChunk;
+  /// 增量回调：扫描过程中把“到目前为止的结果”交出去（文件与目录各一份快照），
+  /// 界面可以先显示已扫到的部分，而不是等整轮结束。按 [kScanChunkIntervalMs] 节流。
+  final void Function(List<LocalFile> files, List<LocalFile> dirs)? onChunk;
+
+  /// 当前是否在主根的遍历里。只有主根之下的目录才登记为目录项；
+  /// 额外根（应用下载目录在 Android/data 下）的祖先被跳过，列出来也点不到。
+  bool collectDirs = false;
 
   /// 已进入的目录计数
   int dirs = 0;
@@ -70,16 +80,22 @@ class _ScanContext {
   /// 又被单独加入），靠它保证同一个文件只出现一次。
   final Set<String> seen = <String>{};
 
+  /// 主根之下已通过过滤的目录候选：路径 → 目录条目。
+  final Map<String, LocalFile> dirCandidates = <String, LocalFile>{};
+
+  /// 已经因为子孙里有可显示文件而吐进 `dirs` 的目录路径。
+  final Set<String> emittedDirs = <String>{};
+
   int _lastEmit = 0;
 
   /// 把当前结果按节流频率交给调用方。
-  void emit(List<LocalFile> out) {
+  void emit(List<LocalFile> out, List<LocalFile> dirs) {
     final cb = onChunk;
-    if (cb == null || out.isEmpty) return;
+    if (cb == null || (out.isEmpty && dirs.isEmpty)) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - _lastEmit < kScanChunkIntervalMs) return;
     _lastEmit = now;
-    cb(List<LocalFile>.of(out));
+    cb(List<LocalFile>.of(out), List<LocalFile>.of(dirs));
   }
 }
 
@@ -165,7 +181,7 @@ Future<StorageScanResult> scanAllStorage({
   bool Function()? cancel,
   bool includeNoise = false,
   List<String> extraRoots = const <String>[],
-  void Function(List<LocalFile> partial)? onChunk,
+  void Function(List<LocalFile> files, List<LocalFile> dirs)? onChunk,
 }) async {
   if (root.isEmpty && extraRoots.isEmpty) {
     return const StorageScanResult(
@@ -173,10 +189,13 @@ Future<StorageScanResult> scanAllStorage({
   }
   final ctx = _ScanContext(cancel: cancel ?? (() => false), onChunk: onChunk);
   final files = <LocalFile>[];
+  final dirs = <LocalFile>[];
 
   if (root.isNotEmpty) {
-    await _walk(Directory(root), files, ctx,
+    ctx.collectDirs = true;
+    await _walk(Directory(root), files, dirs, ctx,
         depth: 1, includeNoise: includeNoise);
+    ctx.collectDirs = false;
   }
 
   // 额外根（应用自己的下载目录）单独走一遍：跳过规则里的 `Android`
@@ -187,11 +206,12 @@ Future<StorageScanResult> scanAllStorage({
     final dir = Directory(extra);
     if (!await dir.exists()) continue;
     // 从 depth 1 起算：这样 `.nomedia` 检查不会作用在这个目录本身
-    await _walk(dir, files, ctx, depth: 1, includeNoise: includeNoise);
+    await _walk(dir, files, dirs, ctx, depth: 1, includeNoise: includeNoise);
   }
 
   return StorageScanResult(
     files: files,
+    dirs: dirs,
     complete: !ctx.cancelled && ctx.errors == 0,
     truncated: files.length >= kStorageScanMaxFiles && !ctx.cancelled,
     errors: ctx.errors,
@@ -204,6 +224,7 @@ Future<StorageScanResult> scanAllStorage({
 Future<void> _walk(
   Directory dir,
   List<LocalFile> out,
+  List<LocalFile> dirsOut,
   _ScanContext ctx, {
   required int depth,
   required bool includeNoise,
@@ -226,6 +247,25 @@ Future<void> _walk(
   if (depth > 1 && !includeNoise && await _hasNoMediaMarker(dir)) {
     ctx.noiseDirs++;
     return;
+  }
+
+  // 目录项只在它有子孙文件被收录时才吐出去（见文件收录处），这里先登记候选。
+  // 根自身 depth == 1，不登记；额外根遍历时 collectDirs 为 false。
+  if (ctx.collectDirs && depth > 1) {
+    try {
+      final stat = await dir.stat();
+      final path = trimDirPath(dir.path);
+      ctx.dirCandidates[path] = LocalFile(
+        path: path,
+        name: name,
+        size: 0,
+        modifiedAt: stat.modified,
+        kind: LocalFileKind.other,
+        isDir: true,
+      );
+    } catch (_) {
+      // stat 读不到：仍可尝试枚举，只是这个目录不进目录项
+    }
   }
 
   ctx.dirs++;
@@ -301,6 +341,17 @@ Future<void> _walk(
         modifiedAt: stat.modified,
         kind: kind,
       ));
+      if (ctx.collectDirs) {
+        // 文件被收录了：把它在主根目录树里的祖先逐个吐进 dirs（先所在目录，再往上）。
+        // 只认遍历时登记的候选——根自身与额外根都不在候选里，自然止步。
+        var p = parentDirOf(file.path);
+        while (p != null) {
+          final entry = ctx.dirCandidates[p];
+          if (entry == null) break;
+          if (ctx.emittedDirs.add(p)) dirsOut.add(entry);
+          p = parentDirOf(p);
+        }
+      }
       ctx.files++;
     } catch (_) {
       ctx.errors++;
@@ -308,7 +359,7 @@ Future<void> _walk(
   }
 
   // 目录处理完就交一次进度：界面能边扫边显示，用户不必盯着转圈
-  ctx.emit(out);
+  ctx.emit(out, dirsOut);
 
   // 用户目录优先：先扫 Download / DCIM / Movies 这些，冷门目录放到后面，
   // 这样即使真的撞上文件数上限，被截掉的也是最不可能是用户要找的东西。
@@ -320,7 +371,7 @@ Future<void> _walk(
 
   for (final child in dirs) {
     if (ctx.cancelled || ctx.files >= kStorageScanMaxFiles) return;
-    await _walk(child, out, ctx,
+    await _walk(child, out, dirsOut, ctx,
         depth: depth + 1, includeNoise: includeNoise);
   }
 }

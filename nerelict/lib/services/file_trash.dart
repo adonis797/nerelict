@@ -3,6 +3,30 @@ import 'dart:io';
 import 'app_paths.dart';
 import 'local_media_scanner.dart';
 
+/// 回收站里的一条（0.10.0 回收站页用）。
+class TrashEntry {
+  const TrashEntry({
+    required this.trashPath,
+    required this.name,
+    required this.size,
+    required this.modifiedAt,
+    this.originPath,
+  });
+
+  /// `.trash/` 里的实际路径
+  final String trashPath;
+
+  /// 进回收站前的原名（去掉 `<时间戳>_` 前缀）
+  final String name;
+  final int size;
+
+  /// 进回收站的时间（= 文件 mtime）
+  final DateTime modifiedAt;
+
+  /// `.origin` 旁注记下的原路径（全盘删除才有）；没有为 null
+  final String? originPath;
+}
+
 /// 删除先落进回收站，而不是直接 `delete()`。
 ///
 /// 起因是一次真实的误删：在文件页上误触删除后，成品视频直接从设备上消失了，
@@ -159,5 +183,74 @@ class FileTrash {
       }
     } catch (_) {}
     return removed;
+  }
+
+  /// 列出回收站里的条目（0.10.0 回收站页）。跳过 `.origin` 旁注；按 mtime 倒序。
+  static Future<List<TrashEntry>> list() async {
+    final out = <TrashEntry>[];
+    try {
+      // 过期条目不再展示；启动时的后台清理尚未结束时这里也能立即收敛
+      await purgeExpired();
+      final base = await appDownloadDir();
+      final trash = Directory(joinPath(base.path, dirName));
+      if (!await trash.exists()) return out;
+      await for (final entity in trash.list(followLinks: false)) {
+        if (entity is! File) continue;
+        if (entity.path.endsWith(originSuffix)) continue;
+        try {
+          final stat = await entity.stat();
+          final raw = entity.path.split(Platform.pathSeparator).last;
+          final cut = raw.indexOf('_');
+          final name = cut > 0 ? raw.substring(cut + 1) : raw;
+          String? origin;
+          try {
+            final note = File('${entity.path}$originSuffix');
+            if (await note.exists()) {
+              final t = (await note.readAsString()).trim();
+              if (t.isNotEmpty) origin = t;
+            }
+          } catch (_) {}
+          out.add(TrashEntry(
+            trashPath: entity.path,
+            name: name,
+            size: stat.size,
+            modifiedAt: stat.modified,
+            originPath: origin,
+          ));
+        } catch (_) {}
+      }
+    } catch (_) {}
+    out.sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
+    return out;
+  }
+
+  /// 彻底删除一条回收站条目（连同 `.origin` 旁注）。
+  static Future<bool> purgeOne(String trashPath) async {
+    try {
+      final f = File(trashPath);
+      if (await f.exists()) await f.delete();
+      await _clearOrigin(trashPath);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 清空回收站：删掉全部条目与旁注，返回删掉的数量。
+  static Future<int> purgeAll() async {
+    var n = 0;
+    try {
+      final base = await appDownloadDir();
+      final trash = Directory(joinPath(base.path, dirName));
+      if (!await trash.exists()) return 0;
+      await for (final entity in trash.list(followLinks: false)) {
+        if (entity is! File) continue;
+        try {
+          await entity.delete();
+          if (!entity.path.endsWith(originSuffix)) n++;
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return n;
   }
 }

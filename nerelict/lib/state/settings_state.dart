@@ -60,6 +60,10 @@ class SettingsState extends ChangeNotifier {
   static const _kDownloadRetries = 'download_retries';
   static const _kGestureTipSeen = 'player_gesture_tip_seen';
 
+  /// 文件页的排序选择（0.10.0，切走再回来 / 重启后记住）
+  static const _kFilesSortBy = 'files_sort_by';
+  static const _kFilesSortDesc = 'files_sort_desc';
+
   /// 用户自选下载位置（SAF 目录树 URI）与友好名称，由 AppState 读取
   static const kDownloadDirUri = 'download_dir_uri';
   static const kDownloadDirName = 'download_dir_name';
@@ -109,6 +113,10 @@ class SettingsState extends ChangeNotifier {
 
   /// 播放器手势引导是否已展示过（只提示一次）
   bool _gestureTipSeen = false;
+
+  /// 文件页排序（0.10.0）：字段值同 files_tab 的 `_SortBy` 的 name。
+  String _filesSortBy = 'modified';
+  bool _filesSortDesc = true;
 
   bool _ready = false;
 
@@ -168,6 +176,10 @@ class SettingsState extends ChangeNotifier {
   bool get wifiOnly => _wifiOnly;
   int get downloadRetries => _downloadRetries;
 
+  /// 文件页排序字段（0.10.0）：'modified' | 'name' | 'size' | 'duration'。
+  String get filesSortBy => _filesSortBy;
+  bool get filesSortDesc => _filesSortDesc;
+
   Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -203,6 +215,14 @@ class SettingsState extends ChangeNotifier {
       _wifiOnly = prefs.getBool(_kWifiOnly) ?? false;
       _downloadRetries = (prefs.getInt(_kDownloadRetries) ?? 1).clamp(0, 3);
       _gestureTipSeen = prefs.getBool(_kGestureTipSeen) ?? false;
+      final sortBy = prefs.getString(_kFilesSortBy);
+      if (sortBy == 'modified' ||
+          sortBy == 'name' ||
+          sortBy == 'size' ||
+          sortBy == 'duration') {
+        _filesSortBy = sortBy!;
+      }
+      _filesSortDesc = prefs.getBool(_kFilesSortDesc) ?? true;
     } catch (_) {
       // 读不到就用默认值，不影响启动
     }
@@ -422,6 +442,22 @@ class SettingsState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble(_kPlayerSpeed, v);
+    } catch (_) {}
+  }
+
+  /// 记下文件页的排序选择（0.10.0）。值是 `_SortBy` 的 name。
+  Future<void> setFilesSort(String by, bool desc) async {
+    if (by != 'modified' && by != 'name' && by != 'size' && by != 'duration') {
+      return;
+    }
+    if (_filesSortBy == by && _filesSortDesc == desc) return;
+    _filesSortBy = by;
+    _filesSortDesc = desc;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kFilesSortBy, by);
+      await prefs.setBool(_kFilesSortDesc, desc);
     } catch (_) {}
   }
 }

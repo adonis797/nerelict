@@ -32,7 +32,7 @@ Git 仓库根是仓库根目录，Flutter 工程在子目录 `nerelict/`。
 - 本机工具链固定位置：Flutter `C:\tools\flutter`、JDK 17 `C:\tools\jdk17`、Android SDK `C:\tools\android-sdk`；构建前先设 `JAVA_HOME` 与 `ANDROID_HOME`，否则 Gradle 报“JAVA_HOME is not set”“No Android SDK found”。MuMu 模拟器装在 `C:\Program Files\Netease\MuMu`（adb 在 `nx_main\adb.exe`，RPC 端口 16384）。
 - `nerelict/android/local.properties` 由 `flutter pub get` 生成，含本机路径，已忽略，**不要提交、不要手改**。
 - `nerelict/android/key.properties` 指向本机 keystore，已忽略，**不要提交**；缺失时自动回退 debug 签名。
-- 本机已知问题：`flutter test` 曾因 `flutter_tester` WebSocket 连接失败而不可用；Android 原生改动只能靠真实构建 + 真机验证确认。
+- 本机已知问题：`flutter test` 曾因 `flutter_tester` WebSocket 连接失败而不可用；Android 原生改动只能靠真实构建 + 设备验证（真机或 MuMu 模拟器）确认。
 - **终端分流约定**（本机实测）：
   - **Git Bash**（`C:\Program Files\Git\bin\bash.exe`）：git 操作、文本处理、curl / GitHub API 调用。默认 UTF-8，中文正文不会像 PowerShell 5.1 那样读成乱码（Release 正文 422 就是这么来的）。注意 Git Bash 会把设备侧 `/sdcard/...` 转成 Windows 路径，涉及 adb 设备路径时改用 PowerShell。
   - **PowerShell**：adb / MuMu 设备操作、flutter / dart / gradle 构建。adb daemon 不跨命令常驻，`connect` 必须和实际操作放在同一条命令里，否则报 `device not found`。
@@ -99,11 +99,17 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - 将来需要模拟器时改为 `--target-platform android-arm64,android-x64`，不改源码。
 - release 构建在存在 `android/key.properties` 时用正式 keystore 签名，缺失时自动回退 debug 签名（保证他人 clone 后可直接构建）。
   `key.properties` 与 `.jks` 一律放在仓库外或保持忽略状态，**绝不提交**；签名材料丢失会导致已安装用户无法覆盖升级。
-- **真机验证一律安装正式签名包**：保留 `android/key.properties`，`flutter build apk --release` 之后 `adb install -r`，测的就是要发布的那个包。
+- **真机验证一律安装正式签名包，模拟器验收等同真机**：保留 `android/key.properties`，`flutter build apk --release` 之后 `adb install -r`，测的就是要发布的那个包。**MuMu 模拟器上装同一份正式签名包完成验收即算通过，不必再在实体手机上重复测试**（用户 2026-12-26 定）。
   **不要**为了装机把 `key.properties` 临时移走、让构建回退 debug 签名——两套签名的包不能互相覆盖，来回切换必须卸载，
   会清空应用数据（播放缓存、收藏、续播、站点登录态），验证结果也不再等于发布包的真实表现。
   设备上若装过 debug 签名的包，卸载一次之后就一直用正式签名覆盖升级。
 - `packaging { jniLibs { excludes } }` 剔除了 `armeabi-v7a` / `x86_64` 的插件 so，使不支持的设备在安装阶段即报不兼容，而不是装完启动崩溃。要支持模拟器时同步调整这里与 `--target-platform`。
+
+## 工程标准（用户已定，长期有效）
+
+- **不以“够用”为上限**：后续做功能、修复、优化与重构时，不默认选择最保守的最小改动。凡是成熟、前沿且能实质提升性能、流畅度、资源占用、稳定性、体验或可维护性的技术、架构与优化手段，都可以主动评估并采用，不必等待用户逐项点名。
+- **以真实收益为准**：先找瓶颈与约束，再选手段；把收益、代价、风险与回滚写清楚，落地后用基准数据、回归脚本或真机现象验证。可以大胆用新技术，但不为炫技堆复杂度，不牺牲已有正确性、兼容性与用户数据。
+- 本条不解除“暂缓与不做”清单；那些事项仍要先得到用户明确同意。
 
 ## 代码约定
 

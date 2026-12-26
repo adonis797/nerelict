@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'file_browser.dart';
 import 'file_kinds.dart';
 import 'storage_scanner.dart';
 
@@ -26,6 +27,7 @@ class FileIndex {
   static const Duration ttl = Duration(minutes: 10);
 
   List<LocalFile> _files = const <LocalFile>[];
+  List<LocalFile> _dirs = const <LocalFile>[];
   bool _scanning = false;
   bool _truncated = false;
   bool _incomplete = false;
@@ -43,6 +45,16 @@ class FileIndex {
 
   /// 已扫到的文件（增量时是当前进度快照）
   List<LocalFile> get files => _files;
+
+  /// 主根之下的可浏览目录项（0.10.1；增量时与 [files] 同一份快照）。
+  /// 只列子孙里有可显示文件的目录，根自身与额外根子树不在这里。
+  List<LocalFile> get dirs => _dirs;
+
+  /// 这一轮扫描用的根（0.10.0：文件行显示相对目录时用它做前缀）。
+  String? get root => _root;
+
+  /// 额外根（下载目录）。
+  List<String> get extraRoots => _extraRoots;
   bool get scanning => _scanning;
   bool get truncated => _truncated;
   bool get incomplete => _incomplete;
@@ -115,10 +127,11 @@ class FileIndex {
       root: root,
       extraRoots: extraRoots,
       cancel: () => _cancel,
-      onChunk: (partial) {
+      onChunk: (partialFiles, partialDirs) {
         // 取消后别再往界面上推旧数据
         if (_cancel) return;
-        _files = partial;
+        _files = partialFiles;
+        _dirs = partialDirs;
         _notify();
       },
     );
@@ -130,6 +143,7 @@ class FileIndex {
       return;
     }
     _files = result.files;
+    _dirs = result.dirs;
     _truncated = result.truncated;
     _incomplete = !result.complete;
     _errors = result.errors;
@@ -167,13 +181,39 @@ class FileIndex {
       );
     }
     _files = next;
+    _pruneDirsAfterMove(from, next);
     _notify();
+  }
+
+  /// 目录项随文件就地回写同步收敛：只清理受影响的祖先目录，仍有文件支撑的保留
+  void _pruneDirsAfterMove(String from, List<LocalFile> remaining) {
+    if (_dirs.isEmpty) return;
+    final affected = <String>{};
+    for (var p = parentDirOf(from); p != null; p = parentDirOf(p)) {
+      affected.add(trimDirPath(p));
+    }
+    if (affected.isEmpty) return;
+    final stillUsed = <String>{};
+    for (final f in remaining) {
+      var p = parentDirOf(f.path);
+      while (p != null) {
+        final normalized = trimDirPath(p);
+        if (affected.contains(normalized)) stillUsed.add(normalized);
+        p = parentDirOf(p);
+      }
+    }
+    _dirs = _dirs
+        .where((d) =>
+            !affected.contains(trimDirPath(d.path)) ||
+            stillUsed.contains(trimDirPath(d.path)))
+        .toList(growable: false);
   }
 
   /// 清空索引，下次访问必定重扫；用于“所有文件权限”状态变化。
   void reset() {
     _cancel = true;
     _files = const <LocalFile>[];
+    _dirs = const <LocalFile>[];
     _scannedAt = null;
     _truncated = false;
     _incomplete = false;

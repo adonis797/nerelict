@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.9.19+79'), 'pubspec 基础版本为 0.9.19 / code 79');
+  check(pubspec.contains('version: 0.10.1+81'), 'pubspec 基础版本为 0.10.1 / code 81');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.9.19'"), '设置页版本为 0.9.19');
+  check(settingsFile.contains("appVersion = '0.10.1'"), '设置页版本为 0.10.1');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 78;
+  const int publishedVersionCode = 79;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.9.19', '当前展示版本为 0.9.19');
+  check(semver == '0.10.1', '当前展示版本为 0.10.1');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4419,6 +4419,89 @@ void main() {
           projectFile('docs/SPECS/v0.9.19-direct-media-and-iwara-expiry.md')
               .existsSync(),
       'verify_v919 / README / 0.9.19 规格就位');
+
+  stdout.writeln('=== 81. 0.10.0 文件管理体验：路径可见 + 排序记忆 + 回收站 ===');
+  final filesTab100 = read('lib/ui/files_tab.dart');
+  final trash100 = read('lib/services/file_trash.dart');
+  final trashPage100 = read('lib/ui/trash_page.dart');
+  final settings100 = read('lib/state/settings_state.dart');
+  final kinds100 = read('lib/services/file_kinds.dart');
+  final readme100 = read('README.md');
+  check(
+      kinds100.contains('relativeDirOf(') &&
+          filesTab100.contains('relativeDirOf(') &&
+          filesTab100.contains('dirLabel'),
+      '全盘文件行显示相对目录（relativeDirOf → dirLabel）');
+  check(
+      filesTab100.contains('f.path.toLowerCase().contains(q)'),
+      '搜索也匹配路径（目录名）');
+  check(
+      settings100.contains('files_sort_by') &&
+          settings100.contains('files_sort_desc') &&
+          filesTab100.contains('setFilesSort') &&
+          settings100.contains('Future<void> setFilesSort('),
+      '文件页排序选择持久化（SettingsState + files_sort_by/desc）');
+  check(
+      trash100.contains('class TrashEntry') &&
+          trash100.contains('Future<List<TrashEntry>> list()') &&
+          trash100.contains('purgeOne(') &&
+          trash100.contains('purgeAll()') &&
+          trashPage100.contains('class TrashPage') &&
+          filesTab100.contains('TrashPage') &&
+          filesTab100.contains("value: 'trash'"),
+      '回收站页 FileTrash.list + 入口（⋮ 菜单 回收站）');
+  check(
+      read('lib/services/file_index.dart').contains('String? get root => _root'),
+      'FileIndex 暴露 root');
+  check(
+      projectFile('tool/verify_v1000.dart').existsSync() &&
+          readme100.contains('v0.10.0') &&
+          projectFile('docs/SPECS/v0.10.0-file-management-ux.md').existsSync(),
+      'verify_v1000 / README / 0.10.0 规格就位');
+
+  stdout.writeln('=== 82. 0.10.1 目录浏览：点文件夹进入 + 面包屑 ===');
+  final scanner101 = read('lib/services/storage_scanner.dart');
+  final index101 = read('lib/services/file_index.dart');
+  final browser101 = read('lib/services/file_browser.dart');
+  final filesTab101 = read('lib/ui/files_tab.dart');
+  final readme101 = read('README.md');
+  check(
+      scanner101.contains('final List<LocalFile> dirs;') &&
+          scanner101.contains('dirCandidates') &&
+          scanner101.contains('ctx.emit(out, dirsOut)') &&
+          index101.contains('List<LocalFile> get dirs => _dirs;'),
+      '扫描器产出目录项（只为有可显示文件的目录），索引同步保存');
+  check(
+      browser101.contains('breadcrumbOf(') &&
+          browser101.contains('childDirsOf(') &&
+          browser101.contains('scopeFilesOf(') &&
+          browser101.contains('nearestExistingDir('),
+      '目录导航纯函数就位（breadcrumbOf / childDirsOf / scopeFilesOf / nearestExistingDir）');
+  check(
+      filesTab101.contains('_browseDir') &&
+          filesTab101.contains('_enterDir(') &&
+          filesTab101.contains('class _Breadcrumb') &&
+          filesTab101.contains('onTap: _jumpToDir') &&
+          filesTab101.contains('if (_inFolder) _goUpDir();') &&
+          filesTab101.contains('class _FolderEmpty'),
+      '文件页接入目录浏览：点文件夹进入、面包屑可点、返回退上一级、空文件夹单独空态');
+  check(
+      filesTab101.contains('childDirsOf(dirs, dir)') &&
+          filesTab101.contains('scopeFilesOf(') &&
+          filesTab101.contains('scopeDirsOf(') &&
+          filesTab101.contains('for (final f in scoped)'),
+      '筛选与搜索以当前目录子树为范围，根级仍是全盘口径');
+  check(
+      filesTab101.contains('onLongPress: file.isDir ? null :') &&
+          filesTab101.contains('onMenu: file.isDir ? null :') &&
+          filesTab101.contains('if (widget.selecting && !file.isDir)') &&
+          filesTab101.contains('if (widget.file.isDir) return;'),
+      '文件夹不参与多选 / 行菜单 / 元数据探测');
+  check(
+      projectFile('tool/verify_v1001.dart').existsSync() &&
+          readme101.contains('v0.10.1') &&
+          projectFile('docs/SPECS/v0.10.1-directory-browsing.md').existsSync(),
+      'verify_v1001 / README / 0.10.1 规格就位');
 
   stdout.writeln();
   if (failures.isEmpty) {
