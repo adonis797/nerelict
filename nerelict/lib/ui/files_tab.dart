@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,7 @@ import '../models/download_task.dart';
 import '../services/apk_installer.dart';
 import '../services/file_browser.dart';
 import '../services/file_index.dart';
+import '../services/file_index_cache_path.dart';
 import '../services/file_share.dart';
 import '../services/local_media_scanner.dart';
 import '../services/media_meta.dart';
@@ -66,7 +68,12 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
 
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
+
+  /// 已应用到列表 / 标题 / 空态的查询；输入防抖期间保持上一次值
   String _query = '';
+  Timer? _searchDebounce;
+  static const Duration _searchDebounceWindow = Duration(milliseconds: 90);
+
   _SortBy _sortBy = _SortBy.modified;
   bool _sortDesc = true;
 
@@ -82,6 +89,18 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
 
   String? _externalRoot;
   bool _allFilesOk = false;
+  String? _indexCachePath;
+  bool _cachePathTried = false;
+
+  // 视图结果缓存：同一快照 + 同条件重复 build 不再过滤 / 排序
+  Object? _viewCacheToken;
+  _FilesView? _viewCacheView;
+  String? _viewCacheDir;
+  LocalFileKind? _viewCacheFilter;
+  String _viewCacheQuery = '';
+  _SortBy? _viewCacheSortBy;
+  bool _viewCacheSortDesc = false;
+  List<LocalFile> _viewCache = const <LocalFile>[];
 
   @override
   void initState() {
@@ -113,6 +132,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _app.removeListener(_onAppNotify);
     _index.removeListener(_onIndexChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -126,11 +146,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     // 重扫落地后当前目录可能已经没了：退到最近一个仍存在的上级（没有就回根）。
     // 扫描进行中的增量快照不参与判断，免得目录先出现后消失时把人踢回根。
     if (_browseDir != null && !_index.scanning && _index.hasResult) {
-      final next = nearestExistingDir(
-        _browseDir,
-        root: _index.root ?? '',
-        dirs: _index.dirs,
-      );
+      final next = _index.snapshot.nearestExistingDir(_browseDir);
       if (next != _browseDir) _browseDir = next;
     }
     setState(() {});
@@ -158,6 +174,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   bool get _canLeaveFiles =>
       !_selecting &&
       _query.isEmpty &&
+      _searchCtrl.text.isEmpty &&
       _view != _FilesView.downloads &&
       _filter == null &&
       !_inFolder;
@@ -171,7 +188,8 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       _clearSelection();
       return;
     }
-    if (_query.isNotEmpty) {
+    if (_query.isNotEmpty || _searchCtrl.text.isNotEmpty) {
+      _searchDebounce?.cancel();
       _searchCtrl.clear();
       setState(() => _query = '');
       return;
@@ -230,12 +248,21 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 触发一次索引刷新。[force] 为 true 时忽略 TTL（菜单里的“重新扫描”）。
   ///
   /// 没权限时退回只扫下载目录：至少自己的产物能看到，不至于整页空白。
+  Future<String?> _resolveIndexCachePath() async {
+    if (_cachePathTried) return _indexCachePath;
+    _cachePathTried = true;
+    _indexCachePath = await defaultFileIndexCachePath();
+    return _indexCachePath;
+  }
+
   Future<void> _ensureIndex({bool force = false}) async {
+    final cachePath = await _resolveIndexCachePath();
     final root = _externalRoot;
     if (root != null && root.isNotEmpty) {
       await _index.ensureFresh(
         root: root,
         extraRoots: _downloadDir.isEmpty ? const <String>[] : <String>[_downloadDir],
+        cachePath: cachePath,
         force: force,
       );
       return;
@@ -244,6 +271,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       await _index.ensureFresh(
         root: _downloadDir,
         extraRoots: const <String>[],
+        cachePath: cachePath,
         force: force,
       );
     }
@@ -297,9 +325,24 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     });
   }
 
+  /// 搜索输入防抖：输入期间只重建轻量壳层更新返回判定，停 90ms 才应用查询
+  void _onSearchChanged(String v) {
+    _searchDebounce?.cancel();
+    if (v.trim().isEmpty) {
+      setState(() => _query = '');
+      return;
+    }
+    setState(() {});
+    _searchDebounce = Timer(_searchDebounceWindow, () {
+      if (!mounted || _searchCtrl.text != v) return;
+      setState(() => _query = v);
+    });
+  }
+
   /// 进入一个子目录（0.10.1）。多选态下文件夹不可选，也不进目录。
   void _enterDir(LocalFile dir) {
     if (!dir.isDir) return;
+    _searchDebounce?.cancel();
     setState(() {
       _browseDir = trimDirPath(dir.path);
       _query = '';
@@ -313,6 +356,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 点面包屑上的某一层直接跳过去；根路径写回 null。
   void _jumpToDir(String path) {
     final root = _index.root ?? '';
+    _searchDebounce?.cancel();
     setState(() {
       _browseDir =
           (root.isNotEmpty && sameDirPath(path, root)) ? null : trimDirPath(path);
@@ -770,29 +814,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 宫格计数 / 筛选 / 搜索的范围根：子目录里是那一层，根级回落到存储根。
   String get _scopeDir => _browseDir ?? _rootPath;
 
-  bool _matchesQuery(LocalFile f, String q) {
-    // 除了文件名，也匹配类型词与扩展名：输“m3u8”“视频”都能命中；
-    // 0.10.0 起也匹配完整路径里的目录名（按文件夹找）
-    return f.name.toLowerCase().contains(q) ||
-        f.path.toLowerCase().contains(q) ||
-        f.typeLabel.toLowerCase().contains(q) ||
-        f.kind.label.contains(q) ||
-        f.extension.contains(q);
-  }
-
-  /// 宫格计数与筛选 / 搜索的取数范围：当前目录整棵子树里的文件。
-  /// 根级 = 全盘文件（含额外下载目录里的成品）；下载目录视图 = 下载目录全部文件。
-  List<LocalFile> _scopeFiles(List<LocalFile> files) {
-    if (_view != _FilesView.storage) {
-      return files.where((f) => !f.isDir).toList();
-    }
-    final root = _rootPath;
-    final plain = files.where((f) => !f.isDir).toList();
-    if (root.isEmpty) return plain;
-    return scopeFilesOf(plain, dir: _scopeDir, root: root).toList();
-  }
-
-  /// 目录浏览 + 分类筛选 + 搜索 + 排序后的可见列表（0.10.1）。
+  /// 目录浏览 + 分类筛选 + 搜索 + 排序后的可见列表（0.10.2 快照取数 + 结果缓存）。
   ///
   /// 存储视图：
   /// - 无搜索、无筛选：只列当前目录的直接子目录与直接文件；
@@ -800,34 +822,45 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// - 搜索：当前目录子树里命中的目录（仅未按类型筛选时）+ 命中的文件。
   /// 下载目录视图保持 0.10.0 的平铺筛选。目录恒排在文件前。
   List<LocalFile> _visibleEntries(List<LocalFile> files, List<LocalFile> dirs) {
-    final q = _query.trim().toLowerCase();
     final isStorage = _view == _FilesView.storage;
+    final Object token = isStorage ? _index.snapshot : _app.filesRevision;
+    final dir = isStorage ? _scopeDir : null;
+    if (_viewCacheToken == token &&
+        _viewCacheView == _view &&
+        _viewCacheDir == dir &&
+        _viewCacheFilter == _filter &&
+        _viewCacheQuery == _query &&
+        _viewCacheSortBy == _sortBy &&
+        _viewCacheSortDesc == _sortDesc) {
+      return _viewCache;
+    }
+
+    final q = _query.trim().toLowerCase();
     final List<LocalFile> list;
     if (isStorage) {
+      final snap = _index.snapshot;
       final root = _rootPath;
-      final dir = _scopeDir;
-      final plain = files.where((f) => !f.isDir).toList();
-      final scoped = root.isEmpty
-          ? plain
-          : scopeFilesOf(plain, dir: dir, root: root).toList();
+      final current = _scopeDir;
       if (q.isEmpty && _filter == null) {
         list = root.isEmpty
             ? <LocalFile>[]
             : <LocalFile>[
-                ...childDirsOf(dirs, dir),
-                ...childFilesOf(plain, dir),
+                ...snap.directDirsOf(current),
+                ...snap.directFilesOf(current),
               ];
       } else {
         final out = <LocalFile>[];
         if (_filter == null && q.isNotEmpty && root.isNotEmpty) {
-          for (final d in scopeDirsOf(dirs, dir: dir, root: root)) {
-            if (d.name.toLowerCase().contains(q)) out.add(d);
+          for (final d in snap.scopeDirsOf(current)) {
+            if (snap.dirMatchesName(d, q)) out.add(d);
           }
         }
-        for (final f in scoped) {
-          if (_filter != null && f.kind != _filter) continue;
-          if (q.isNotEmpty && !_matchesQuery(f, q)) continue;
-          out.add(f);
+        if (root.isNotEmpty) {
+          for (final f in snap.scopeFilesOf(current)) {
+            if (_filter != null && f.kind != _filter) continue;
+            if (q.isNotEmpty && !snap.matchesQuery(f, q)) continue;
+            out.add(f);
+          }
         }
         list = out;
       }
@@ -836,7 +869,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       for (final f in files) {
         if (f.isDir) continue;
         if (_filter != null && f.kind != _filter) continue;
-        if (q.isNotEmpty && !_matchesQuery(f, q)) continue;
+        if (q.isNotEmpty && !_matchesDownloadQuery(f, q)) continue;
         out.add(f);
       }
       list = out;
@@ -859,7 +892,25 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       if (r != 0) return r;
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
-    return list;
+    final frozen = List<LocalFile>.unmodifiable(list);
+    _viewCacheToken = token;
+    _viewCacheView = _view;
+    _viewCacheDir = dir;
+    _viewCacheFilter = _filter;
+    _viewCacheQuery = _query;
+    _viewCacheSortBy = _sortBy;
+    _viewCacheSortDesc = _sortDesc;
+    _viewCache = frozen;
+    return frozen;
+  }
+
+  /// 下载目录是小表，沿用平铺匹配；存储视图用快照预计算小写键
+  bool _matchesDownloadQuery(LocalFile f, String q) {
+    return f.name.toLowerCase().contains(q) ||
+        f.path.toLowerCase().contains(q) ||
+        f.typeLabel.toLowerCase().contains(q) ||
+        f.kind.label.toLowerCase().contains(q) ||
+        f.extension.toLowerCase().contains(q);
   }
 
   /// 全盘视图递归结果（筛选 / 搜索）里逐行标出所在目录；直接子项清单靠面包屑说明位置。
@@ -1043,15 +1094,30 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     final dirs = isStorage ? _index.dirs : const <LocalFile>[];
     final visible = _visibleEntries(files, dirs);
     final scanning = isStorage && _index.scanning;
-    // 宫格计数与筛选 / 搜索的范围：当前目录整棵子树（根级 = 全盘）
-    final scoped = _scopeFiles(files);
 
     // 缓存只为仍然存在的文件保留，避免删改后越积越多
-    MediaProbe.instance.retainOnly(files.map((f) => f.path).toSet());
+    MediaProbe.instance.retainOnly(
+      isStorage ? _index.snapshot.filePaths : files.map((f) => f.path).toSet(),
+    );
 
     final counts = <LocalFileKind, int>{};
-    for (final f in scoped) {
-      counts[f.kind] = (counts[f.kind] ?? 0) + 1;
+    var scopedCount = 0;
+    if (isStorage) {
+      final vector = _index.snapshot.countsFor(_scopeDir);
+      final kinds = LocalFileKind.values;
+      for (var i = 0; i < vector.length && i < kinds.length; i++) {
+        final n = vector[i];
+        if (n > 0) {
+          counts[kinds[i]] = n;
+          scopedCount += n;
+        }
+      }
+    } else {
+      for (final f in files) {
+        if (f.isDir) continue;
+        counts[f.kind] = (counts[f.kind] ?? 0) + 1;
+        scopedCount++;
+      }
     }
 
     return PopScope<Object?>(
@@ -1089,7 +1155,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
           _SearchField(
             controller: _searchCtrl,
             focusNode: _searchFocus,
-            onChanged: (v) => setState(() => _query = v),
+            onChanged: _onSearchChanged,
             hint: isStorage && _inFolder
                 ? '搜索当前文件夹及子文件夹'
                 : '搜索文件或类型',
@@ -1111,7 +1177,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
           else
             _KindGrid(
               counts: counts,
-              total: scoped.length,
+              total: scopedCount,
               selected: _filter,
               onSelect: (kind) => setState(() {
                 _filter = _filter == kind ? null : kind;

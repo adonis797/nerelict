@@ -1,33 +1,31 @@
 import 'dart:io';
 
 import 'file_browser.dart';
+import 'file_index_cache.dart';
+import 'file_index_snapshot.dart';
 import 'file_kinds.dart';
-import 'storage_scanner.dart';
+import 'storage_scan_worker.dart';
 
-/// 全盘文件的常驻索引。
+/// 全盘文件的常驻索引（0.10.2：目录树快照 + 后台 Isolate + 版本化缓存）
 ///
-/// 为什么要有它：全盘扫描是“一次几秒、几千到上万个 stat”的活，之前把结果
-/// 存在 `FilesTab` 的 State 里，页面一销毁（换标签、重建、返回）就重来一遍，
-/// 用户看到的就是“每次切回来都在转圈”。
-///
-/// 这里的取舍：
-/// - **结果常驻内存**，页面切换只是重新读一份已有列表，零 IO；
-/// - **过期才扫**：[ttl] 之内直接返回上次结果，[markDirty] 可提前作废；
-/// - **增量可见**：扫描过程中按节流频率把已扫到的部分推给界面，
-///   有旧结果时用户几乎感觉不到在扫；
-/// - **单飞**：同一时刻只跑一轮，重复调用共享同一个 Future，不会叠出几路扫描；
-/// - **纯 Dart**：不依赖 Flutter，`tool/verify_*` 可以用 `dart run` 直接测。
+/// 设计约束：
+/// - **结果常驻内存**，页面切换只读已有不可变快照，零 IO；
+/// - **扫描离开 UI isolate**：由 [StorageScanWorker] 分批回传，worker 不可用时无缝回退；
+/// - **冷启动 stale-while-revalidate**：先恢复同 key 磁盘缓存立即展示，再后台重扫校验；
+/// - **单飞**：同一时刻只跑一轮，重复调用共享同一个 Future；
+/// - **纯 Dart**：不依赖 Flutter，`tool/verify_*` 可以直接 `dart run`。
 class FileIndex {
   FileIndex._();
 
   static final FileIndex instance = FileIndex._();
 
-  /// 上次扫描多久之后算过期。设得比较长：用户主动改了文件会走 [markDirty]，
-  /// 这里只是兜底，防止外部（别的应用）新建的文件永远不出现。
+  /// 仅供回归脚本构造独立实例；应用内只用 [instance]
+  factory FileIndex.createForTest() => FileIndex._();
+
+  /// 上次完整扫描多久之后算过期
   static const Duration ttl = Duration(minutes: 10);
 
-  List<LocalFile> _files = const <LocalFile>[];
-  List<LocalFile> _dirs = const <LocalFile>[];
+  FileIndexSnapshot _snapshot = FileIndexSnapshot.empty;
   bool _scanning = false;
   bool _truncated = false;
   bool _incomplete = false;
@@ -38,22 +36,28 @@ class FileIndex {
 
   String? _root;
   List<String> _extraRoots = const <String>[];
+  String? _cachePath;
+  String? _cacheTriedKey;
   bool _cancel = false;
+  int _generation = 0;
+  StorageScanJob? _job;
   Future<void>? _inflight;
 
   final List<void Function()> _listeners = <void Function()>[];
 
+  /// 当前不可变目录树快照
+  FileIndexSnapshot get snapshot => _snapshot;
+
   /// 已扫到的文件（增量时是当前进度快照）
-  List<LocalFile> get files => _files;
+  List<LocalFile> get files => _snapshot.files;
 
-  /// 主根之下的可浏览目录项（0.10.1；增量时与 [files] 同一份快照）。
-  /// 只列子孙里有可显示文件的目录，根自身与额外根子树不在这里。
-  List<LocalFile> get dirs => _dirs;
+  /// 主根之下的可浏览目录项（增量时与 [files] 同一份快照）
+  List<LocalFile> get dirs => _snapshot.dirs;
 
-  /// 这一轮扫描用的根（0.10.0：文件行显示相对目录时用它做前缀）。
+  /// 这一轮扫描用的根（文件行显示相对目录时用它做前缀）
   String? get root => _root;
 
-  /// 额外根（下载目录）。
+  /// 额外根（下载目录）
   List<String> get extraRoots => _extraRoots;
   bool get scanning => _scanning;
   bool get truncated => _truncated;
@@ -61,10 +65,14 @@ class FileIndex {
   int get errors => _errors;
   DateTime? get scannedAt => _scannedAt;
 
-  /// 每次“整轮扫描落地”加一。界面用它判断列表是否需要重排。
+  /// 最近一次完整扫描是否真的走后台 Isolate；回退时为 false
+  bool? get lastScanUsedWorker => _lastScanUsedWorker;
+  bool? _lastScanUsedWorker;
+
+  /// 每次整轮扫描落地或命中缓存加一。界面用它判断列表是否需要重排。
   int get revision => _revision;
 
-  /// 有没有拿到过结果（哪怕是空列表）。首次扫描前为 false。
+  /// 有没有拿到过结果（缓存命中或完整扫描）。首次扫描前为 false。
   bool get hasResult => _scannedAt != null;
 
   void addListener(void Function() listener) => _listeners.add(listener);
@@ -77,122 +85,239 @@ class FileIndex {
     }
   }
 
-  /// 文件系统里的东西变了（下载完成、删除、重命名）：下次进来重扫。
+  /// 文件系统里的东西变了（下载完成、删除、重命名）：下次进来重扫
   void markDirty() {
     _dirty = true;
   }
 
-  /// 该不该重新扫。
+  /// 该不该重新扫
   bool get needsScan {
     if (_scannedAt == null) return true;
     if (_dirty) return true;
     return DateTime.now().difference(_scannedAt!) > ttl;
   }
 
-  /// 确保有一份可用结果：不满足 [needsScan] 时立刻返回，不产生任何 IO。
+  String _keyFor(String root, List<String> extraRoots, String? cachePath) {
+    final r = trimDirPath(root);
+    final extras = extraRoots.map(trimDirPath).join('|');
+    return '$r\u0000$extras\u0000${cachePath ?? ''}';
+  }
+
+  bool _sameExtras(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!sameDirPath(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  /// 尝试从磁盘缓存恢复同 key 快照。成功时立即通知并返回 true
   ///
-  /// [root] 通常是 `/storage/emulated/0`；[extraRoots] 传应用下载目录
-  /// （它在 `Android/data/...` 下，全盘遍历会跳过，必须单独补扫）。
-  /// [force] 为 true 时忽略 TTL / dirty，用于菜单里的“重新扫描”。
+  /// 只负责恢复展示，不会把它当作已验证结果：调用方仍需重扫（`_dirty` 保持 true）
+  Future<bool> restoreCached({
+    required String root,
+    List<String> extraRoots = const <String>[],
+    required String cachePath,
+    DateTime? now,
+  }) async {
+    if (root.isEmpty || _scannedAt != null) return false;
+    final cached = await FileIndexCache.read(cachePath);
+    if (cached == null) return false;
+    if (!sameDirPath(cached.root, root)) return false;
+    if (!_sameExtras(cached.extraRoots, extraRoots)) return false;
+    final age = (now ?? DateTime.now()).difference(cached.scannedAt);
+    if (age > FileIndexCache.maxAge) return false;
+    _root = root;
+    _extraRoots = List<String>.of(extraRoots);
+    _snapshot = FileIndexSnapshot.build(
+      files: cached.files,
+      dirs: cached.dirs,
+      root: root,
+      extraRoots: extraRoots,
+    );
+    _truncated = cached.truncated;
+    _incomplete = cached.incomplete;
+    _errors = cached.errors;
+    _scannedAt = cached.scannedAt;
+    _dirty = true;
+    _revision++;
+    _notify();
+    return true;
+  }
+
+  /// 确保有一份可用结果：缓存命中先展示，再在后台校验重扫
+  ///
+  /// [force] 为 true 时忽略 TTL / dirty，用于菜单里的“重新扫描”
   Future<void> ensureFresh({
     required String root,
     List<String> extraRoots = const <String>[],
+    String? cachePath,
     bool force = false,
   }) {
     final rootChanged = _root != root;
     _root = root;
-    _extraRoots = extraRoots;
-    if (rootChanged) _dirty = true;
-    if (!force && !needsScan) return Future<void>.value();
-    return _run();
-  }
-
-  Future<void> _run() {
+    _extraRoots = List<String>.of(extraRoots);
+    _cachePath = cachePath;
+    if (rootChanged) {
+      _dirty = true;
+      _cacheTriedKey = null;
+    }
     final running = _inflight;
     if (running != null) return running;
-    final root = _root;
-    if (root == null || root.isEmpty) return Future<void>.value();
-    final future = _scan(root, _extraRoots);
+    final future = _ensureThenScan(root, force);
     _inflight = future;
-    return future.whenComplete(() => _inflight = null);
+    future.whenComplete(() {
+      if (identical(_inflight, future)) _inflight = null;
+    });
+    return future;
   }
 
-  Future<void> _scan(String root, List<String> extraRoots) async {
+  Future<void> _ensureThenScan(String root, bool force) async {
+    if (root.isEmpty) return;
+    final cachePath = _cachePath;
+    if (cachePath != null &&
+        _scannedAt == null &&
+        _snapshot.files.isEmpty &&
+        _snapshot.dirs.isEmpty) {
+      final key = _keyFor(root, _extraRoots, cachePath);
+      if (_cacheTriedKey != key) {
+        _cacheTriedKey = key;
+        final ok = await restoreCached(
+          root: root,
+          extraRoots: _extraRoots,
+          cachePath: cachePath,
+        );
+        if (ok) {
+          _dirty = true;
+          _notify();
+        }
+      }
+    }
+    if (!force && !needsScan) return;
+    await _startScan(root, List<String>.of(_extraRoots));
+  }
+
+  Future<void> _startScan(String root, List<String> extraRoots) async {
+    final gen = ++_generation;
+    final cachePath = _cachePath;
     _scanning = true;
     _dirty = false;
     _cancel = false;
     _notify();
 
-    final result = await scanAllStorage(
+    final job = StorageScanWorker.instance.scan(
       root: root,
       extraRoots: extraRoots,
-      cancel: () => _cancel,
+      cachePath: cachePath,
       onChunk: (partialFiles, partialDirs) {
-        // 取消后别再往界面上推旧数据
-        if (_cancel) return;
-        _files = partialFiles;
-        _dirs = partialDirs;
+        if (gen != _generation || _cancel) return;
+        _snapshot = FileIndexSnapshot.build(
+          files: partialFiles,
+          dirs: partialDirs,
+          root: root,
+          extraRoots: extraRoots,
+        );
         _notify();
       },
     );
+    _job = job;
 
-    _scanning = false;
-    if (_cancel) {
-      _cancel = false;
+    try {
+      final outcome = await job.result;
+      if (gen != _generation || _cancel) {
+        if (gen == _generation) {
+          _cancel = false;
+          _scanning = false;
+          _dirty = true;
+          _job = null;
+          _notify();
+        }
+        return;
+      }
+      if (outcome.cancelled) {
+        _cancel = false;
+        _scanning = false;
+        _dirty = true;
+        _job = null;
+        _notify();
+        return;
+      }
+      final result = outcome.result;
+      _snapshot = FileIndexSnapshot.build(
+        files: result.files,
+        dirs: result.dirs,
+        root: root,
+        extraRoots: extraRoots,
+      );
+      _truncated = result.truncated;
+      _incomplete = !result.complete;
+      _errors = result.errors;
+      _scannedAt = outcome.scannedAt;
+      _dirty = false;
+      _scanning = false;
+      _job = null;
+      _lastScanUsedWorker = outcome.usedWorker;
+      _revision++;
       _notify();
-      return;
+    } catch (_) {
+      if (gen == _generation) {
+        _scanning = false;
+        _dirty = true;
+        _job = null;
+        _notify();
+      }
     }
-    _files = result.files;
-    _dirs = result.dirs;
-    _truncated = result.truncated;
-    _incomplete = !result.complete;
-    _errors = result.errors;
-    _scannedAt = DateTime.now();
-    _revision++;
-    _notify();
   }
 
-  /// 放弃当前这一轮（页面销毁、权限被收回时用）。已扫到的部分会保留。
+  /// 放弃当前这一轮。已扫到的部分快照会保留，下次访问仍会重扫
   void cancel() {
-    if (_scanning) _cancel = true;
+    if (!_scanning) return;
+    _cancel = true;
+    _job?.cancel();
   }
 
-  /// 改名 / 删除之后就地更新索引里的那一条。
-  ///
-  /// 不重扫：真机上一轮全盘扫描要几秒，改个名字不该等它。
-  /// [to] 为 null 表示删除。
+  /// 改名 / 删除之后就地更新快照里的那一条，并清理失去文件支撑的祖先目录
   void applyMove(String from, String? to) {
-    final index = _files.indexWhere((f) => f.path == from);
+    final old = _snapshot.files;
+    final index = old.indexWhere((f) => f.path == from);
     if (index < 0) return;
-    final next = _files.toList();
+    final next = old.toList();
     if (to == null) {
       next.removeAt(index);
     } else {
-      final old = next[index];
+      final file = next[index];
       final cut = to.lastIndexOf(Platform.pathSeparator);
       final name = cut >= 0 ? to.substring(cut + 1) : to;
       next[index] = LocalFile(
         path: to,
         name: name,
-        size: old.size,
-        modifiedAt: old.modifiedAt,
+        size: file.size,
+        modifiedAt: file.modifiedAt,
         kind: LocalFile.kindOf(name),
-        isDir: old.isDir,
+        isDir: file.isDir,
       );
     }
-    _files = next;
-    _pruneDirsAfterMove(from, next);
+    final nextDirs = _pruneDirsAfterMove(from, next, _snapshot.dirs);
+    _snapshot = FileIndexSnapshot.build(
+      files: next,
+      dirs: nextDirs,
+      root: _root ?? _snapshot.root,
+      extraRoots: _extraRoots.isEmpty ? _snapshot.extraRoots : _extraRoots,
+    );
     _notify();
   }
 
-  /// 目录项随文件就地回写同步收敛：只清理受影响的祖先目录，仍有文件支撑的保留
-  void _pruneDirsAfterMove(String from, List<LocalFile> remaining) {
-    if (_dirs.isEmpty) return;
+  List<LocalFile> _pruneDirsAfterMove(
+    String from,
+    List<LocalFile> remaining,
+    List<LocalFile> oldDirs,
+  ) {
+    if (oldDirs.isEmpty) return oldDirs;
     final affected = <String>{};
     for (var p = parentDirOf(from); p != null; p = parentDirOf(p)) {
       affected.add(trimDirPath(p));
     }
-    if (affected.isEmpty) return;
+    if (affected.isEmpty) return oldDirs;
     final stillUsed = <String>{};
     for (final f in remaining) {
       var p = parentDirOf(f.path);
@@ -202,24 +327,33 @@ class FileIndex {
         p = parentDirOf(p);
       }
     }
-    _dirs = _dirs
+    return oldDirs
         .where((d) =>
             !affected.contains(trimDirPath(d.path)) ||
             stillUsed.contains(trimDirPath(d.path)))
         .toList(growable: false);
   }
 
-  /// 清空索引，下次访问必定重扫；用于“所有文件权限”状态变化。
+  /// 清空索引，下次访问必定重扫；用于“所有文件权限”状态变化
   void reset() {
     _cancel = true;
-    _files = const <LocalFile>[];
-    _dirs = const <LocalFile>[];
+    _job?.cancel();
+    _job = null;
+    _generation++;
+    _scanning = false;
+    _snapshot = FileIndexSnapshot.empty;
+    _root = null;
+    _extraRoots = const <String>[];
+    _cachePath = null;
+    _cacheTriedKey = null;
     _scannedAt = null;
     _truncated = false;
     _incomplete = false;
     _errors = 0;
     _dirty = true;
+    _lastScanUsedWorker = null;
     _revision++;
+    _inflight = null;
     _notify();
   }
 }

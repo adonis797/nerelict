@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.10.1+81'), 'pubspec 基础版本为 0.10.1 / code 81');
+  check(pubspec.contains('version: 0.10.2+82'), 'pubspec 基础版本为 0.10.2 / code 82');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.10.1'"), '设置页版本为 0.10.1');
+  check(settingsFile.contains("appVersion = '0.10.2'"), '设置页版本为 0.10.2');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 79;
+  const int publishedVersionCode = 81;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.10.1', '当前展示版本为 0.10.1');
+  check(semver == '0.10.2', '当前展示版本为 0.10.2');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4469,7 +4469,7 @@ void main() {
       scanner101.contains('final List<LocalFile> dirs;') &&
           scanner101.contains('dirCandidates') &&
           scanner101.contains('ctx.emit(out, dirsOut)') &&
-          index101.contains('List<LocalFile> get dirs => _dirs;'),
+          index101.contains('List<LocalFile> get dirs => _snapshot.dirs;'),
       '扫描器产出目录项（只为有可显示文件的目录），索引同步保存');
   check(
       browser101.contains('breadcrumbOf(') &&
@@ -4486,10 +4486,11 @@ void main() {
           filesTab101.contains('class _FolderEmpty'),
       '文件页接入目录浏览：点文件夹进入、面包屑可点、返回退上一级、空文件夹单独空态');
   check(
-      filesTab101.contains('childDirsOf(dirs, dir)') &&
-          filesTab101.contains('scopeFilesOf(') &&
-          filesTab101.contains('scopeDirsOf(') &&
-          filesTab101.contains('for (final f in scoped)'),
+      filesTab101.contains('snap.directDirsOf(current)') &&
+          filesTab101.contains('snap.directFilesOf(current)') &&
+          filesTab101.contains('snap.scopeFilesOf(current)') &&
+          filesTab101.contains('snap.scopeDirsOf(current)') &&
+          filesTab101.contains('_index.snapshot.countsFor(_scopeDir)'),
       '筛选与搜索以当前目录子树为范围，根级仍是全盘口径');
   check(
       filesTab101.contains('onLongPress: file.isDir ? null :') &&
@@ -4502,6 +4503,53 @@ void main() {
           readme101.contains('v0.10.1') &&
           projectFile('docs/SPECS/v0.10.1-directory-browsing.md').existsSync(),
       'verify_v1001 / README / 0.10.1 规格就位');
+
+  stdout.writeln('=== 83. 0.10.2 文件索引 2.0：目录树快照 + 后台 Isolate + 常驻缓存 ===');
+  final index102 = read('lib/services/file_index.dart');
+  final snapshot102 = read('lib/services/file_index_snapshot.dart');
+  final cache102 = read('lib/services/file_index_cache.dart');
+  final worker102 = read('lib/services/storage_scan_worker.dart');
+  final filesTab102 = read('lib/ui/files_tab.dart');
+  final scanner102 = read('lib/services/storage_scanner.dart');
+  final readme102 = read('README.md');
+  check(
+      snapshot102.contains('class FileIndexSnapshot') &&
+          snapshot102.contains('countsFor(') &&
+          snapshot102.contains('scopeFilesOf(') &&
+          snapshot102.contains('matchesQuery(') &&
+          index102.contains('FileIndexSnapshot get snapshot') &&
+          filesTab102.contains('_index.snapshot.countsFor(_scopeDir)') &&
+          filesTab102.contains('snap.scopeFilesOf(current)'),
+      '不可变目录树快照：邻接表 / 子树计数 / 预计算搜索键接入文件页');
+  check(
+      worker102.contains('class StorageScanWorker') &&
+          worker102.contains('Isolate.spawn<SendPort>') &&
+          worker102.contains('usedWorker: false') &&
+          index102.contains('StorageScanWorker.instance.scan(') &&
+          index102.contains('restoreCached(') &&
+          projectFile('lib/services/file_index_cache_path.dart').existsSync(),
+      '长驻后台扫描 Isolate、回退与 FileIndex 接入就位');
+  check(
+      cache102.contains("magicText = 'NERIDX01'") &&
+          cache102.contains('checksum32(') &&
+          cache102.contains('schemaVersion = 1') &&
+          cache102.contains('Isolate.run(() => decode(bytes))') &&
+          cache102.contains('static Future<void> write(') &&
+          cache102.contains('await tmp.rename(path)'),
+      '版本化 FNV-1a 校验缓存 + 大缓存后台解码 + 原子写入');
+  check(
+      filesTab102.contains('_searchDebounceWindow = Duration(milliseconds: 90)') &&
+          filesTab102.contains('_viewCacheToken == token') &&
+          filesTab102.contains('_searchCtrl.text.isEmpty') &&
+          filesTab102.contains('defaultFileIndexCachePath()'),
+      '搜索 90ms 防抖、视图缓存、缓存路径接线');
+  check(
+      scanner102.contains('const int kStorageScanMaxFiles = 50000;') &&
+          projectFile('tool/verify_v1002.dart').existsSync() &&
+          projectFile('tool/bench_file_index.dart').existsSync() &&
+          readme102.contains('v0.10.2') &&
+          projectFile('docs/SPECS/v0.10.2-index-engine.md').existsSync(),
+      '上限放宽到 5 万；verify_v1002 / bench_file_index / README / 0.10.2 规格就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:nerelict/services/file_index.dart';
 import 'package:nerelict/services/storage_scanner.dart';
+import 'package:nerelict/services/storage_scan_worker.dart';
 
 /// 文件索引与全盘扫描的行为断言（纯 Dart，可直接 `dart run`）。
 ///
@@ -126,6 +127,7 @@ Future<void> main() async {
     await index.ensureFresh(root: root.path);
     final firstRevision = index.revision;
     check(index.hasResult, '首次扫描落地后 hasResult 为 true');
+    check(index.lastScanUsedWorker == true, 'FileIndex 首扫由后台 Isolate 完成');
     check(index.files.any((f) => f.name == 'photo.jpg'), '索引里有图片');
     check(index.dirs.any((d) => d.isDir && d.name == 'DCIM'), '索引里有 DCIM 目录');
     check(index.dirs.every((d) => d.isDir), 'index.dirs 只含目录');
@@ -175,6 +177,7 @@ Future<void> main() async {
     try {
       await base.delete(recursive: true);
     } catch (_) {}
+    await StorageScanWorker.instance.close();
   }
 
   stdout.writeln('');

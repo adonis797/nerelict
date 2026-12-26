@@ -11,6 +11,7 @@ import 'package:nerelict/services/file_browser.dart';
 import 'package:nerelict/services/file_index.dart';
 import 'package:nerelict/services/file_kinds.dart';
 import 'package:nerelict/services/storage_scanner.dart';
+import 'package:nerelict/services/storage_scan_worker.dart';
 
 int passed = 0;
 final List<String> failures = <String>[];
@@ -319,6 +320,7 @@ Future<void> _testRealScan() async {
     try {
       await root.delete(recursive: true);
     } catch (_) {}
+    await StorageScanWorker.instance.close();
   }
 }
 
@@ -348,12 +350,15 @@ void _testSourceWiring() {
           !ft.contains('reverse: true'),
       '面包屑左对齐，超宽时自动滚到当前层末尾');
   check(
-      ft.contains('childDirsOf(dirs, dir)') &&
-          ft.contains('childFilesOf(plain, dir)'),
+      ft.contains('snap.directDirsOf(current)') &&
+          ft.contains('snap.directFilesOf(current)'),
       '未筛选清单 = 直接子目录 + 直接文件');
-  check(ft.contains('scopeFilesOf(') && ft.contains('scopeDirsOf('),
+  check(
+      ft.contains('snap.scopeFilesOf(current)') &&
+          ft.contains('snap.scopeDirsOf(current)'),
       '筛选 / 搜索以当前目录子树为范围');
-  check(ft.contains('for (final f in scoped)'), '宫格计数按子树作用域统计');
+  check(ft.contains('_index.snapshot.countsFor(_scopeDir)'),
+      '宫格计数按子树作用域从快照 O(1) 取数');
   check(ft.contains('_dirLabelFor') && ft.contains('relativeDirOf('),
       '递归结果仍逐行标相对目录');
   check(ft.contains('String get _scopeDir'), '子目录作用域 getter 存在');
@@ -395,8 +400,9 @@ void _testSourceWiring() {
       '增量回调同时带文件与目录快照');
   final index = read('lib/services/file_index.dart');
   check(
-      index.contains('List<LocalFile> get dirs => _dirs;') &&
-          index.contains('onChunk: (partialFiles, partialDirs)') &&
-          index.contains('_dirs = result.dirs;'),
-      'FileIndex 同步保存目录（getter / 增量 / 落地）');
+      index.contains('List<LocalFile> get dirs => _snapshot.dirs;') &&
+          index.contains('files: partialFiles') &&
+          index.contains('dirs: partialDirs') &&
+          index.contains('dirs: result.dirs'),
+      'FileIndex 快照同步保存目录（getter / 增量 / 落地）');
 }

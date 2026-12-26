@@ -74,6 +74,9 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 | `verify_v042.dart` | 本地 HTTP 服务跑“选流 / Cookie 鉴权 / 字节区间 / 断点”真实下载（不依赖公网） |
 | `verify_windows.dart` | 多窗口：地址归一化、去重键、状态隔离、去重与上限、生命周期与资源释放护栏（纯 Dart） |
 | `verify_storage_scan.dart` | 文件类型 MIME 嗅探（魔数）与全盘递归扫描：深度/系统目录/隐藏项/半成品/缓存与分片过滤、`includeNoise` 开关、用户目录优先、取消、上限截断（纯 Dart） |
+| `verify_v1000.dart` / `verify_v1001.dart` | 0.10.0 文件管理体验与 0.10.1 目录浏览回归（纯 Dart） |
+| `verify_v1002.dart` | 0.10.2 索引引擎：目录树快照、版本化缓存编解码 / 校验 / 原子写、worker 实际走 Isolate 与取消、冷启动恢复 + 后台校验 |
+| `bench_file_index.dart` | 5k / 12k / 30k 索引构建、旧平表对比、缓存编解码与真实磁盘 worker 响应基准（手动运行，不是断言脚本） |
 | `verify_mp4_timeline.dart` | 转封装时间轴算法：B 帧重排识别、等间隔网格重建、缺段缺口（纯算法，不依赖设备） |
 | `verify_share.dart` | 分享路径判定（声明目录内/外、300MB 确认门槛、副本命名与 MIME）与存储概览聚合、Top N 排序（纯 Dart） |
 | `verify_download.dart` | 真实公开测试流跑“解析 → 分片 → 解密 → 合并”（依赖公网，可能超时） |
@@ -273,6 +276,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
     避免文件数上限（`kStorageScanMaxFiles`）先被冷门目录吃光；
   - 过滤是固定策略：**界面上不再有“显示缓存与视频分片”开关，也不弹“忽略了 N 个”横幅**；
     `scanAllStorage` 的 `includeNoise` 只留给回归脚本验证过滤本身。
+- **文件索引走快照 / worker / 版本缓存（0.10.2）**：文件页用 `FileIndexSnapshot` 的 `directDirsOf` / `directFilesOf` / `countsFor` / `scopeFilesOf` / `scopeDirsOf` 取数，**不要退回在 build 里线性扫 `FileIndex.files`**；扫描只经 `StorageScanWorker`（不可用时回退当前 isolate）；缓存格式变化必须递增 `FileIndexCache.schemaVersion` 并保留 `NERIDX01` 魔数 + FNV-1a 校验 + 原子替换；就地改名 / 删除走 `applyMove` 重建快照并清理空目录项。
 - 注释与文档用简体中文，全角标点，引号用“”，不用直角引号；代码标识符用反引号。
 - 换行符按 `.gitattributes`：文本 LF，`*.bat` CRLF。`gradlew` 必须保持 LF，否则 Linux/CI 无法执行。
 
