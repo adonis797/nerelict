@@ -7,6 +7,36 @@ const int kProxyHtmlProbeMaxBytes = 64 * 1024;
 
 enum ProxyHtmlProbe { html, notHtml, needMore }
 
+/// 失败的结构化分类：界面与回退策略不再只靠对错误文本做正则。
+enum ProxyFailureKind {
+  http,
+  html,
+  empty,
+  transport,
+  setup,
+  invalidRedirect,
+  other
+}
+
+/// 一次回源失败的机器可读记录（与给用户看的 [detail] 字符串并存）。
+class ProxyFailure {
+  const ProxyFailure({
+    required this.kind,
+    required this.target,
+    required this.detail,
+    this.statusCode,
+    this.contentType,
+  });
+
+  final ProxyFailureKind kind;
+  final String target;
+  final String detail;
+  final int? statusCode;
+  final String? contentType;
+
+  bool get isForbidden => statusCode == 401 || statusCode == 403;
+}
+
 String _targetLabel(String target) {
   final uri = Uri.tryParse(target);
   final path = uri?.path ?? '';

@@ -10,6 +10,7 @@ import 'services/app_log.dart';
 import 'services/bottom_sheet_signal.dart';
 import 'services/back_router.dart';
 import 'services/download_notify.dart';
+import 'services/media_url_refresh_native.dart';
 import 'services/screen_awake.dart';
 import 'state/app_state.dart';
 import 'state/history_state.dart';
@@ -24,6 +25,7 @@ import 'ui/player_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installNativeMediaRefresh();
   installGlobalErrorLogging();
   AppLog.instance.d('App', 'launch');
   final settings = SettingsState();
@@ -307,8 +309,10 @@ class _PlayerLayerState extends State<_PlayerLayer> {
     final children = <Widget>[
       // PiP 时把页面收起来但**不销毁**：Offstage 保留 State，
       // WebView 与浏览状态不会因为“切出去一次”被重建
-      if (pip) Offstage(offstage: true, child: widget.navigator)
-      else widget.navigator,
+      if (pip)
+        Offstage(offstage: true, child: widget.navigator)
+      else
+        widget.navigator,
     ];
 
     if (player != null) {
@@ -595,8 +599,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen>
-    with WidgetsBindingObserver {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   DateTime? _lastBackAt;
 
   @override

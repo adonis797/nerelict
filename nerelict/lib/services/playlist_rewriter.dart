@@ -30,6 +30,105 @@ String decodePlaylistText(List<int> bytes) {
 }
 
 final RegExp _uriAttribute = RegExp(r'URI="([^"]+)"');
+final RegExp _masterMarker = RegExp(r'^#EXT-X-STREAM-INF:', multiLine: true);
+final RegExp _extinfMarker = RegExp(r'^#EXTINF:', multiLine: true);
+final RegExp _mediaSequenceMarker = RegExp(
+  r'^#EXT-X-MEDIA-SEQUENCE:\s*(\d+)',
+  multiLine: true,
+);
+
+/// 带“槽位”的改写结果：每个被改写 URI 的稳定身份（相对父播放列表）→ 上游绝对地址。
+///
+/// 槽位只在**同一份播放列表的同一层级内**稳定：`seg:<媒体序号>` 用
+/// `#EXT-X-MEDIA-SEQUENCE + 分片序号`，直播窗口滑动时序号仍然对得上；
+/// `key:<n>` / `map:<n>` / `child:<n>` 按标签或子列表出现顺序编号。
+/// 代理把它与父链拼成 `child:0/seg:123` 这样的 chaseKey，刷新后从顶层重新
+/// 解析一遍就能找到同一个分片的新签名地址。
+class PlaylistRewriteResult {
+  const PlaylistRewriteResult({
+    required this.text,
+    required this.slots,
+    required this.isMaster,
+  });
+
+  final String text;
+  final Map<String, String> slots;
+  final bool isMaster;
+}
+
+/// 改写 m3u8 并回报每个 URI 的槽位；与 [rewritePlaylistUris] 共用同一套规则。
+PlaylistRewriteResult rewritePlaylistUrisSlotted(
+  String text,
+  Uri base,
+  String? referer,
+  String Function(String path, String abs, String? referer, String slotKey)
+      proxyUrl,
+) {
+  final isMaster =
+      _masterMarker.hasMatch(text) && !_extinfMarker.hasMatch(text);
+  final seqMatch = _mediaSequenceMarker.firstMatch(text);
+  final mediaSequence =
+      seqMatch == null ? 0 : (int.tryParse(seqMatch.group(1)!) ?? 0);
+  var childCount = 0;
+  var segOrdinal = 0;
+  var keyOrdinal = 0;
+  var mapOrdinal = 0;
+  final slots = <String, String>{};
+
+  String emitWithSlot(String path, String abs, String? ref, String slot) {
+    slots[slot] = abs;
+    return proxyUrl(path, abs, ref, slot);
+  }
+
+  String emit(String path, String abs, String? ref) {
+    final String slot;
+    if (path == '/key') {
+      slot = 'key:${keyOrdinal++}';
+    } else if (path == '/hls') {
+      slot = 'child:${childCount++}';
+    } else {
+      // #EXT-X-MAP 与普通分片现在都走 /seg：靠调用处传入的显式槽位名区分。
+      slot = 'seg:${mediaSequence + segOrdinal++}';
+    }
+    return emitWithSlot(path, abs, ref, slot);
+  }
+
+  final lines = const LineSplitter().convert(text).map((line) {
+    final t = line.trim();
+    if (t.isEmpty) return line;
+    if (t.startsWith('#')) {
+      String? path;
+      String? slotOverride;
+      if (t.startsWith('#EXT-X-KEY:') || t.startsWith('#EXT-X-SESSION-KEY:')) {
+        path = '/key';
+      } else if (t.startsWith('#EXT-X-MAP:')) {
+        path = '/seg';
+        slotOverride = 'map:${mapOrdinal++}';
+      } else if (t.startsWith('#EXT-X-MEDIA:') ||
+          t.startsWith('#EXT-X-I-FRAME-STREAM-INF:')) {
+        // master 里的独立音轨 / I 帧列表，之前被整行放过导致不走代理
+        path = '/hls';
+      }
+      if (path == null) return line;
+      return t.replaceAllMapped(_uriAttribute, (m) {
+        final abs = base.resolve(m.group(1)!).toString();
+        final url = slotOverride != null
+            ? emitWithSlot(path!, abs, referer, slotOverride)
+            : emit(path!, abs, referer);
+        return 'URI="$url"';
+      });
+    }
+    final abs = base.resolve(t).toString();
+    final isPlaylist =
+        isMaster || Uri.parse(abs).path.toLowerCase().endsWith('.m3u8');
+    return emit(isPlaylist ? '/hls' : '/seg', abs, referer);
+  }).toList();
+  return PlaylistRewriteResult(
+    text: lines.join('\n'),
+    slots: Map<String, String>.unmodifiable(slots),
+    isMaster: isMaster,
+  );
+}
 
 /// 把 m3u8 中的 URI 全部改写成本地代理地址。
 ///
@@ -41,32 +140,12 @@ String rewritePlaylistUris(
   String? referer,
   String Function(String path, String abs, String? referer) proxyUrl,
 ) {
-  final lines = const LineSplitter().convert(text).map((line) {
-    final t = line.trim();
-    if (t.isEmpty) return line;
-    if (t.startsWith('#')) {
-      String? path;
-      if (t.startsWith('#EXT-X-KEY:') ||
-          t.startsWith('#EXT-X-SESSION-KEY:')) {
-        path = '/key';
-      } else if (t.startsWith('#EXT-X-MAP:')) {
-        path = '/seg';
-      } else if (t.startsWith('#EXT-X-MEDIA:') ||
-          t.startsWith('#EXT-X-I-FRAME-STREAM-INF:')) {
-        // master 里的独立音轨 / I 帧列表，之前被整行放过导致不走代理
-        path = '/hls';
-      }
-      if (path == null) return line;
-      return t.replaceAllMapped(_uriAttribute, (m) {
-        final abs = base.resolve(m.group(1)!).toString();
-        return 'URI="${proxyUrl(path!, abs, referer)}"';
-      });
-    }
-    final abs = base.resolve(t).toString();
-    final isPlaylist = Uri.parse(abs).path.toLowerCase().endsWith('.m3u8');
-    return proxyUrl(isPlaylist ? '/hls' : '/seg', abs, referer);
-  });
-  return lines.join('\n');
+  return rewritePlaylistUrisSlotted(
+    text,
+    base,
+    referer,
+    (path, abs, ref, _) => proxyUrl(path, abs, ref),
+  ).text;
 }
 
 /// 代理 URL 的路径后缀。
@@ -95,9 +174,8 @@ String proxyPathSuffix(String path, String target) {
 
 /// 稳定缓存键：SHA-256 摘要，取代跨进程不保证稳定的 `String.hashCode`。
 String stableCacheKey(String url) {
-  final digest = SHA256Digest()
-      .process(Uint8List.fromList(utf8.encode(url)))
-      .take(16);
+  final digest =
+      SHA256Digest().process(Uint8List.fromList(utf8.encode(url))).take(16);
   final buf = StringBuffer();
   for (final b in digest) {
     buf.write(b.toRadixString(16).padLeft(2, '0'));

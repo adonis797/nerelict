@@ -15,8 +15,11 @@ class PlaylistItem {
     this.title = '',
     this.referer,
     this.headers = const <String, String>{},
+    this.headersByOrigin = const <String, Map<String, String>>{},
+    this.credentialsByOrigin = const <String, String>{},
     this.formatHint,
     this.ephemeralHeaders = false,
+    this.relaySessionId,
   });
 
   final String url;
@@ -25,8 +28,13 @@ class PlaylistItem {
   /// 来源页地址：播放代理与下载都要它做 Referer。
   final String? referer;
   final Map<String, String> headers;
+
+  /// 页面里观测到的「目标 origin → 请求头」表，跨域 CDN 子请求要用。
+  final Map<String, Map<String, String>> headersByOrigin;
+  final Map<String, String> credentialsByOrigin;
   final MediaFormatHint? formatHint;
   final bool ephemeralHeaders;
+  final String? relaySessionId;
 
   @override
   String toString() => 'PlaylistItem($url)';

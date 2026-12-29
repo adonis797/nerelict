@@ -1,5 +1,24 @@
 import 'playlist_rewriter.dart' show stableCacheKey;
 
+/// 目标 origin 的规范键：`scheme://host:port`，scheme / host 小写、默认端口补齐。
+///
+/// 页面脚本、`dart:io` 与浏览器给出的 origin 写法并不统一（默认端口有时省略），
+/// 统一在这里归一，才能让“按目标 origin 回放身份”的查表稳定命中。
+String originKeyOf(Uri uri) {
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return '';
+  final host = uri.host.toLowerCase();
+  if (host.isEmpty) return '';
+  final port = uri.hasPort ? uri.port : (scheme == 'https' ? 443 : 80);
+  return '$scheme://$host:$port';
+}
+
+/// 把 URL 或 origin 字符串归一成 [originKeyOf] 的形式；无效返回空串。
+String canonicalOriginKey(String raw) {
+  final uri = Uri.tryParse(raw.trim());
+  return uri == null ? '' : originKeyOf(uri);
+}
+
 /// 请求头透传策略。
 ///
 /// 为什么需要：一部分站点的播放地址不是靠 Cookie 鉴权，而是靠
@@ -88,6 +107,33 @@ class HeaderPolicy {
     if (incoming == null || incoming.isEmpty) return sanitize(base);
     if (base == null || base.isEmpty) return sanitize(incoming);
     return sanitize(<String, String>{...base, ...incoming});
+  }
+
+  /// 归一一批“按目标 origin 记录的头”：键归一为规范 origin，值仍走白名单。
+  static Map<String, Map<String, String>> sanitizeByOrigin(
+    Map<String, Map<String, String>>? raw,
+  ) {
+    if (raw == null || raw.isEmpty) {
+      return const <String, Map<String, String>>{};
+    }
+    final out = <String, Map<String, String>>{};
+    for (final entry in raw.entries) {
+      final origin = canonicalOriginKey(entry.key);
+      if (origin.isEmpty) continue;
+      final clean = sanitize(entry.value);
+      if (clean.isEmpty) continue;
+      out[origin] = clean;
+    }
+    return out.isEmpty
+        ? const <String, Map<String, String>>{}
+        : Map<String, Map<String, String>>.unmodifiable(
+            out.map(
+              (key, value) => MapEntry(
+                key,
+                Map<String, String>.unmodifiable(value),
+              ),
+            ),
+          );
   }
 
   /// 代理地址里的令牌：由目标地址派生，用于把“这批头属于哪个地址”

@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-
 import '../models/media_format_hint.dart';
 import 'hls_parser.dart';
 import 'header_policy.dart';
@@ -25,7 +23,6 @@ extension MediaKindX on MediaKind {
 ///
 /// 这一层只描述“要播什么、带什么请求头”，不持有任何播放器对象，
 /// 因此嗅探 / 下载 / 播放三条链路可以共用同一份归一化结果。
-@immutable
 class MediaSource {
   const MediaSource({
     required this.raw,
@@ -37,6 +34,7 @@ class MediaSource {
     required this.unsupportedReason,
     this.formatHint,
     this.customHeaders = const <String, String>{},
+    this.headersByOrigin = const <String, Map<String, String>>{},
     this.ephemeralHeaders = false,
   });
 
@@ -55,7 +53,17 @@ class MediaSource {
 
   /// 页面侧带来的鉴权头（已过 HeaderPolicy 白名单）。
   /// 直连时交给 ExoPlayer，走代理时由代理回源注入。
+  ///
+  /// 这批头只属于 [raw] 自己的 origin；其它 origin 的已观测身份在
+  /// [headersByOrigin] 里，按目标 origin 分别回放，不互相串用。
   final Map<String, String> customHeaders;
+
+  /// 按目标 origin 记录的已观测请求头（规范 origin 键）。
+  ///
+  /// 页面里的播放器常常直连 CDN 子域并自带 `Authorization` / `X-*` /
+  /// `Origin`；这些头只对观测到它们的目标 origin 有效，代理每一跳都按
+  /// 当前目标的 origin 取表，而不是只认最初的源站。
+  final Map<String, Map<String, String>> headersByOrigin;
 
   /// 自动采集的头只用于本次内存请求，保存续播进度时必须丢弃。
   final bool ephemeralHeaders;
@@ -63,12 +71,40 @@ class MediaSource {
   String get url => uri.toString();
   bool get supported => unsupportedReason == null;
 
+  /// 发往 [target] 的页面侧请求头：本地址 origin 的 [customHeaders] 加上
+  /// 该目标 origin 已观测到的头。不同目标之间互不串用；本地址自己那次
+  /// 请求的精确头（[customHeaders]）优先于按 origin 聚合的“最新头”，
+  /// 避免把同 origin 另一个 URL 的动态签名配给当前地址。
+  Map<String, String> headersFor(Uri target) {
+    final out = <String, String>{};
+    final targetOrigin = originKeyOf(target);
+    final observed = headersByOrigin[targetOrigin];
+    if (observed != null) out.addAll(observed);
+    if (originKeyOf(uri) == originKeyOf(target) &&
+        originKeyOf(target).isNotEmpty) {
+      out.addAll(customHeaders);
+    }
+    return HeaderPolicy.sanitize(out);
+  }
+
   /// 传给 ExoPlayer 的请求头。带签名参数的站点常校验 Referer / UA。
   Map<String, String> get headers => <String, String>{
         'User-Agent': userAgent,
         if (referer != null && referer!.startsWith('http')) 'Referer': referer!,
-        ...customHeaders,
+        ...headersFor(uri),
       };
+
+  /// 换用刚解析到的新地址，保留标题、来源页、已观测身份与格式提示。
+  MediaSource withUrl(String freshUrl) => MediaSource.parse(
+        url: freshUrl,
+        title: title,
+        referer: referer,
+        local: local,
+        headers: customHeaders,
+        originHeaders: headersByOrigin,
+        formatHint: formatHint,
+        ephemeralHeaders: ephemeralHeaders,
+      );
 
   /// 播放进度记忆与探测缓存的身份键：保留 scheme、host、port、path
   /// 与有语义的 query，只忽略易变的签名参数。
@@ -108,6 +144,8 @@ class MediaSource {
     String? referer,
     bool local = false,
     Map<String, String> headers = const <String, String>{},
+    Map<String, Map<String, String>> originHeaders =
+        const <String, Map<String, String>>{},
     MediaFormatHint? formatHint,
     bool ephemeralHeaders = false,
   }) {
@@ -124,6 +162,7 @@ class MediaSource {
         unsupportedReason: '地址格式不正确',
         formatHint: formatHint,
         customHeaders: HeaderPolicy.sanitize(headers),
+        headersByOrigin: HeaderPolicy.sanitizeByOrigin(originHeaders),
         ephemeralHeaders: ephemeralHeaders,
       );
     }
@@ -169,6 +208,7 @@ class MediaSource {
       unsupportedReason: reason,
       formatHint: effectiveHint,
       customHeaders: HeaderPolicy.sanitize(headers),
+      headersByOrigin: HeaderPolicy.sanitizeByOrigin(originHeaders),
       ephemeralHeaders: ephemeralHeaders,
     );
   }

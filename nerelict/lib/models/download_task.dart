@@ -125,7 +125,10 @@ class DownloadTask {
   }) : createdAt = createdAt ?? DateTime.now();
 
   final String id;
-  final String url;
+
+  /// 下载地址。启动 / 续传前可能由 `MediaUrlRefresher` 换成刚取到的新签名地址
+  /// （见 `AppState._refreshTaskSourceBeforeRun`），不是永远等于入队时那一条。
+  String url;
   final String title;
   final DateTime createdAt;
 
@@ -162,8 +165,7 @@ class DownloadTask {
 
   /// 音轨被拆成独立流时多出来的一条轨：下载完成后停在分轨状态，
   /// 必须再转封装一次才能得到“有声的 MP4”。
-  bool get needsAudioMux =>
-      audioPath != null && audioPath!.trim().isNotEmpty;
+  bool get needsAudioMux => audioPath != null && audioPath!.trim().isNotEmpty;
 
   /// 只有下载完成、且产物是 TS 或被拆成了两条轨时，转换按钮才有意义。
   /// 双轨情形下视频轨本身可能已经是 mp4（fMP4），所以不能只看扩展名。
@@ -293,7 +295,7 @@ class DownloadTask {
         'filePath': filePath,
         'mp4Path': mp4Path,
         'conversion': conversion.name,
-      'retryCount': retryCount,
+        'retryCount': retryCount,
         'conversionError': conversionError,
         'mp4Info': mp4Info,
         'exported': exported,
@@ -348,7 +350,8 @@ class DownloadTask {
     task.doneSegments = asInt(raw['done']);
     task.progress = asDouble(raw['progress']).clamp(0.0, 1.0);
     task.bytes = asInt(raw['bytes']);
-    task.filePath = raw['filePath'] is String ? raw['filePath'] as String : null;
+    task.filePath =
+        raw['filePath'] is String ? raw['filePath'] as String : null;
     task.mp4Path = raw['mp4Path'] is String ? raw['mp4Path'] as String : null;
     task.conversion = ConversionState.values.firstWhere(
       (e) => e.name == raw['conversion'],
