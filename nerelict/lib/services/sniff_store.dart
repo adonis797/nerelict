@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../models/media_format_hint.dart';
 import '../models/sniffed_media.dart';
 import 'click_sniff.dart';
+import 'header_policy.dart';
 import 'resource_aggregator.dart';
 
 /// 一个浏览器窗口的嗅探状态。
@@ -40,6 +41,65 @@ class SniffStore {
   String? get selectedUrl => _selectedUrl;
   int get revision => _revision;
 
+  /// 按完整地址或规范化去重键找当前列表里的资源项；找不到返回 null。
+  ///
+  /// 点击接管落定后只剩一个 `TakeoverDecision`（地址 + 头），要补「目标
+  /// origin → 头」表时回到本会话的嗅探列表取同一份记录。
+  SniffedMedia? findMedia(String url) {
+    final key = canonicalMediaKey(url);
+    for (final item in _items) {
+      if (item.url == url || item.canonicalKey == key) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  /// 选一个真正适合交给播放器的候选（同组清单 + 跨条目）。
+  ///
+  /// 同一目录下常同时存在多条清单：页面脚本从 JSON 响应体里扫出来的地址
+  /// （body，无精确头）和 hls.js 自己 XHR 取的地址（带 `x-cdn-app` /
+  /// `x-cdn-auth` 精确头）。它们可能被归成不同条目。这里只在同一 `groupKey`
+  /// 的 playlist 条目里挑：优先有自定义鉴权精确头的候选，其次有任意精确头，
+  /// 同级取最近观测；没有任何精确头的兄弟条目不参与，避免选到无关地址。
+  ({SniffedMedia item, SniffPlaybackCandidate candidate})? preferredPlaybackFor(
+    SniffedMedia reference,
+  ) {
+    final pool = <SniffedMedia>[reference];
+    if (reference.kind == MediaKind.playlist) {
+      for (final item in _items) {
+        if (identical(item, reference)) continue;
+        if (item.kind != MediaKind.playlist) continue;
+        if (item.groupKey != reference.groupKey) continue;
+        final hasHeaders =
+            item.playbackCandidates().any((candidate) => candidate.score > 0);
+        if (hasHeaders) pool.add(item);
+      }
+    }
+    SniffedMedia? bestItem;
+    SniffPlaybackCandidate? best;
+    for (final item in pool) {
+      for (final candidate in item.playbackCandidates()) {
+        if (best == null ||
+            candidate.score > best.score ||
+            (candidate.score == best.score &&
+                candidate.updatedSeq > best.updatedSeq)) {
+          bestItem = item;
+          best = candidate;
+        }
+      }
+    }
+    if (best == null || bestItem == null) return null;
+    return (item: bestItem, candidate: best);
+  }
+
+  ({SniffedMedia item, SniffPlaybackCandidate candidate})?
+      preferredPlaybackForUrl(String url) {
+    final media = findMedia(url);
+    if (media == null) return null;
+    return preferredPlaybackFor(media);
+  }
+
   /// 处理一条 `SniffChannel` 消息；返回是否真的改变了内容。
   bool acceptRaw(String raw) {
     try {
@@ -65,7 +125,7 @@ class SniffStore {
             };
       if (type == 'candidate' && formatHint == null) return false;
       final requestId = _int(data['requestId'] ?? data['rid']);
-      final headers = _headersFor(data, url);
+      final captured = _capturedHeadersFor(data, url);
       final result = _aggregator.accept(
         url: url,
         kind: kind,
@@ -73,8 +133,10 @@ class SniffStore {
         source: _str(data['from']).isEmpty ? 'unknown' : _str(data['from']),
         title: _str(data['title']),
         parent: data['parent'] as String?,
-        headers: headers,
-        headerUrl: url,
+        headers: captured?.headers,
+        headerUrl: captured?.url ?? url,
+        credentialMode: captured?.credentials,
+        credentialUrl: captured?.url ?? url,
         requestId: requestId,
         formatHint: formatHint,
       );
@@ -99,7 +161,7 @@ class SniffStore {
     final kind = _requestKind(data, url, formatHint);
     if (kind == null) return false;
     final requestId = _int(data['requestId'] ?? data['rid']);
-    final headers = _headersFor(data, url);
+    final captured = _capturedHeadersFor(data, url);
     final result = _aggregator.accept(
       url: url,
       kind: kind,
@@ -107,8 +169,10 @@ class SniffStore {
       source: _str(data['from']).isEmpty ? 'unknown' : _str(data['from']),
       title: _str(data['title']),
       parent: data['parent'] as String?,
-      headers: headers,
-      headerUrl: url,
+      headers: captured?.headers,
+      headerUrl: captured?.url ?? url,
+      credentialMode: captured?.credentials,
+      credentialUrl: captured?.url ?? url,
       requestId: requestId,
       formatHint: kind == 'segment' ? null : formatHint,
     );
@@ -174,18 +238,43 @@ class SniffStore {
         : 'playlist';
   }
 
-  static Map<String, String>? _headersFor(
+  /// 取页面脚本上报的请求头，并确定它们属于哪个目标地址。
+  ///
+  /// 请求头是随**发起那一刻的目标**发出去的：发生跨域重定向后，它们仍属于
+  /// 重定向前的 `requestUrl`，而不是最终地址。旧实现遇到跨域重定向就整批
+  /// 丢弃，等于把页面自己带过的 `Authorization` / `X-*` 白白扔掉；现在按
+  /// 「谁观测到就记在谁的 origin 名下」保存，回源时只发给那个 origin。
+  static _CapturedHeaders? _capturedHeadersFor(
     Map<String, dynamic> data,
     String effectiveUrl,
   ) {
     final raw = readHeaders(data['headers']);
-    if (raw == null || raw.isEmpty) return null;
-    if (data['crossOriginRedirect'] == true) return null;
+    final rawCred = _str(data['credentials']).toLowerCase();
+    final mode =
+        (rawCred == 'include' || rawCred == 'omit' || rawCred == 'same-origin')
+            ? rawCred
+            : '';
+    final hasHeaders = raw != null && raw.isNotEmpty;
+    if (!hasHeaders && mode.isEmpty) return null;
+    final requestUrl = _str(data['requestUrl']);
     final headerOrigin = _str(data['headerOrigin']);
-    if (headerOrigin.isNotEmpty && !_sameOrigin(effectiveUrl, headerOrigin)) {
-      return null;
+    var owner = requestUrl.isNotEmpty ? requestUrl : effectiveUrl;
+    if (headerOrigin.isNotEmpty) {
+      final ownerKey = canonicalOriginKey(owner);
+      final headerKey = canonicalOriginKey(headerOrigin);
+      if (ownerKey != headerKey) owner = headerOrigin;
     }
-    return raw;
+    final ownerKey = canonicalOriginKey(owner);
+    if (ownerKey.isEmpty) return null;
+    // 没有跨域时沿用原先按完整地址记的方式，`requestHeaders`（主地址）照旧可用；
+    // 跨域时才把归属挪到请求发起时的目标上。
+    final effectiveKey = canonicalOriginKey(effectiveUrl);
+    final bindUrl = effectiveKey == ownerKey ? effectiveUrl : owner;
+    return _CapturedHeaders(
+      url: bindUrl,
+      headers: hasHeaders ? raw : null,
+      credentials: mode.isEmpty ? null : mode,
+    );
   }
 
   /// 处理一条 `ClickChannel` 消息，返回事件本身供 UI 决定要不要提示 / 弹浮标。
@@ -326,20 +415,6 @@ class SniffStore {
     return null;
   }
 
-  static bool _sameOrigin(String a, String b) {
-    final left = Uri.tryParse(a);
-    final right = Uri.tryParse(b);
-    if (left == null ||
-        right == null ||
-        left.host.isEmpty ||
-        right.host.isEmpty) {
-      return false;
-    }
-    return left.scheme.toLowerCase() == right.scheme.toLowerCase() &&
-        left.host.toLowerCase() == right.host.toLowerCase() &&
-        left.port == right.port;
-  }
-
   /// 真实条目在前、疑似广告沉底：站点常把广告排在列表顶部。
   void _sync() {
     _items
@@ -348,4 +423,17 @@ class SniffStore {
     _latest = _items.isEmpty ? null : _items.first;
     _revision++;
   }
+}
+
+class _CapturedHeaders {
+  const _CapturedHeaders({
+    required this.url,
+    required this.headers,
+    this.credentials,
+  });
+
+  /// 这批头所属的目标地址（origin 与观测时一致）。
+  final String url;
+  final Map<String, String>? headers;
+  final String? credentials;
 }

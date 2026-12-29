@@ -1,5 +1,46 @@
 import 'media_format_hint.dart';
 import '../services/header_policy.dart';
+import '../services/log_fingerprint.dart';
+
+/// 自定义鉴权头：`X-*` 或 `Authorization`（`Origin` / `Referer` 等浏览器头不算）。
+bool isCustomAuthHeaderName(String name) {
+  final lower = name.trim().toLowerCase();
+  return lower.startsWith('x-') || lower == 'authorization';
+}
+
+bool headersHaveCustomAuth(Map<String, String> headers) =>
+    headers.keys.any(isCustomAuthHeaderName);
+
+/// 日志用的 URL 尾段：只取 path 最后一段的末尾若干字符，不带 query / 完整 hash。
+String playbackUrlTail(String url, {int chars = 12}) {
+  final uri = Uri.tryParse(url.trim());
+  final segments = uri?.pathSegments ?? const <String>[];
+  final segment = segments.isEmpty ? '' : segments.last;
+  final raw = segment.isNotEmpty ? segment : (uri?.host ?? url.trim());
+  if (raw.length <= chars) return raw;
+  return '…${raw.substring(raw.length - chars)}';
+}
+
+/// 一个可用于播放的 URL 候选（主地址或同组清单变体），带头和最近观测序。
+class SniffPlaybackCandidate {
+  const SniffPlaybackCandidate({
+    required this.url,
+    required this.headers,
+    required this.source,
+    required this.updatedSeq,
+    required this.isPrimary,
+  });
+
+  final String url;
+  final Map<String, String> headers;
+  final String source;
+  final int updatedSeq;
+  final bool isPrimary;
+
+  bool get hasCustomAuth => headersHaveCustomAuth(headers);
+  int get score => hasCustomAuth ? 3 : (headers.isNotEmpty ? 2 : 0);
+  String get tail => playbackUrlTail(url);
+}
 
 /// 聚合后的一类媒体资源。
 enum MediaKind {
@@ -112,6 +153,15 @@ class SniffedMedia {
   final Map<String, Map<String, String>> _headersByRequest =
       <String, Map<String, String>>{};
   final Map<String, String> _latestHeaderRequest = <String, String>{};
+  final Map<String, String> _sourceByUrl = <String, String>{};
+  final Map<String, int> _observeSeqByUrl = <String, int>{};
+  int _observeSeq = 0;
+
+  /// 目标 origin → 页面原请求的凭据模式（`include` / `omit` / `same-origin`）。
+  ///
+  /// 中继在页面里重放 fetch 时必须沿用原模式：页面 hls.js 默认匿名跨域取流，
+  /// 若 `Access-Control-Allow-Origin: *`，强行 `include` 会被浏览器 CORS 拒绝。
+  final Map<String, String> _credentialsByOrigin = <String, String>{};
 
   /// 主地址对应的鉴权头。聚合键只负责展示去重，不承担鉴权归属。
   Map<String, String> get requestHeaders => headersFor(url);
@@ -121,6 +171,49 @@ class SniffedMedia {
     final exact = _latestHeaderKey(targetUrl, requestId: requestId);
     if (exact == null) return const <String, String>{};
     return _headersByRequest[exact] ?? const <String, String>{};
+  }
+
+  /// 记下一次请求的凭据模式；返回是否有变化。
+  bool noteCredentialMode(String targetUrl, String? mode) {
+    final clean = (mode ?? '').trim().toLowerCase();
+    if (clean != 'include' && clean != 'omit' && clean != 'same-origin') {
+      return false;
+    }
+    final origin = canonicalOriginKey(targetUrl);
+    if (origin.isEmpty) return false;
+    if (_credentialsByOrigin[origin] == clean) return false;
+    // 放到表尾：同 origin 多次观测时最近一次生效。
+    _credentialsByOrigin.remove(origin);
+    _credentialsByOrigin[origin] = clean;
+    return true;
+  }
+
+  /// 这条资源观测到的「目标 origin → 原请求凭据模式」表。
+  Map<String, String> credentialsByOriginFor(String targetUrl) =>
+      Map<String, String>.unmodifiable(_credentialsByOrigin);
+
+  /// 这条资源观测到的全部「目标 origin → 请求头」。
+  ///
+  /// 主清单在源站、分片在 CDN 子域时，播放器 / 代理每一跳按目标 origin
+  /// 取表：源站的 `Authorization` 不会发给 CDN，CDN 自己带过的 `X-*` /
+  /// `Origin` 也不会因为跨域而被整批丢掉。只返回条目里真实观测过的 origin。
+  Map<String, Map<String, String>> headersByOriginFor(String targetUrl) {
+    final out = <String, Map<String, String>>{};
+    for (final entry in _headersByRequest.entries) {
+      final key = entry.key;
+      final bar = key.indexOf('|');
+      if (bar < 0) continue;
+      final url = key.substring(bar + 1);
+      final origin = canonicalOriginKey(url);
+      if (origin.isEmpty) continue;
+      out[origin] = HeaderPolicy.merge(out[origin], entry.value);
+    }
+    return out.map(
+      (origin, headers) => MapEntry(
+        origin,
+        Map<String, String>.unmodifiable(headers),
+      ),
+    );
   }
 
   /// 合并新到的头：同名覆盖（token 刷新后要取新值）。
@@ -137,10 +230,84 @@ class SniffedMedia {
     final next = HeaderPolicy.merge(current, incoming);
     if (next.isEmpty) return false;
     if (_sameHeaders(next, current)) return false;
+    // 重新插入到表尾：按 origin 汇总时后写覆盖先写，必须让“最近更新的”
+    // 排在同一个 origin 的其它地址之后，否则旧 token 会盖掉新 token。
+    _headersByRequest.remove(key);
     _headersByRequest[key] = next;
     _latestHeaderRequest[target] = key;
+    _observeSeqByUrl[target] = ++_observeSeq;
     return true;
   }
+
+  /// 记下一次媒体请求观测（来源 body / xhr / fetch / perf…），用于候选排序与日志。
+  void noteObservedUrl(String targetUrl, String source) {
+    final clean = targetUrl.trim();
+    if (clean.isEmpty) return;
+    final trimmed = source.trim();
+    _sourceByUrl[clean] = trimmed.isEmpty ? 'unknown' : trimmed;
+    _observeSeqByUrl[clean] = ++_observeSeq;
+  }
+
+  /// 所有可能直接播放的候选：主 URL +（playlist 的）同组清单变体。
+  ///
+  /// 每个候选都只带**它自己那一次请求**的精确头 `headersFor(url)`，绝不使用
+  /// 按 origin 聚合的头；带 `X-*` / Authorization 的候选优先，其次按最近观测序。
+  List<SniffPlaybackCandidate> playbackCandidates() {
+    final urls = <String>[];
+    void add(String value) {
+      final clean = value.trim();
+      if (clean.isNotEmpty && !urls.contains(clean)) urls.add(clean);
+    }
+
+    add(url);
+    if (kind == MediaKind.playlist) {
+      for (final variant in _variants) {
+        add(variant);
+      }
+    }
+    return <SniffPlaybackCandidate>[
+      for (final candidate in urls)
+        SniffPlaybackCandidate(
+          url: candidate,
+          headers: headersFor(candidate),
+          source: _sourceByUrl[candidate] ?? (candidate == url ? source : ''),
+          updatedSeq: _observeSeqByUrl[candidate] ?? 0,
+          isPrimary: candidate == url,
+        ),
+    ];
+  }
+
+  /// 选出最适合播放的候选：有自定义鉴权精确头 > 有任意精确头 > 主地址；同级取最近观测。
+  SniffPlaybackCandidate pickPlaybackSource() {
+    final candidates = playbackCandidates();
+    if (candidates.isEmpty) {
+      return SniffPlaybackCandidate(
+        url: url,
+        headers: headersFor(url),
+        source: source,
+        updatedSeq: _observeSeqByUrl[url] ?? 0,
+        isPrimary: true,
+      );
+    }
+    var best = candidates.first;
+    for (final candidate in candidates.skip(1)) {
+      if (candidate.score > best.score ||
+          (candidate.score == best.score &&
+              candidate.updatedSeq > best.updatedSeq)) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  /// 日志摘要：每个候选的 URL 尾段 / 来源 / 观测序 / 精确头指纹。
+  String debugCandidateSummary() => playbackCandidates()
+      .map(
+        (c) => '${c.isPrimary ? "primary" : "variant"}:${c.tail}/'
+            '${c.source.isEmpty ? "?" : c.source}/rev${c.updatedSeq}/'
+            '${describeHeadersForLog(c.headers)}',
+      )
+      .join(' | ');
 
   String? _latestHeaderKey(String targetUrl, {int? requestId}) {
     if (requestId != null) return _headerKey(targetUrl, requestId);

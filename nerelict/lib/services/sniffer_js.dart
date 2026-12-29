@@ -2,7 +2,12 @@
 ///
 /// 0.9.9 起，fetch / XHR 在这里统一建立有界请求元数据：
 /// - `requestUrl` 与重定向后的 `effectiveUrl` 分开记录；
-/// - 鉴权头只保留白名单字段，并记下来源 `headerOrigin`；
+/// - 鉴权头只保留白名单字段，并记下来源 `headerOrigin`（请求目标的 origin）；
+/// - 跨域 fetch / XHR 会带上浏览器必然发送的 `Origin`，回放时不用猜；
+/// - fetch / XHR 的凭据模式（`credentials` / `withCredentials`）随记录上报：
+///   中继重放时必须沿用原模式，跨域匿名请求不能强行带 Cookie；
+/// - 同源 iframe 里也跑同一支嗅探脚本：不少站点把播放器放在 iframe 里，
+///   `page` 必须取子框架自己的 `location.href` 才是真 Referer；
 /// - 文本响应最多读取前 4KB，识别 HLS / DASH 清单标记；
 /// - 不读取二进制媒体正文，也不为了探测额外发请求。
 ///
@@ -10,13 +15,32 @@
 /// `PlayerProbeJs` 与 `ClickSniffJs` 从同一份记录派生，避免三处各自解析。
 const String kSniffJs = r'''
 (function () {
+  // 文档开始注入时 Dart 还没写下页面代次；统一在发消息 / 扇出时现读
+  // window.__ssGen，后续 BrowserSession 注入更新代次后同一条请求记录也能通过校验。
+  function currentGen() {
+    try { return window.__ssGen || 0; } catch (e) { return 0; }
+  }
+  // EARLY=true 只会在原生 document-start 注入（Dart 还没写 __ssGen）时成立；
+  // 用于日志确认早期脚本确实在页面脚本之前跑过，并标记记录来自哪个 frame。
+  var EARLY = false;
+  try { EARLY = !window.__ssGen; } catch (e) { EARLY = false; }
+  var IS_TOP = false;
+  try { IS_TOP = (window === window.top); } catch (e) {}
+  var FRAME_ORIGIN = '';
+  try { FRAME_ORIGIN = String(location.origin || ''); } catch (e) {}
   if (window.__ssInjected) {
     try { window.__ssScan && window.__ssScan(); } catch (e) {}
     return;
   }
   window.__ssInjected = true;
+  if (EARLY) {
+    try {
+      SniffChannel.postMessage(JSON.stringify({
+        t: 'early', gen: currentGen(), top: IS_TOP, origin: FRAME_ORIGIN
+      }));
+    } catch (e) {}
+  }
 
-  var GEN = window.__ssGen || 0;
   var MAX_META = 200;
   var MAX_BODY = 4096;
   var MAX_PASSIVE_SEG = 240;
@@ -32,6 +56,28 @@ const String kSniffJs = r'''
   var hooks = window.__ssSnifferHooks = window.__ssSnifferHooks || [];
   var fetchRecords = new WeakMap();
   var xhrRecords = new WeakMap();
+
+  // 同源 iframe 扇出：子框架里的 location.href 才是那一帧真实发出的 Referer。
+  // 跨域 iframe 受同源策略限制读不到，属于原生侧文档开始注入才能覆盖的范围；
+  // 这里只对可访问的同源子框架做幂等注入，失败静默（子框架的 CSP 可能拒绝 eval）。
+  function fanoutFrames() {
+    try {
+      if (!window.__ssSniffSource) return;
+      var frames = document.querySelectorAll('iframe, frame');
+      for (var i = 0; i < frames.length; i++) {
+        try {
+          var w = frames[i].contentWindow;
+          if (!w) continue;
+          try { if (w.__ssInjected) continue; } catch (e) { continue; }
+          var d = w.document;
+          if (!d) continue;
+        w.__ssGen = currentGen();
+          try { w.__ssSniffSource = window.__ssSniffSource; } catch (e) {}
+          w.eval(window.__ssSniffSource);
+        } catch (e) {}
+      }
+    } catch (e) {}
+  }
 
   var HLS = /\.m3u8(\?|#|$)/i;
   var DASH = /\.mpd(\?|#|$)/i;
@@ -173,7 +219,7 @@ const String kSniffJs = r'''
   function postRequest(record) {
     var payload = {
       t: 'request',
-      gen: GEN,
+      gen: currentGen(),
       requestId: record.requestId,
       requestUrl: record.requestUrl,
       effectiveUrl: record.effectiveUrl,
@@ -183,6 +229,10 @@ const String kSniffJs = r'''
       manifest: !!record.manifest,
       manifestKind: record.manifestKind || '',
       crossOriginRedirect: !!record.crossOriginRedirect,
+      credentials: record.credentials || '',
+      top: IS_TOP,
+      origin: FRAME_ORIGIN,
+      early: EARLY,
       page: record.page || referencePage(),
       title: record.title || pageTitle(),
       from: record.from || 'unknown',
@@ -218,6 +268,7 @@ const String kSniffJs = r'''
       manifest: !!opts.manifest,
       manifestKind: opts.manifestKind || '',
       crossOriginRedirect: !!opts.crossOriginRedirect,
+      credentials: opts.credentials || '',
       page: opts.page || referencePage(),
       title: opts.title || pageTitle(),
       from: from || 'unknown',
@@ -230,6 +281,28 @@ const String kSniffJs = r'''
       _passive: !!opts.passive
     };
     if (!record.headers || !Object.keys(record.headers).length) record.headers = {};
+    if (opts.withOrigin && record.headers) {
+      try {
+        var pageOrigin = originOf(location.href);
+        var targetOrigin = originOf(u);
+        if (pageOrigin && pageOrigin !== 'null' && targetOrigin &&
+            targetOrigin !== pageOrigin) {
+          var hasOrigin = false;
+          for (var oh in record.headers) {
+            if (String(oh).toLowerCase() === 'origin') { hasOrigin = true; break; }
+          }
+          if (!hasOrigin) {
+            // 浏览器给跨域 fetch / XHR 自动加 Origin；页面脚本 setRequestHeader
+            // 设不了这个禁止头，只能由嗅探器按同一条浏览器规则补记。
+            var withOrigin = { Origin: pageOrigin };
+            for (var oh2 in record.headers) {
+              if (String(oh2).toLowerCase() !== 'origin') withOrigin[oh2] = record.headers[oh2];
+            }
+            record.headers = withOrigin;
+          }
+        }
+      } catch (e) {}
+    }
     if (!opts.passive && !opts.noBind && typeof window.__ssTakeoverRequestStarted === 'function') {
       try { record._takeover = window.__ssTakeoverRequestStarted(record); } catch (e) {}
     }
@@ -440,6 +513,10 @@ const String kSniffJs = r'''
         manifest: r.manifest,
         manifestKind: r.manifestKind,
         crossOriginRedirect: r.crossOriginRedirect,
+        credentials: r.credentials,
+        top: IS_TOP,
+        origin: FRAME_ORIGIN,
+        early: EARLY,
         page: r.page,
         title: r.title,
         from: r.from,
@@ -525,7 +602,19 @@ const String kSniffJs = r'''
           if (!hs.length && input && typeof input === 'object') {
             headersToList(input.headers, hs);
           }
-          rec = createRecord(urls, 'fetch', hs);
+          var cred = '';
+          try {
+            if (init && typeof init.credentials === 'string') {
+              cred = init.credentials;
+            } else if (input && typeof input === 'object' &&
+                       typeof input.credentials === 'string') {
+              cred = input.credentials;
+            }
+          } catch (e) {}
+          rec = createRecord(urls, 'fetch', hs, {
+            withOrigin: true,
+            credentials: cred
+          });
           if (rec) seen[noHash(rec.requestUrl)] = 1;
         } catch (e) { rec = null; }
         var p;
@@ -573,7 +662,10 @@ const String kSniffJs = r'''
     XMLHttpRequest.prototype.send = function () {
       var rec = null;
       try {
-        rec = createRecord(this.__ssUrl, 'xhr', this.__ssH || []);
+        rec = createRecord(this.__ssUrl, 'xhr', this.__ssH || [], {
+          withOrigin: true,
+          credentials: this.withCredentials ? 'include' : 'same-origin'
+        });
         if (rec) {
           xhrRecords.set(this, rec);
           seen[noHash(rec.requestUrl)] = 1;
@@ -700,10 +792,12 @@ const String kSniffJs = r'''
   };
 
   window.__ssScan();
+  try { fanoutFrames(); } catch (e) {}
 
   if (!window.__ssTimer) {
     window.__ssTimer = setInterval(function () {
       try { window.__ssScan(); } catch (e) {}
+      try { fanoutFrames(); } catch (e) {}
     }, 2000);
   }
 })();

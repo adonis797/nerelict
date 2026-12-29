@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../models/media_format_hint.dart';
+import 'app_log.dart';
 import 'click_sniff.dart';
 import 'click_sniff_js.dart';
 import 'long_press.dart';
@@ -12,9 +13,12 @@ import 'long_press_js.dart';
 import 'player_probe_js.dart';
 import 'pull_refresh_js.dart';
 import 'sniffer_js.dart';
+import 'sniff_request_log.dart';
 import 'sniff_store.dart';
 import 'takeover_arbiter.dart';
 import 'video_float_js.dart';
+import 'webview_console_log.dart';
+import 'webview_relay.dart';
 
 /// 一个浏览器窗口的“能力包”：controller + 嗅探状态 + 四个 JS 通道 + 注入。
 ///
@@ -39,10 +43,12 @@ class BrowserSession {
   final SessionHandlers handlers;
 
   late final TakeoverArbiter _arbiter;
+  late final WebViewRelay _relay;
 
   bool _disposed = false;
   bool _attached = false;
   bool _pageReady = false;
+  bool _relayKeepAliveOn = false;
   String _currentPageUrl = '';
   String _pageTitle = '';
   final Stopwatch _takeoverClock = Stopwatch()..start();
@@ -61,8 +67,27 @@ class BrowserSession {
       <String, _DirectRequestInfo>{};
   final List<String> _directRequestOrder = <String>[];
   final Set<int> _seenRequestSeqs = <int>{};
+  final Set<String> _sniffReqLogSeen = <String>{};
+  bool _sniffReqLogCapped = false;
 
   bool get disposed => _disposed;
+
+  /// 页面中继是否可用于本会话：文档已就绪且中继未失效。
+  bool get relayReady => !_disposed && _pageReady && _relay.available;
+
+  /// P3 页面中继取流器；调用方用它的 `fetch` 作为代理的 relayFetcher。
+  WebViewRelay? get relay => _disposed ? null : _relay;
+
+  /// 页面中继兜底期间把来源页媒体静音保活（重新 play），让站点自己的
+  /// 取流 / 续签逻辑不要因为接管前的 pause 而注销会话。
+  Future<void> setRelayKeepAlive(bool on) async {
+    if (_disposed || _relayKeepAliveOn == on) return;
+    _relayKeepAliveOn = on;
+    try {
+      await controller.runJavaScript(relayKeepAliveInvokeJs(on));
+    } catch (_) {}
+  }
+
   int get pageGeneration => _arbiter.pageGeneration;
   TakeoverPhase get takeoverPhase => _arbiter.phase;
   TakeoverSessionId? get activeTakeoverSession => _arbiter.activeSession;
@@ -87,6 +112,10 @@ class BrowserSession {
       store: store,
       handlers: handlers,
     );
+    session._relay = WebViewRelay(
+      (js) => controller.runJavaScript(js),
+      onDiagnostic: (message) => logD('Relay', message),
+    );
     session._wire();
     return session;
   }
@@ -94,6 +123,18 @@ class BrowserSession {
   void _wire() {
     if (_attached) return;
     _attached = true;
+    // 页面里 fetch 被拒时只有 Chromium 控制台说得清是 CORS、CSP 还是网络错。
+    // 只保留相关错误 / 警告，并对 URL、长 token 脱敏后写日志。
+    unawaited(
+      controller.setOnConsoleMessage((message) {
+        if (_disposed) return;
+        final line = consoleMessageForLog(
+          message.message,
+          isError: message.level == JavaScriptLogLevel.error,
+        );
+        if (line != null) logD('WebConsole', '${message.level.name}: $line');
+      }),
+    );
     controller
       ..addJavaScriptChannel(
         'SniffChannel',
@@ -121,6 +162,14 @@ class BrowserSession {
           if (_disposed) return;
           if (msg.message.trim() == 'pull') handlers.onPullRefresh?.call();
         },
+      )
+      // P3：页面中继取流的回传通道，只承载 WebViewRelay 协议消息
+      ..addJavaScriptChannel(
+        'RelayChannel',
+        onMessageReceived: (msg) {
+          if (_disposed) return;
+          _relay.onMessage(msg.message);
+        },
       );
   }
 
@@ -128,6 +177,8 @@ class BrowserSession {
   int beginDocument(String url, {String title = ''}) {
     if (_disposed) return pageGeneration;
     final clean = url.trim();
+    _relay.reset();
+    _relayKeepAliveOn = false;
     _pageReady = false;
     _currentPageUrl = clean;
     _pageTitle = title.trim();
@@ -143,6 +194,8 @@ class BrowserSession {
     _directRequests.clear();
     _directRequestOrder.clear();
     _seenRequestSeqs.clear();
+    _sniffReqLogSeen.clear();
+    _sniffReqLogCapped = false;
     store.resetPage();
     return _arbiter.beginDocument(clean);
   }
@@ -227,6 +280,16 @@ class BrowserSession {
       return;
     }
     final type = _str(data['t']);
+    if (type == 'early') {
+      final originHost = Uri.tryParse(_str(data['origin']))?.host ?? '';
+      logD(
+        'Sniff',
+        'early document-start script ran '
+            'origin=${originHost.isEmpty ? "?" : originHost} '
+            'top=${_bool(data['top']) ? 1 : 0}',
+      );
+      return;
+    }
     if (type == 'pagehide') {
       pageHide();
       return;
@@ -240,6 +303,7 @@ class BrowserSession {
   }
 
   void _handleRequest(Map<String, dynamic> data, String raw) {
+    _logRequestRecord(data);
     final parsed = _parseRequest(data);
     if (parsed == null) {
       if (store.acceptRaw(raw)) handlers.onChanged?.call();
@@ -250,6 +314,47 @@ class BrowserSession {
     _rememberDirectRequest(parsed);
     if (store.acceptRaw(raw)) handlers.onChanged?.call();
     _maybeStartDirectMedia();
+  }
+
+  /// 嗅探请求记录诊断：只记录媒体清单（m3u8/mpd）和带自定义鉴权头的请求，
+  /// 按“from/kind/host/frame/headers 指纹”去重，每页最多 80 条。
+  /// 不写头值；用 [describeSniffRequestForLog] 输出 host、frame、headers 指纹。
+  void _logRequestRecord(Map<String, dynamic> data) {
+    final requestUrl = _str(data['requestUrl']);
+    final effectiveUrl = _str(data['effectiveUrl']);
+    final url = effectiveUrl.isNotEmpty ? effectiveUrl : requestUrl;
+    if (url.isEmpty) return;
+    final headers =
+        SniffStore.readHeaders(data['headers']) ?? const <String, String>{};
+    final line = describeSniffRequestForLog(
+      requestUrl: requestUrl,
+      effectiveUrl: effectiveUrl,
+      headers: headers,
+      from: _str(data['from']),
+      pageUrl: _str(data['page']),
+      frameOrigin: _str(data['origin']),
+      top: _bool(data['top']),
+      early: _bool(data['early']),
+      contentType: _str(data['contentType']),
+      manifest: _bool(data['manifest']),
+      manifestKind: _str(data['manifestKind']),
+      crossOriginRedirect: _bool(data['crossOriginRedirect']),
+    );
+    final hasCustomHeader = headers.keys.any((name) {
+      final lower = name.toLowerCase();
+      return lower.startsWith('x-') || lower == 'authorization';
+    });
+    if (!line.contains('kind=playlist') && !hasCustomHeader) return;
+    if (_sniffReqLogSeen.contains(line)) return;
+    if (_sniffReqLogSeen.length >= 80) {
+      if (!_sniffReqLogCapped) {
+        _sniffReqLogCapped = true;
+        logD('Sniff', 'req log cap reached（后续同类请求记录省略）');
+      }
+      return;
+    }
+    _sniffReqLogSeen.add(line);
+    logD('Sniff', 'req $line');
   }
 
   void _onPlayerRaw(String raw) {
@@ -749,6 +854,9 @@ class BrowserSession {
     final generation = pageGeneration;
     final script = <String>[
       'window.__ssGen = $generation;',
+      // 同源 iframe 扇出需要一份可 eval 的源码；主框架的嗅探脚本自己会把它
+      // 复制给可访问的子框架，子框架里的 page 才是该帧真实的 location.href。
+      'window.__ssSniffSource = ${jsonEncode(kSniffJs)};',
       kSniffJs,
       kPlayerProbeJs,
       kVideoFloatJs,
@@ -777,6 +885,7 @@ class BrowserSession {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _relay.dispose();
     _arbiter.dispose();
     _pageReady = false;
     _pointerOrigins.clear();
@@ -790,11 +899,16 @@ class BrowserSession {
     _directRequests.clear();
     _directRequestOrder.clear();
     _seenRequestSeqs.clear();
+    _sniffReqLogSeen.clear();
+    _sniffReqLogCapped = false;
     store.resetPage();
   }
 
+  /// `gen == 0` 来自文档开始就注入的早期嗅探脚本：那时 Dart 还没写页面代次，
+  /// 但脚本在真正发消息时用 currentGen() 现读，主 frame 通常已是当前代次；
+  /// 跨域 iframe / 极早期请求可能仍是 0，按当前页收下（旧文档有代次，不会混入）。
   bool _acceptGeneration(int? generation) =>
-      generation == null || generation == pageGeneration;
+      generation == null || generation == 0 || generation == pageGeneration;
 }
 
 /// 宿主侧要接住的消息与仲裁结果。

@@ -20,6 +20,7 @@ import android.provider.DocumentsContract
 import android.provider.Settings
 import android.provider.OpenableColumns
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -29,6 +30,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -40,6 +43,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -86,6 +91,7 @@ class MainActivity : FlutterActivity() {
         private const val NATIVE_HTTP_CHANNEL = "com.nerelict/nativehttp"
         private const val NATIVE_HTTP_STREAM_CHANNEL = "com.nerelict/nativehttp_stream"
         private const val NOTIFY_CHANNEL = "com.nerelict/notify"
+        private const val WEBVIEW_HOOKS_CHANNEL = "com.nerelict/webview_hooks"
         private const val NATIVE_HTTP_MAX_REDIRECTS = 8
         private const val REQ_PICK_DIR = 1001
         private const val REQ_PICK_APK = 1002
@@ -100,6 +106,8 @@ class MainActivity : FlutterActivity() {
     private val pendingNativeHttpStreams = ConcurrentLinkedQueue<NativeHttpStreamJob>()
     private var nativeHttpSink: EventChannel.EventSink? = null
     private val nativeHttpMainHandler = Handler(Looper.getMainLooper())
+    private val earlyHookedWebViews: MutableSet<WebView> =
+        Collections.newSetFromMap(WeakHashMap())
 
     /**
      * 把 `EventSink` 的投递切回主线程。
@@ -128,6 +136,79 @@ class MainActivity : FlutterActivity() {
         configureWebProbeChannel(flutterEngine)
         configureNativeHttpChannel(flutterEngine)
         configureNotifyChannel(flutterEngine)
+        configureWebViewHooksChannel(flutterEngine)
+    }
+
+    /**
+     * 文档开始注入（P0 后续）：把嗅探脚本注册到当前 Flutter 视图树里所有
+     * WebView 的 document-start 阶段，让 fetch / XHR 包装在页面脚本之前就位，
+     * 才能抓到 hls.js 最早发出的 m3u8 请求自己的精确请求头（x-cdn-auth 等）。
+     *
+     * 只注册后续文档加载；已加载的页面需要刷新一次才生效。WebView 实例由
+     * webview_flutter_android 创建，没有公开引用，只能从 decorView 递归查找；
+     * 同一个 WebView 只注册一次（WeakHashMap 去重，不持有额外生命周期）。
+     */
+    private fun configureWebViewHooksChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            WEBVIEW_HOOKS_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "installDocumentStart" -> {
+                    val script = call.argument<String>("script")
+                    if (script.isNullOrEmpty()) {
+                        result.error("bad_args", "script is empty", null)
+                        return@setMethodCallHandler
+                    }
+                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                        result.success(
+                            mapOf(
+                                "supported" to false,
+                                "found" to 0,
+                                "installed" to 0,
+                            ),
+                        )
+                        return@setMethodCallHandler
+                    }
+                    val found = ArrayList<WebView>()
+                    try {
+                        collectWebViews(window.decorView, found)
+                    } catch (_: Throwable) {
+                    }
+                    var installed = 0
+                    for (web in found) {
+                        if (earlyHookedWebViews.contains(web)) continue
+                        try {
+                            WebViewCompat.addDocumentStartJavaScript(web, script, setOf("*"))
+                            earlyHookedWebViews.add(web)
+                            installed++
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    result.success(
+                        mapOf(
+                            "supported" to true,
+                            "found" to found.size,
+                            "installed" to installed,
+                        ),
+                    )
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun collectWebViews(view: View?, out: MutableList<WebView>) {
+        if (view == null) return
+        if (view is WebView) {
+            out.add(view)
+            return
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                collectWebViews(view.getChildAt(i), out)
+            }
+        }
     }
 
     /**

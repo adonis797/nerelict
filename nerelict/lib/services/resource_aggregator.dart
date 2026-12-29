@@ -45,6 +45,8 @@ class ResourceAggregator {
     String? parent,
     Map<String, String>? headers,
     String? headerUrl,
+    String? credentialMode,
+    String? credentialUrl,
     int? requestId,
     MediaFormatHint? formatHint,
     ClickAttribution? attribution,
@@ -66,12 +68,20 @@ class ResourceAggregator {
     final item = result.item;
     if (item == null) return result;
     var changed = result.changed;
+    // 记录这条 URL 自己最近一次被观测到的来源与时间序号；候选排序 / 日志用。
+    item.noteObservedUrl(url, source);
     // 后到的鉴权头补进已存在的资源项：首屏播放器常常先被 performance
     // 扫描发现（只有地址），之后才被 fetch/XHR 命中（带 Authorization）
     if (item.mergeHeaders(
       headers,
       url: headerUrl ?? url,
       requestId: requestId,
+    )) {
+      changed = true;
+    }
+    if (item.noteCredentialMode(
+      credentialUrl ?? headerUrl ?? url,
+      credentialMode,
     )) {
       changed = true;
     }

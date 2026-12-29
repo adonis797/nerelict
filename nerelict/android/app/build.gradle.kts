@@ -91,4 +91,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.9.2")
     implementation("androidx.media3:media3-exoplayer-hls:1.9.2")
     implementation("androidx.media3:media3-exoplayer-dash:1.9.2")
+    // 文档开始注入（WebViewCompat.addDocumentStartJavaScript）：让嗅探脚本
+    // 早于页面 hls.js 执行，抓 m3u8 请求自己的精确请求头。版本与
+    // webview_flutter_android 传递依赖保持一致，避免重复类。
+    implementation("androidx.webkit:webkit:1.15.0")
 }
