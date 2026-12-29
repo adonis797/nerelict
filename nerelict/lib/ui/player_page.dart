@@ -10,28 +10,24 @@ import 'package:video_player/video_player.dart';
 import '../models/media_format_hint.dart';
 import '../models/player_request.dart';
 import '../services/favorites.dart';
-import '../services/hls_downloader.dart' show isDirectMediaUrl, isIwaraViewUrl;
+import '../services/hls_downloader.dart' show isDirectMediaUrl;
 import '../services/hls_parser.dart' show HlsVariant;
 import '../services/media_source.dart';
+import '../services/media_url_refresh.dart';
 import '../services/native_http.dart';
 import '../services/playback_memory.dart';
 import '../services/app_log.dart';
 import '../services/download_notify.dart';
+import '../services/browser_session.dart';
+import '../services/header_policy.dart';
+import '../services/log_fingerprint.dart';
 import '../services/playback_fallback.dart';
 import '../services/playback_error.dart';
-import '../services/player_probe_js.dart'
-    show
-        FlashvarsInfo,
-        parseFlashvarsHtml,
-        refreshedFlashvarsUrl,
-        iwaraVideoIdFromUrl,
-        iwaraFileUrlFromVideoJson,
-        iwaraViewsFromSourcesJson,
-        pickIwaraViewFor;
 import '../services/file_share.dart';
 import '../services/floating_handoff.dart';
 import '../services/player_core.dart';
 import '../services/player_platform.dart';
+import '../services/proxy_diagnostics.dart';
 import '../services/share_policy.dart' show shareSizeText;
 import '../services/sleep_timer.dart';
 import '../services/streaming_proxy.dart';
@@ -108,9 +104,17 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   String? _proxySessionId;
   int _initRun = 0;
 
-  /// flashvars 直链 token 过期回源：同一次播放会话只重试一次
+  /// 回源换址（P0）：一次播放尝试周期里只在 403 时换一次，避免死循环。
   bool _tokenRefreshTried = false;
   bool _refreshingToken = false;
+  bool _jitRefreshDone = false;
+
+  /// WAF 站点回退「页面中继取流」（P3）：只在代理、直连都失败后试一次。
+  bool _relayTried = false;
+  bool _relayActive = false;
+  String? _relaySessionId;
+  Map<String, String> _relayCredentials = const <String, String>{};
+  BrowserSession? _relayKeepAliveSession;
 
   /// 本次播放是否见过 403。
   ///
@@ -178,9 +182,29 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       referer: widget.request.referer,
       local: widget.request.local,
       headers: widget.request.headers,
+      originHeaders: widget.request.headersByOrigin,
       formatHint: widget.request.formatHint,
       ephemeralHeaders: widget.request.ephemeralHeaders,
     );
+    _relaySessionId = widget.request.relaySessionId ??
+        context.read<AppState>().browserHost.activeId;
+    _relayCredentials = widget.request.credentialsByOrigin;
+    if (!widget.request.local) {
+      final uri = Uri.tryParse(widget.request.url);
+      final originLines = widget.request.headersByOrigin.entries
+          .map(
+            (entry) => '${Uri.tryParse(entry.key)?.host ?? entry.key}:'
+                '${describeHeadersForLog(entry.value)}',
+          )
+          .join(' | ');
+      logD(
+        'Player',
+        'open host=${uri?.host ?? ""} '
+            'exact=${describeHeadersForLog(widget.request.headers)} '
+            'origins=[$originLines] '
+            'credentials=${widget.request.credentialsByOrigin}',
+      );
+    }
     _speed = _settings.playerSpeed;
     _init();
   }
@@ -372,6 +396,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return;
     }
     try {
+      // P0：嗅探到的地址只是“某一次观测”，按下播放时先按站点配方换一次新址。
+      // 失败不拦起播：旧地址仍可能有效，后面的 403 兜底会再试。
+      if (!_jitRefreshDone && _canRefreshSource) {
+        _jitRefreshDone = true;
+        final fresh = await _refreshSource(MediaRefreshReason.beforePlayback);
+        if (!_initStillActive(run)) return;
+        if (fresh != null) _source = fresh;
+      }
       // 起播不再等 m3u8 探测：探测与内核初始化并行，先出画面再补全码率信息。
       // 同一地址的探测结果有短缓存，重复打开时几乎零成本。
       final cached = cachedProbe(_source);
@@ -379,7 +411,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       final probeFuture = (cached == null &&
               _source.kind == MediaKind.hls &&
               !_source.local &&
-              !(_source.ephemeralHeaders && _source.customHeaders.isNotEmpty))
+              !(_source.ephemeralHeaders &&
+                  (_source.customHeaders.isNotEmpty ||
+                      _source.headersByOrigin.isNotEmpty)))
           ? probePlaylist(_source)
           : Future<MediaProbe>.value(_probe);
 
@@ -415,14 +449,15 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       // 并保留 Range / HEAD 语义；DASH 暂不经过这层。
       final canProxy = _source.kind == MediaKind.hls ||
           _source.kind == MediaKind.progressive;
-      final requiresProxy =
-          _source.ephemeralHeaders && _source.customHeaders.isNotEmpty;
+      final requiresProxy = _source.ephemeralHeaders &&
+          (_source.customHeaders.isNotEmpty ||
+              _source.headersByOrigin.isNotEmpty);
       if (requiresProxy &&
           (_source.local ||
               !canProxy ||
               alreadyLocal ||
               !_fallback.canUseProxy)) {
-    _fail('自动采集的鉴权请求只能通过本地代理播放');
+        _fail('自动采集的鉴权请求只能通过本地代理播放');
         return;
       }
       if (!_source.local &&
@@ -435,7 +470,15 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
           // 0.9.8：回源优先走原生栈（HttpURLConnection，与 ExoPlayer 同层 TLS）。
           // 上游按客户端栈指纹拒绝 dart:io 时，这条才能过；不可用时自动回退 dart:io。
           StreamingProxy.instance.nativeFetcher = NativeHttp.fetchStream;
-          final playback = await StreamingProxy.instance.playbackUrl(_source);
+          NativeFetcher? relayFetcher;
+          if (_relayActive) {
+            relayFetcher = _relayFetcher();
+            if (relayFetcher == null) _relayActive = false;
+          }
+          final playback = await StreamingProxy.instance.playbackUrl(
+            _source,
+            relayFetcher: relayFetcher,
+          );
           if (!_initStillActive(run)) {
             StreamingProxy.instance.closeSession(playback.sessionId);
             return;
@@ -484,7 +527,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
 
       if (resumeAt != null) _toast('已从 ${_fmt(resumeAt)} 继续播放');
       if (_probe.hasDrm) {
-      _toast('检测到加密流，系统解码器可能无法播放');
+        _toast('检测到加密流，系统解码器可能无法播放');
       }
       _showGestureTipIfNeeded();
       _tick = Timer.periodic(const Duration(seconds: 2), (_) {
@@ -581,7 +624,17 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   /// 代理（“边下边播缓存”类能力不至于因为一次偶发失败在本场会话里永久失效）。
   Future<void> _retry({bool retryProxy = false}) async {
     final retryRun = ++_initRun;
-    if (retryProxy) _fallback.manualRetry();
+    if (retryProxy) {
+      _fallback.manualRetry();
+      _tokenRefreshTried = false;
+      _jitRefreshDone = false;
+      _relayTried = false;
+      _relayActive = false;
+      _sawForbidden = false;
+      final keep = _relayKeepAliveSession;
+      _relayKeepAliveSession = null;
+      if (keep != null) unawaited(keep.setRelayKeepAlive(false));
+    }
     _tick?.cancel();
     _tick = null;
     _releaseProxySession();
@@ -597,6 +650,31 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     await _init();
   }
 
+  /// 当前来源是否有可用的取址配方（flashvars / iwara / 站点适配器）。
+  bool get _canRefreshSource =>
+      !_source.url.startsWith('http://127.0.0.1:') &&
+      MediaUrlRefresher.instance.canRefresh(_source);
+
+  Future<MediaSource?> _refreshSource(MediaRefreshReason reason) async {
+    final before = _source.url;
+    try {
+      final fresh = await MediaUrlRefresher.instance.refresh(
+        _source,
+        reason: reason,
+      );
+      if (fresh == null || fresh.url == before) return null;
+      logD(
+        'Player',
+        'source refreshed (${reason.name}) '
+            'host=${Uri.tryParse(fresh.url)?.host ?? ''}',
+      );
+      return fresh;
+    } catch (error) {
+      logD('Player', 'source refresh failed: $error');
+      return null;
+    }
+  }
+
   /// 统一收口失败原因：原始错误先记日志，再翻译成人话给用户看。
   ///
   /// `PlatformException(VideoError, ... Source error, null, null)` 这种字符串
@@ -604,10 +682,21 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   void _fail(String message) {
     if (!mounted || _disposed || _refreshingToken) return;
     final sessionId = _proxySessionId;
+    final liveFailure = sessionId == null
+        ? null
+        : StreamingProxy.instance.failureForSession(sessionId);
     final liveProxyError = sessionId == null
         ? null
         : StreamingProxy.instance.errorForSession(sessionId);
-    if (_looksForbidden(message, liveProxyError)) _sawForbidden = true;
+    if (_looksForbidden(message, liveProxyError, liveFailure)) {
+      _sawForbidden = true;
+    }
+    // P0：403 且有取址配方 → 先换新地址（保留代理重试），再谈回退直连。
+    if (_sawForbidden && !_tokenRefreshTried && _canRefreshSource) {
+      _tokenRefreshTried = true;
+      unawaited(_refreshSourceThenRetry(message));
+      return;
+    }
     // 代理失败先别急着报错：这个域的 Dart 侧可能被拦（站点按 TLS 指纹识别客户端），
     // 而 ExoPlayer 直连是通的。自动换直连再试一次，别让“开缓存”变成“播不了”。
     if (_fallback.onFailure(liveProxyError: liveProxyError) ==
@@ -621,159 +710,156 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       unawaited(_retry());
       return;
     }
-    // 恢复播放的直链 token 过期：回来源页重取 flashvars 换新 token，只重试一次
-    if (_sawForbidden && _canRefreshFlashvars && !_tokenRefreshTried) {
-      _tokenRefreshTried = true;
-      unawaited(_refreshExpiredToken(message));
-      return;
-    }
-    // iwara 的 view URL 带 expires（约 1 小时）：过期 403 时走 api → fileUrl → sources 换新 view 重试
-    if (_sawForbidden && _canRefreshIwara && !_tokenRefreshTried) {
-      _tokenRefreshTried = true;
-      unawaited(_refreshExpiredIwara(message));
+    // P3：代理与直连都失败（403、超时、HTML 挑战都算）→ 用来源标签的活
+    // WebView 中继取流，自动只试一次。403 只是最常见的一种，不再是唯一入口。
+    if (!_relayTried && _canUseWebViewRelay) {
+      logD(
+        'Player',
+        _sawForbidden
+            ? 'forbidden on native stacks, retry via webview relay'
+            : 'native stacks failed, retry via webview relay',
+      );
+      unawaited(_retryViaWebViewRelay(manual: false));
       return;
     }
     _showFailure(message, liveProxyError);
   }
 
-  /// 播放错误或代理回源原因里是否出现 403
+  Future<void> _refreshSourceThenRetry(String message) async {
+    _refreshingToken = true;
+    final fresh = await _refreshSource(MediaRefreshReason.forbidden);
+    if (!mounted || _disposed) {
+      _refreshingToken = false;
+      return;
+    }
+    _refreshingToken = false;
+    if (fresh == null) {
+      // 配方没换出新址：回到原本的回退 / 报错流程（_tokenRefreshTried 已置位防循环）
+      _fail(message);
+      return;
+    }
+    _source = fresh;
+    _fallback.manualRetry();
+    await _retry();
+  }
+
+  /// 播放错误或代理回源原因里是否出现 401/403：结构化失败优先，文本兜底。
   ///
   /// 直连失败时 ExoPlayer 往往只给一句 Source error，代理那一层记下的 403
-  /// 仍在 `_fallback.proxyFailure` 里，必须一起看
-  bool _looksForbidden(String message, String? liveProxyError) {
-    final combined =
-        '$message ${liveProxyError ?? ''} ${_fallback.proxyFailure ?? ''}';
-    return RegExp(r'(?<!\d)403(?!\d)|forbidden', caseSensitive: false)
+  /// 仍在 `_fallback.proxyFailure` 里，必须一起看。
+  bool _looksForbidden(
+    String message,
+    String? liveProxyError, [
+    ProxyFailure? failure,
+  ]) {
+    final code = failure?.statusCode;
+    if (code == 401 || code == 403) return true;
+    final combined = '$message ${liveProxyError ?? ''} '
+        '${failure?.detail ?? ''} ${_fallback.proxyFailure ?? ''}';
+    return RegExp(r'(?<!\d)(401|403)(?!\d)|forbidden', caseSensitive: false)
         .hasMatch(combined);
   }
 
-  /// 只有带 v-acctoken 的渐进式直链、且有来源页可回时才走 flashvars 刷新
-  bool get _canRefreshFlashvars =>
-      !_source.local &&
-      _source.kind == MediaKind.progressive &&
-      (_source.referer?.startsWith('http') ?? false) &&
-      _source.raw.contains('v-acctoken');
+  /// 来源标签还活着、且来源属于可代理的媒体时才谈页面中继。
+  bool get _canUseWebViewRelay {
+    final id = _relaySessionId;
+    if (id == null || _source.local) return false;
+    if (_source.url.startsWith('http://127.0.0.1:')) return false;
+    if (_source.kind != MediaKind.hls &&
+        _source.kind != MediaKind.progressive) {
+      return false;
+    }
+    final session = context.read<AppState>().browserHost.byId(id);
+    return session != null && session.relayReady;
+  }
 
-  Future<void> _refreshExpiredToken(String message) async {
-    _refreshingToken = true;
-    final referer = _source.referer!;
-    logD('Player', '403 on expired token, refetch flashvars from referer');
-    try {
-      final fresh = await _fetchFlashvarsFromReferer(referer);
-      if (!mounted || _disposed) return;
-      final freshUrl = fresh == null
-          ? null
-          : refreshedFlashvarsUrl(staleUrl: _source.raw, fresh: fresh);
-      if (freshUrl == null) {
-        logD('Player', 'flashvars refresh produced no new url');
-        _refreshingToken = false;
-        _showFailure(message, null);
-        return;
-      }
-      final old = _source;
-      _source = MediaSource.parse(
-        url: freshUrl,
-        title: old.title.trim().isNotEmpty ? old.title : (fresh?.title ?? ''),
-        referer: old.referer,
-        local: false,
-        headers: old.customHeaders,
-        formatHint: MediaFormatHint.progressive,
-        ephemeralHeaders: old.ephemeralHeaders,
+  NativeFetcher? _relayFetcher() {
+    final id = _relaySessionId;
+    if (id == null) return null;
+    final session = context.read<AppState>().browserHost.byId(id);
+    final relay = session?.relay;
+    if (relay == null) return null;
+    final modes = _relayCredentials;
+    return (
+      String url,
+      Map<String, String> headers, {
+      String method = 'GET',
+      String? range,
+      Duration timeout = const Duration(seconds: 40),
+    }) {
+      final uri = Uri.tryParse(url);
+      final mode = uri == null ? null : modes[originKeyOf(uri)];
+      return relay.fetch(
+        url,
+        headers,
+        method: method,
+        range: range,
+        timeout: timeout,
+        credentials: mode,
       );
-      logD('Player', 'flashvars refreshed, retry once');
-      _refreshingToken = false;
-      _fallback.manualRetry();
-      await _retry();
-    } catch (e) {
-      if (!mounted || _disposed) return;
-      _refreshingToken = false;
-      logD('Player', 'flashvars refresh failed: $e');
-      _showFailure(message, null);
-    }
-  }
-
-  /// 用原生 HTTP 栈取来源页并解析其中的 flashvars
-  Future<FlashvarsInfo?> _fetchFlashvarsFromReferer(String pageUrl) async {
-    final response = await NativeHttp.fetch(pageUrl, <String, String>{
-      'User-Agent': MediaSource.userAgent,
-      'Accept': 'text/html,application/xhtml+xml',
-    });
-    if (response == null || response.status < 200 || response.status >= 300) {
-      return null;
-    }
-    final html = utf8.decode(response.bytes, allowMalformed: true);
-    return parseFlashvarsHtml(html, pageUrl: pageUrl);
-  }
-
-  /// iwara 的 view URL（`…/view?hash=…&expires=…`）且 referer 是 iwara 视频页时可回源重取
-  bool get _canRefreshIwara {
-    if (_source.local || _source.kind != MediaKind.progressive) return false;
-    final uri = Uri.tryParse(_source.url);
-    if (uri == null || !isIwaraViewUrl(uri)) return false;
-    return iwaraVideoIdFromUrl(_source.referer).isNotEmpty;
-  }
-
-  /// iwara 的 view URL 过期（expires ~1h）：拿 referer 的 video id → api → fileUrl → sources
-  /// → 同分辨率换新 view URL → 重试一次。同一次播放会话只试一次。
-  Future<void> _refreshExpiredIwara(String message) async {
-    _refreshingToken = true;
-    final referer = _source.referer!;
-    final id = iwaraVideoIdFromUrl(referer);
-    logD('Player', '403 on expired iwara view, refetch api for $id');
-    try {
-      final freshUrl = await _fetchRefreshedIwaraUrl(id, _source.raw);
-      if (!mounted || _disposed) return;
-      if (freshUrl == null) {
-        logD('Player', 'iwara refresh produced no new url');
-        _refreshingToken = false;
-        _showFailure(message, null);
-        return;
-      }
-      final old = _source;
-      _source = MediaSource.parse(
-        url: freshUrl,
-        title: old.title,
-        referer: old.referer,
-        local: false,
-        headers: old.customHeaders,
-        formatHint: MediaFormatHint.progressive,
-        ephemeralHeaders: old.ephemeralHeaders,
-      );
-      logD('Player', 'iwara view refreshed, retry once');
-      _refreshingToken = false;
-      _fallback.manualRetry();
-      await _retry();
-    } catch (e) {
-      if (!mounted || _disposed) return;
-      _refreshingToken = false;
-      logD('Player', 'iwara refresh failed: $e');
-      _showFailure(message, null);
-    }
-  }
-
-  /// 拿新 view URL：api.iwara.tv/video/`<id>` → fileUrl → GET → sources → 同分辨率
-  Future<String?> _fetchRefreshedIwaraUrl(String videoId, String staleUrl) async {
-    final headers = <String, String>{
-      'User-Agent': MediaSource.userAgent,
-      'Accept': 'application/json',
     };
-    final api = await NativeHttp.fetch(
-      'https://api.iwara.tv/video/$videoId',
-      headers,
-    );
-    if (api == null || api.status < 200 || api.status >= 300) return null;
-    final fileUrl = iwaraFileUrlFromVideoJson(
-      utf8.decode(api.bytes, allowMalformed: true),
-    );
-    if (fileUrl == null) return null;
-    final sources = await NativeHttp.fetch(fileUrl, headers);
-    if (sources == null || sources.status < 200 || sources.status >= 300) {
-      return null;
+  }
+
+  /// 中继兜底：先让来源页媒体静音保活（重新 play），再经同一会话的
+  /// [WebViewRelay] 走真实 Chromium 栈取流。自动只一次，手动可反复触发。
+  Future<void> _retryViaWebViewRelay({required bool manual}) async {
+    if (!mounted || _disposed) return;
+    if (!_canUseWebViewRelay) {
+      if (manual) {
+        _toast('来源页面已不可用，无法用网页方式重试');
+      }
+      return;
     }
-    final views = iwaraViewsFromSourcesJson(
-      utf8.decode(sources.bytes, allowMalformed: true),
+    _relayTried = true;
+    _relayActive = true;
+    _error = null;
+    _fallback.manualRetry();
+    if (manual) {
+      final sid = _relaySessionId;
+      if (sid != null) {
+        context
+            .read<AppState>()
+            .browserHost
+            .byId(sid)
+            ?.relay
+            ?.clearUnavailableHosts();
+      }
+    }
+    logD(
+      'Player',
+      manual ? 'manual webview relay retry' : 'webview relay fallback',
     );
-    return pickIwaraViewFor(staleUrl: staleUrl, freshViews: views);
+    await _setRelayKeepAlive(true);
+    if (!mounted || _disposed) return;
+    await _retry();
+  }
+
+  Future<void> _setRelayKeepAlive(bool on) async {
+    if (!mounted) return;
+    final id = _relaySessionId;
+    if (id == null) return;
+    final session = context.read<AppState>().browserHost.byId(id);
+    if (session == null) return;
+    if (on) {
+      _relayKeepAliveSession = session;
+    } else {
+      _relayKeepAliveSession = null;
+    }
+    await session.setRelayKeepAlive(on);
+  }
+
+  /// 错误卡上的第二个动作：只要来源标签还活着就允许手动再走一次中继。
+  Future<void> Function()? get _relayRetryAction =>
+      _canUseWebViewRelay ? () => _retryViaWebViewRelay(manual: true) : null;
+
+  String? _relayDiagnostic() {
+    if (!mounted) return null;
+    final id = _relaySessionId;
+    if (id == null) return null;
+    final note =
+        context.read<AppState>().browserHost.byId(id)?.relay?.lastDiagnostic;
+    final trimmed = note?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
   void _showFailure(String message, String? liveProxyError) {
@@ -784,6 +870,12 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     // 可能是 m3u8 被 403、分片防盗链、或站点回了 HTML 防盗页。
     // 回退直连之后也要保留代理那一步的原因，否则卡片又变成一句没头绪的“打不开”。
     friendly = _fallback.formatError(friendly, liveProxyError: liveProxyError);
+    if (_relayTried) {
+      final note = _relayDiagnostic();
+      if (note != null) friendly = '$friendly · 中继：$note';
+      // 最终失败时别让页面在后台静音空转；手动点“网页重试”会再次唤醒。
+      unawaited(_setRelayKeepAlive(false));
+    }
     final clipped = friendly.length > PlayerErrorCard.maxMessageChars
         ? '${friendly.substring(0, PlayerErrorCard.maxMessageChars - 1)}…'
         : friendly;
@@ -1074,6 +1166,9 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
   void dispose() {
     _disposed = true;
     _initRun++;
+    final keep = _relayKeepAliveSession;
+    _relayKeepAliveSession = null;
+    if (keep != null) unawaited(keep.setRelayKeepAlive(false));
     _releaseProxySession();
     WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
@@ -1331,11 +1426,15 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     _saveMemory();
     context.read<AppState>().openPlayer(
           url: variant.uri.toString(),
-          title: _source.title.isNotEmpty ? _source.title : _source.displayTitle,
+          title:
+              _source.title.isNotEmpty ? _source.title : _source.displayTitle,
           referer: _source.referer,
           headers: _source.customHeaders,
+          headersByOrigin: _source.headersByOrigin,
+          credentialsByOrigin: widget.request.credentialsByOrigin,
           formatHint: MediaFormatHint.hls,
           ephemeralHeaders: _source.ephemeralHeaders,
+          relaySessionId: widget.request.relaySessionId,
         );
     _toast('已切换到所选码率');
   }
@@ -1504,7 +1603,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         break;
       case _MoreAction.cast:
         final ok = await PlayerPlatform.instance.openCastSettings();
-      if (!ok) _toast('没有找到系统投屏设置；当前版本不支持搜索投屏设备');
+        if (!ok) _toast('没有找到系统投屏设置；当前版本不支持搜索投屏设备');
         break;
       case _MoreAction.snapshot:
         await _snapshot();
@@ -1627,8 +1726,8 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
           child: Text(
-          '“${plan.name}”大小为 ${shareSizeText(plan.bytes)}，不在共享目录内。'
-          '需要先复制一份临时副本才能分享，可能要等一会儿。',
+            '“${plan.name}”大小为 ${shareSizeText(plan.bytes)}，不在共享目录内。'
+            '需要先复制一份临时副本才能分享，可能要等一会儿。',
             style: TextStyle(fontSize: 11.5, color: p.textSub),
           ),
         ),
@@ -1685,6 +1784,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                       local: item.local,
                       headers: item.headers,
                       formatHint: item.formatHint,
+                      relaySessionId: widget.request.relaySessionId,
                     );
               },
             ),
@@ -1937,6 +2037,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                       compact: true,
                       message: error,
                       onRetry: () => _retry(retryProxy: true),
+                      onRelayRetry: _relayRetryAction,
                     )
                   : GestureDetector(
                       behavior: HitTestBehavior.translucent,
@@ -2258,7 +2359,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
             _barIcon(
               Icons.close,
               widget.onClose,
-        tooltip: '关闭 Nerelict 播放器',
+              tooltip: '关闭 Nerelict 播放器',
               iconSize: 19,
               color: p.textSub,
             ),
@@ -2382,7 +2483,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                     Icons.replay_10,
                     () => core
                         .seekTo(value.position - const Duration(seconds: 10)),
-        tooltip: '快退 10 秒',
+                    tooltip: '快退 10 秒',
                   ),
                   _barIcon(
                     value.isPlaying ? Icons.pause_circle : Icons.play_circle,
@@ -2395,7 +2496,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
                     Icons.forward_10,
                     () => core
                         .seekTo(value.position + const Duration(seconds: 10)),
-        tooltip: '快进 10 秒',
+                    tooltip: '快进 10 秒',
                   ),
                   if (context.read<AppState>().playlistActive)
                     _barIcon(
@@ -2489,6 +2590,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       return PlayerErrorCard(
         message: _error!,
         onRetry: () => _retry(retryProxy: true),
+        onRelayRetry: _relayRetryAction,
       );
     }
     return const Center(child: CircularProgressIndicator(color: kAccent));

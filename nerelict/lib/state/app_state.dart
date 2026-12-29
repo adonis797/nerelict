@@ -21,6 +21,8 @@ import '../services/file_browser.dart';
 import '../services/file_share.dart';
 import '../services/playlist.dart';
 import '../services/hls_downloader.dart';
+import '../services/media_source.dart';
+import '../services/media_url_refresh.dart';
 import '../services/file_trash.dart';
 import '../services/native_http.dart';
 import '../services/user_agent.dart';
@@ -801,8 +803,8 @@ class AppState extends ChangeNotifier {
   void _closePlayerIfUnder(String dir) {
     final current = _player;
     if (current != null &&
-      current.local &&
-      isUnderDir(trimDirPath(current.url), trimDirPath(dir))) {
+        current.local &&
+        isUnderDir(trimDirPath(current.url), trimDirPath(dir))) {
       _player = null;
       _playerMode = PlayerMode.panel;
     }
@@ -821,6 +823,7 @@ class AppState extends ChangeNotifier {
   /// 这点拷贝会变成每秒上百次的临时分配。要读数量就直说，别为了一个长度拷整张表。
   int get sniffedCount => _mainStore.count;
   int get taskCount => _tasks.length;
+
   /// 未结束任务数（排队 / 解析 / 下载 / 合并 / 暂停），供顶栏下载图标徽标用。
   int get unfinishedTaskCount =>
       _tasks.where((t) => !t.status.isFinished).length;
@@ -882,23 +885,34 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  PlayerRequest _requestOf(PlaylistItem item) => PlayerRequest(
+  String? _playlistRelaySessionId;
+
+  PlayerRequest _requestOf(PlaylistItem item, {String? relaySessionId}) =>
+      PlayerRequest(
         url: item.url,
         title: item.title,
         referer: item.referer,
         headers: item.headers,
+        headersByOrigin: item.headersByOrigin,
+        credentialsByOrigin: item.credentialsByOrigin,
         formatHint: item.formatHint,
         ephemeralHeaders: item.ephemeralHeaders,
+        relaySessionId: relaySessionId ?? item.relaySessionId,
       );
 
   /// 用一批条目开一个播放列表，从 [startAt] 开始放（0.9.3）。
   ///
   /// 返回建队后的条数；0 表示没建起来（空列表 / 全被过滤），调用方据此提示。
-  int playPlaylist(List<PlaylistItem> items, {int startAt = 0}) {
+  int playPlaylist(
+    List<PlaylistItem> items, {
+    int startAt = 0,
+    String? relaySessionId,
+  }) {
     _playlist.replaceAll(items, startAt: startAt);
     final current = _playlist.current;
     if (current == null) return 0;
-    _setPlayer(_requestOf(current));
+    _playlistRelaySessionId = relaySessionId;
+    _setPlayer(_requestOf(current, relaySessionId: relaySessionId));
     return _playlist.length;
   }
 
@@ -906,7 +920,9 @@ class AppState extends ChangeNotifier {
   bool playNextInPlaylist() {
     final item = _playlist.next();
     if (item == null) return false;
-    _setPlayer(_requestOf(item));
+    _setPlayer(
+      _requestOf(item, relaySessionId: _playlistRelaySessionId),
+    );
     return true;
   }
 
@@ -914,7 +930,9 @@ class AppState extends ChangeNotifier {
   bool playPrevInPlaylist() {
     final item = _playlist.prev();
     if (item == null) return false;
-    _setPlayer(_requestOf(item));
+    _setPlayer(
+      _requestOf(item, relaySessionId: _playlistRelaySessionId),
+    );
     return true;
   }
 
@@ -924,20 +942,28 @@ class AppState extends ChangeNotifier {
     String? referer,
     bool local = false,
     Map<String, String> headers = const <String, String>{},
+    Map<String, Map<String, String>> headersByOrigin =
+        const <String, Map<String, String>>{},
+    Map<String, String> credentialsByOrigin = const <String, String>{},
     MediaFormatHint? formatHint,
     bool ephemeralHeaders = false,
+    String? relaySessionId,
   }) {
     // 单点一条就把队列丢掉：留着它会让人以为“下一集”还能用，
     // 而用户此刻的意图明显只是看这一条。
     _playlist.clear();
+    _playlistRelaySessionId = null;
     _player = PlayerRequest(
       url: url,
       title: title,
       referer: referer,
       local: local,
       headers: headers,
+      headersByOrigin: headersByOrigin,
+      credentialsByOrigin: credentialsByOrigin,
       formatHint: formatHint,
       ephemeralHeaders: ephemeralHeaders,
+      relaySessionId: relaySessionId,
     );
     _playerMode = PlayerMode.panel;
     notifyListeners();
@@ -950,8 +976,12 @@ class AppState extends ChangeNotifier {
     String? referer,
     bool local = false,
     Map<String, String> headers = const <String, String>{},
+    Map<String, Map<String, String>> headersByOrigin =
+        const <String, Map<String, String>>{},
+    Map<String, String> credentialsByOrigin = const <String, String>{},
     MediaFormatHint? formatHint,
     bool ephemeralHeaders = false,
+    String? relaySessionId,
   }) =>
       openPlayer(
         url: url,
@@ -959,8 +989,11 @@ class AppState extends ChangeNotifier {
         referer: referer,
         local: local,
         headers: headers,
+        headersByOrigin: headersByOrigin,
+        credentialsByOrigin: credentialsByOrigin,
         formatHint: formatHint,
         ephemeralHeaders: ephemeralHeaders,
+        relaySessionId: relaySessionId,
       );
 
   void closePlayer() {
@@ -969,6 +1002,7 @@ class AppState extends ChangeNotifier {
     _player = null;
     _playerMode = PlayerMode.panel;
     _playlist.clear();
+    _playlistRelaySessionId = null;
     // 关掉播放后画中画没有意义：不重置这个标记，整个界面会一直是“只剩视频”。
     _pipActive = false;
     notifyListeners();
@@ -1006,8 +1040,10 @@ class AppState extends ChangeNotifier {
   /// 都挂在全局 `_PlayerLayer` 上，与浏览器是否可见无关，所以离开时只清本页嗅探数据，
   /// 播放会话与进度必须保留——否则从浏览器进文件页会把正在播放的视频直接销毁。
   void enterSubPage() {
-    logD('Page', 'enter sub page (mode=${_playerMode.name}, '
-        'player=${_player != null})');
+    logD(
+        'Page',
+        'enter sub page (mode=${_playerMode.name}, '
+            'player=${_player != null})');
     resetPageResources(keepPlayer: true);
   }
 
@@ -1135,30 +1171,54 @@ class AppState extends ChangeNotifier {
 
   Future<void> _runTask(DownloadTask task, {bool resume = false}) async {
     try {
-      await _downloader.run(
-        task,
-        onUpdate: () {
-          if (task.detached) return;
-          _notifyProgress();
-          // 进度落盘做节流：崩溃 / 杀进程后能恢复到最接近的分片位置
-          _schedulePersist();
-        },
-        isCanceled: () => task.cancelRequested,
-        resume: resume,
-      );
+      await _refreshTaskSourceBeforeRun(task);
+      var retriedAfterRefresh = false;
+      while (true) {
+        await _downloader.run(
+          task,
+          onUpdate: () {
+            if (task.detached) return;
+            _notifyProgress();
+            // 进度落盘做节流：崩溃 / 杀进程后能恢复到最接近的分片位置
+            _schedulePersist();
+          },
+          isCanceled: () => task.cancelRequested,
+          resume: resume || retriedAfterRefresh,
+        );
+        // P0/P2 补位：下载途中才撞上 401/403 时，若来源有取址配方，换成新址
+        // 再用续传（保留 .part）重跑一次；不是可刷新来源就保持原失败态。
+        if (!retriedAfterRefresh &&
+            !task.detached &&
+            task.status == TaskStatus.failed &&
+            _downloadLooksForbidden(task.error)) {
+          final refreshed = await _refreshTaskSource(
+            task,
+            MediaRefreshReason.forbidden,
+          );
+          if (refreshed) {
+            retriedAfterRefresh = true;
+            logD('Download',
+                '403 on task ${task.id}, source refreshed, retry once');
+            task.error = null;
+            task.status = TaskStatus.queued;
+            _notifyProgress();
+            continue;
+          }
+        }
+        break;
+      }
       logD(
           'Download',
           'task ${task.id} -> ${task.status.name}'
               '${task.error == null ? '' : ' err=${task.error}'}');
       if (!task.detached && task.status == TaskStatus.done) {
         if (task.isLive) {
-      showToast('直播流只保存了当前播放列表里的片段，可能不是完整视频',
+          showToast('直播流只保存了当前播放列表里的片段，可能不是完整视频',
               duration: const Duration(seconds: 4));
         } else if (task.variantNote != null) {
           showToast(task.variantNote!, duration: const Duration(seconds: 4));
         } else if (task.discontinuities > 0) {
-          showToast(
-              '已下载，但含 ${task.discontinuities} 处片段断点，时间轴可能跳变',
+          showToast('已下载，但含 ${task.discontinuities} 处片段断点，时间轴可能跳变',
               duration: const Duration(seconds: 4));
         }
         await _autoConvertIfEnabled(task);
@@ -1186,6 +1246,57 @@ class AppState extends ChangeNotifier {
       if (!task.detached) notifyListeners();
       _persistNow();
       unawaited(_pump());
+    }
+  }
+
+  /// P0：启动 / 续传下载前按站点配方换一次新地址（flashvars / iwara 等）。
+  ///
+  /// 只对渐进式直链生效（HLS 的主 / 子清单已由下载器按分片续传处理）；失败不拦，
+  /// 旧地址仍可尝试，下载器自己的 403 诊断保持原样。
+  Future<void> _refreshTaskSourceBeforeRun(DownloadTask task) async {
+    await _refreshTaskSource(task, MediaRefreshReason.beforePlayback);
+  }
+
+  bool _downloadLooksForbidden(String? error) {
+    if (error == null || error.isEmpty) return false;
+    return RegExp(r'(?<!\d)(401|403)(?!\d)|forbidden', caseSensitive: false)
+        .hasMatch(error);
+  }
+
+  /// 返回是否真的换到了不同的新地址；失败 / 无配方返回 false。
+  Future<bool> _refreshTaskSource(
+    DownloadTask task,
+    MediaRefreshReason reason,
+  ) async {
+    try {
+      final uri = Uri.tryParse(task.url);
+      if (uri == null) return false;
+      final looksProgressive = task.url.contains('v-acctoken') ||
+          isIwaraViewUrl(uri) ||
+          isDirectMediaUrl(uri);
+      final source = MediaSource.parse(
+        url: task.url,
+        title: task.title,
+        referer: task.referer,
+        headers: task.requestHeaders,
+        formatHint: looksProgressive ? MediaFormatHint.progressive : null,
+      );
+      if (!MediaUrlRefresher.instance.canRefresh(source)) return false;
+      final fresh = await MediaUrlRefresher.instance.refresh(
+        source,
+        reason: reason,
+      );
+      if (fresh == null || fresh.url == task.url) return false;
+      task.url = fresh.url;
+      if (fresh.customHeaders.isNotEmpty) {
+        task.requestHeaders = fresh.customHeaders;
+      }
+      logD('Download', 'source refreshed (${reason.name}) task=${task.id}');
+      _persistNow();
+      return true;
+    } catch (_) {
+      // 取址失败不影响原下载流程
+      return false;
     }
   }
 
@@ -1327,7 +1438,8 @@ class AppState extends ChangeNotifier {
   /// 避免把“转换成功但打不开”的文件交给播放器。
   ///
   /// [audioPath] 非空表示音轨是独立下载的那一条，交给原生侧做双输入归并。
-  Future<String> _convertAndVerify(String sourcePath, {String? audioPath}) async {
+  Future<String> _convertAndVerify(String sourcePath,
+      {String? audioPath}) async {
     final path = await Mp4Converter.convert(sourcePath, audioPath: audioPath);
     Map<String, dynamic> info = const <String, dynamic>{};
     try {
@@ -1384,10 +1496,11 @@ class AppState extends ChangeNotifier {
     _persistNow();
 
     try {
-      logD('Convert', 'start ${task.id} $source'
-          '${audioSource == null ? '' : ' + audio'}');
-      final path =
-          await _convertAndVerify(source, audioPath: audioSource);
+      logD(
+          'Convert',
+          'start ${task.id} $source'
+              '${audioSource == null ? '' : ' + audio'}');
+      final path = await _convertAndVerify(source, audioPath: audioSource);
       // 原生转换是 await 点，期间任务可能已被“清除已完成”移除。
       // 此时不再写回状态 / 删源 / 导出 / 弹提示；产物留在下载目录，
       // 用户仍能在“文件”页看到它。

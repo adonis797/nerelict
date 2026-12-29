@@ -36,17 +36,20 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../models/browser_window.dart';
 import '../models/closed_tab.dart';
 import '../models/media_format_hint.dart';
+import '../models/sniffed_media.dart';
 
 import '../services/ad_filter.dart';
 import '../services/app_log.dart';
 import '../services/back_router.dart';
 import '../services/browser_session.dart';
+import '../services/webview_early_hooks.dart';
 import '../services/click_sniff.dart';
 import '../services/click_sniff_js.dart';
 import '../services/player_probe_js.dart';
 import '../services/playback_guard_js.dart';
 import '../services/session_policy.dart';
 import '../services/home_actions.dart';
+import '../services/log_fingerprint.dart';
 import '../services/long_press.dart';
 import '../services/page_cookie_probe.dart';
 import '../services/playlist.dart';
@@ -95,6 +98,27 @@ class TabBrowserHost extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const _BrowserWindowsView();
+}
+
+/// 从同组清单里选真正带精确鉴权头的候选（见 [SniffStore.preferredPlaybackFor]），
+/// 并打印每个候选的 URL 尾段 / 来源 / 观测序 / 精确头指纹，便于核对选择结果。
+({SniffedMedia item, SniffPlaybackCandidate candidate}) _pickPlaybackCandidate(
+  SniffStore store,
+  SniffedMedia media,
+  String where,
+) {
+  final picked = store.preferredPlaybackFor(media);
+  final item = picked?.item ?? media;
+  final candidate = picked?.candidate ?? item.pickPlaybackSource();
+  logD(
+    'Sniff',
+    'pick[$where] host=${Uri.tryParse(candidate.url)?.host ?? ""} '
+        'tail=${candidate.tail} from=${candidate.source} '
+        'headers=${describeHeadersForLog(candidate.headers)} '
+        'candidates=${item.debugCandidateSummary()}'
+        '${identical(item, media) ? "" : " crossItem=1"}',
+  );
+  return (item: item, candidate: candidate);
 }
 
 class _BrowserWindowsView extends StatefulWidget {
@@ -888,14 +912,20 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
         app,
         session.store,
         (media) async {
+          final pick = _pickPlaybackCandidate(session.store, media, 'sheet');
+          final item = pick.item;
+          final candidate = pick.candidate;
           app.selectResource(media.id);
           app.openPlayer(
-            url: media.url,
+            url: candidate.url,
             title: media.pageTitle,
             referer: media.pageUrl.isEmpty ? null : media.pageUrl,
-            headers: media.requestHeaders,
-            formatHint: media.formatHint,
+            headers: candidate.headers,
+            headersByOrigin: item.headersByOriginFor(candidate.url),
+            credentialsByOrigin: item.credentialsByOriginFor(candidate.url),
+            formatHint: item.formatHint ?? media.formatHint,
             ephemeralHeaders: true,
+            relaySessionId: session.id,
           );
         },
         onOpenPage: (url) {
@@ -907,18 +937,30 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
         ticker: _hostTicker,
         // 0.9.3：面板按顺序建队，身份（referer / headers）原样带走
         onPlayAll: (items) {
-          final count = _app.playPlaylist(<PlaylistItem>[
-            for (final m in items)
+          final playlistItems = <PlaylistItem>[];
+          for (final m in items) {
+            final pick = _pickPlaybackCandidate(session.store, m, 'playAll');
+            final item = pick.item;
+            final candidate = pick.candidate;
+            playlistItems.add(
               PlaylistItem(
-                url: m.url,
+                url: candidate.url,
                 title:
                     m.pageTitle.trim().isEmpty ? m.suggestedName : m.pageTitle,
                 referer: m.pageUrl.isEmpty ? null : m.pageUrl,
-                headers: m.requestHeaders,
-                formatHint: m.formatHint,
+                headers: candidate.headers,
+                headersByOrigin: item.headersByOriginFor(candidate.url),
+                credentialsByOrigin: item.credentialsByOriginFor(candidate.url),
+                formatHint: item.formatHint ?? m.formatHint,
                 ephemeralHeaders: true,
+                relaySessionId: session.id,
               ),
-          ]);
+            );
+          }
+          final count = _app.playPlaylist(
+            playlistItems,
+            relaySessionId: session.id,
+          );
           if (count == 0) {
             _toast('没有可播放的条目');
             return;
@@ -1161,9 +1203,8 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
           icon: Icon(
             isFavorite ? Icons.bookmark : Icons.bookmark_border,
             size: 20,
-            color: !hasPage
-                ? p.textDisabled
-                : (isFavorite ? p.accent : p.textSub),
+            color:
+                !hasPage ? p.textDisabled : (isFavorite ? p.accent : p.textSub),
           ),
         ),
         IconButton(
@@ -2117,6 +2158,13 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     );
     _app.addListener(_syncPopupGuard);
     _app.browserHost.register(_session);
+    // 文档开始注入：平台视图创建后把嗅探脚本注册到本标签 WebView 的
+    // document-start 阶段；已打开的旧页面需要刷新一次才吃到这层包装，
+    // 之后 hls.js 最早的 m3u8 请求也会带着它自己的精确头像一起被捕获。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed) return;
+      unawaited(WebViewEarlyHooks.install());
+    });
     widget.onSessionReady(widget.windowId, _session);
     widget.onCaptureReady(widget.windowId, captureThumbnail);
     widget.onScrollReaderReady(widget.windowId, readScrollY);
@@ -2398,7 +2446,7 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
       logD('Tabs', 'load watchdog fired: ${w.url}');
       _windows.setError(
         widget.windowId,
-    '等了 25 秒仍没有响应，服务器可能暂时不可用',
+        '等了 25 秒仍没有响应，服务器可能暂时不可用',
       );
     });
   }
@@ -2819,13 +2867,28 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
           'pauseDoneAt=${(_session.pauseDoneAt ?? openAt).inMilliseconds} '
           'openAt=${openAt.inMilliseconds}',
     );
+    final media = _session.store.findMedia(decision.url);
+    final picked = media == null
+        ? null
+        : _pickPlaybackCandidate(_session.store, media, 'takeover');
+    final item = picked?.item;
+    final candidate = picked?.candidate;
+    final chosenUrl = candidate?.url ?? decision.url;
+    final exactHeaders = candidate?.headers ?? const <String, String>{};
+    final chosenHeaders =
+        exactHeaders.isNotEmpty ? exactHeaders : decision.headers;
     _app.openPlayer(
-      url: decision.url,
+      url: chosenUrl,
       title: title,
       referer: decision.referer.isEmpty ? window?.url : decision.referer,
-      headers: decision.headers,
-      formatHint: decision.formatHint,
+      headers: chosenHeaders,
+      headersByOrigin: item?.headersByOriginFor(chosenUrl) ??
+          const <String, Map<String, String>>{},
+      credentialsByOrigin:
+          item?.credentialsByOriginFor(chosenUrl) ?? const <String, String>{},
+      formatHint: item?.formatHint ?? decision.formatHint,
       ephemeralHeaders: decision.ephemeralHeaders,
+      relaySessionId: widget.windowId,
     );
   }
 
@@ -2958,13 +3021,27 @@ class _BrowserWindowViewState extends State<BrowserWindowView> {
     } catch (_) {}
     if (_disposed || !_alive || !mounted) return;
     _app.selectResource(url);
+    final media = _session.store.findMedia(url);
+    final picked = media == null
+        ? null
+        : _pickPlaybackCandidate(_session.store, media, 'float');
+    final item = picked?.item;
+    final candidate = picked?.candidate;
+    final chosenUrl = candidate?.url ?? url;
+    final exactHeaders = candidate?.headers ?? const <String, String>{};
+    final chosenHeaders = exactHeaders.isNotEmpty ? exactHeaders : headers;
     _app.openPlayer(
-      url: url,
+      url: chosenUrl,
       title: title,
       referer: page.startsWith('http') ? page : null,
-      headers: headers,
-      formatHint: formatHint,
+      headers: chosenHeaders,
+      headersByOrigin: item?.headersByOriginFor(chosenUrl) ??
+          const <String, Map<String, String>>{},
+      credentialsByOrigin:
+          item?.credentialsByOriginFor(chosenUrl) ?? const <String, String>{},
+      formatHint: item?.formatHint ?? formatHint,
       ephemeralHeaders: ephemeral,
+      relaySessionId: widget.windowId,
     );
   }
 

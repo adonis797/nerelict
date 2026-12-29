@@ -17,6 +17,13 @@ class BrowserHost {
   Iterable<BrowserSession> get sessions => _sessions.values;
   String? get activeId => _activeId;
 
+  /// 按标签 id 取还活着的会话；已关闭或不存在返回 null。
+  BrowserSession? byId(String id) {
+    final session = _sessions[id];
+    if (session == null || session.disposed) return null;
+    return session;
+  }
+
   /// 活动会话。没有标签挂上（例如启动头一帧）时是 null。
   BrowserSession? get active {
     final id = _activeId;

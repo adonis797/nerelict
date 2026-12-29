@@ -5,6 +5,7 @@ class PlayerErrorCard extends StatelessWidget {
     super.key,
     required this.message,
     this.onRetry,
+    this.onRelayRetry,
     this.compact = false,
   });
 
@@ -12,6 +13,9 @@ class PlayerErrorCard extends StatelessWidget {
 
   final String message;
   final Future<void> Function()? onRetry;
+
+  /// 第二动作：经来源页活 WebView 再试一次（WAF / 跨域 / 一次性地址兜底）。
+  final Future<void> Function()? onRelayRetry;
   final bool compact;
 
   String get _visibleMessage => message.length > maxMessageChars
@@ -20,18 +24,21 @@ class PlayerErrorCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final retry = onRetry == null
-        ? null
-        : OutlinedButton(
-            onPressed: () => onRetry!(),
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size(76, 44),
-              side: const BorderSide(color: Colors.white24),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-            ),
-            child: const Text('重试', style: TextStyle(fontSize: 11.5)),
-          );
+    Widget action(String label, Future<void> Function() tap) => OutlinedButton(
+          onPressed: () => tap(),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(76, 44),
+            side: const BorderSide(color: Colors.white24),
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          child: Text(label, style: const TextStyle(fontSize: 11.5)),
+        );
+    final actions = <Widget>[
+      if (onRetry != null) action('重试', onRetry!),
+      if (onRelayRetry != null)
+        action(compact ? '网页重试' : '用网页方式重试', onRelayRetry!),
+    ];
     if (compact) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
@@ -46,9 +53,17 @@ class PlayerErrorCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white70, fontSize: 9.5),
             ),
-            if (retry != null) ...[
+            if (actions.isNotEmpty) ...[
               const SizedBox(height: 3),
-              SizedBox(height: 44, child: retry),
+              Wrap(
+                spacing: 6,
+                runSpacing: 2,
+                alignment: WrapAlignment.center,
+                children: <Widget>[
+                  for (final button in actions)
+                    SizedBox(height: 44, child: button),
+                ],
+              ),
             ],
           ],
         ),
@@ -73,9 +88,17 @@ class PlayerErrorCard extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(color: Colors.white60, fontSize: 10),
           ),
-          if (retry != null) ...[
+          if (actions.isNotEmpty) ...[
             const SizedBox(height: 6),
-            SizedBox(height: 44, child: retry),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              alignment: WrapAlignment.center,
+              children: <Widget>[
+                for (final button in actions)
+                  SizedBox(height: 44, child: button),
+              ],
+            ),
           ],
         ],
       ),
