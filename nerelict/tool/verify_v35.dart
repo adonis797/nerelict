@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.10.6+86'), 'pubspec 基础版本为 0.10.6 / code 86');
+  check(pubspec.contains('version: 0.10.13+93'), 'pubspec 基础版本为 0.10.13 / code 93');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.10.6'"), '设置页版本为 0.10.6');
+  check(settingsFile.contains("appVersion = '0.10.13'"), '设置页版本为 0.10.13');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -484,7 +484,7 @@ void main() {
       proxy.contains('current.resolve(rawLocation)') &&
           proxy.contains('finalUri: current'),
       '播放列表按逐跳解析后的最终 URI 解析');
-  check(proxy.contains('rewritePlaylistUris('), '代理复用统一的改写逻辑');
+  check(proxy.contains('rewritePlaylistUrisSlotted('), '代理复用统一的槽位改写逻辑');
   check(
       proxy.contains('request.followRedirects = false') &&
           proxy.contains('_kMaxRedirects = 8'),
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 85;
+  const int publishedVersionCode = 86;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.10.6', '当前展示版本为 0.10.6');
+  check(semver == '0.10.13', '当前展示版本为 0.10.13');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -3322,7 +3322,7 @@ void main() {
           !reset086.contains('playerClosedAt'),
       '换页也不再清理由 URL 屏蔽留下的状态');
   final openTakeover086 =
-      bodyOf(tabs086, 'void _onTakeoverOpen(OpenPlayerEffect effect)', 1200);
+      bodyOf(tabs086, 'void _onTakeoverOpen(OpenPlayerEffect effect)', 2000);
   check(
       !tabs086.contains('void _onPlayerMessage') &&
           !tabs086.contains('_openPlayer(event.url') &&
@@ -3717,9 +3717,11 @@ void main() {
           sheet093.contains('Navigator.of(context).pop();'),
       '点了先建队再收起面板');
   check(
-      host093.contains('_app.playPlaylist(<PlaylistItem>[') &&
-          host093.contains('referer: m.pageUrl.isEmpty ? null : m.pageUrl'),
-      '建队保留 referer 与请求头');
+      host093.contains('_app.playPlaylist(') &&
+          host093.contains('referer: m.pageUrl.isEmpty ? null : m.pageUrl') &&
+          host093.contains('headersByOrigin: item.headersByOriginFor(candidate.url)') &&
+          host093.contains('_pickPlaybackCandidate(session.store, m, \'playAll\')'),
+      '建队保留 referer；每个条目先选带精确头的候选，再按目标 origin 带身份表');
   check(host093.contains("_toast('仅播放前 \${Playlist.maxItems} 条')"),
       '超过上限时提示截断，不静默少播');
 
@@ -3737,7 +3739,8 @@ void main() {
       'HLS 是否走代理不再取决于缓存开关');
   check(
       page094.contains('_source.kind == MediaKind.hls') &&
-          page094.contains('StreamingProxy.instance.playbackUrl(_source)'),
+          page094.contains('StreamingProxy.instance.playbackUrl(') &&
+          page094.contains('_source'),
       'HLS 一律经本地代理回源');
   check(
       page094.contains('StreamingProxy.instance.cacheSegments =') &&
@@ -3781,7 +3784,7 @@ void main() {
   final retry095 =
       bodyOf(page094, 'Future<void> _retry({bool retryProxy = false})', 800);
   check(
-      retry095.contains('if (retryProxy) _fallback.manualRetry();') &&
+      retry095.contains('_fallback.manualRetry();') &&
           fallback095.contains('void manualRetry() {') &&
           fallback095.contains('_proxyDisabled = false;') &&
           fallback095.contains('_proxyFailure = null;'),
@@ -3812,7 +3815,7 @@ void main() {
   check(
       errorView096.contains('maxMessageChars = 220') &&
           errorView096.contains('maxLines: 3') &&
-          errorView096.contains("child: const Text('重试'"),
+          errorView096.contains("action('重试', onRetry!)"),
       '错误卡展示长诊断并提供重试入口');
 
   check(
@@ -3880,9 +3883,10 @@ void main() {
           proxy097.contains('alreadyRetried'),
       '401 / 403 / 登录页会刷新 Cookie 且只重试一次');
   check(
-      proxy097.contains('_sameOrigin(current, trustedOrigin)') &&
-          proxy097.contains('canForward ? headerToken : \'\''),
-      '页面鉴权头只发给同源目标');
+      proxy097.contains('_headersByToken[headerToken]?.forUri(current)') &&
+          proxy097.contains('_headersByToken[effectiveToken]') &&
+          proxy097.contains('chain: \'\$prefix\$slotKey\''),
+      '页面鉴权头按目标 origin 回放，分片改写带槽位链');
   check(
       proxy097.contains('_copyUpstreamHeaders(') &&
           proxy097.contains('HttpHeaders.contentRangeHeader') &&
@@ -3993,8 +3997,11 @@ void main() {
       clickJs099.contains('pointerdown') &&
       clickJs099.contains('pointerup'),
       '点击脚本按下建暂定会话，可信 click 才确认');
-  check(store099.contains('headerOrigin') && store099.contains('_sameOrigin'),
-      '鉴权头按来源绑定，跨源候选与重定向剥离');
+  check(
+      store099.contains('headerOrigin') &&
+          store099.contains('_capturedHeadersFor') &&
+          store099.contains('canonicalOriginKey(owner)'),
+      '鉴权头按观测时的目标 origin 绑定，跨源重定向不再整批丢弃');
   check(read('lib/services/playback_memory.dart').contains('formatHint') &&
       read('lib/services/playback_memory.dart').contains('fromWire'),
       '续播记录带显式格式提示，旧数据回退兼容');
@@ -4287,6 +4294,7 @@ void main() {
   final arbiter916 = read('lib/services/takeover_arbiter.dart');
   final identity916 = read('lib/services/playback_identity.dart');
   final player916 = read('lib/ui/player_page.dart');
+  final refresher916 = read('lib/services/media_url_refresh.dart');
   final readme916 = read('README.md');
   check(
       probe916.contains('parseFlashvars') &&
@@ -4304,11 +4312,12 @@ void main() {
       '仲裁器新增 flashvars 档并按质量取代表');
   check(
       identity916.contains("'v-acctoken'") &&
-          player916.contains('parseFlashvarsHtml') &&
-          player916.contains('refreshedFlashvarsUrl') &&
+          refresher916.contains('parseFlashvarsHtml') &&
+          refresher916.contains('refreshedFlashvarsUrl') &&
+          player916.contains('MediaUrlRefresher.instance.refresh(') &&
           player916.contains('_sawForbidden') &&
           player916.contains('_fallback.manualRetry()'),
-      '续播键忽略 v-acctoken，播放器页具备 403 回源换 token 兜底（403 证据跨代理回退保留）');
+      '续播键忽略 v-acctoken；通用取址器含 flashvars 配方，播放器经 MediaUrlRefresher 换 token（403 证据跨代理回退保留）');
   check(
       readme916.contains('v0.9.16') &&
           readme916.contains('flashvars') &&
@@ -4397,6 +4406,7 @@ void main() {
   final dl919 = read('lib/services/hls_downloader.dart');
   final probe919 = read('lib/services/player_probe_js.dart');
   final page919 = read('lib/ui/player_page.dart');
+  final refresher919 = read('lib/services/media_url_refresh.dart');
   final readme919 = read('README.md');
   check(
       dl919.contains(r'(?:[?#/]|$)'),
@@ -4406,10 +4416,10 @@ void main() {
           probe919.contains('"flashvars"\\s*:\\s*\\{'),
       'flashvars 解析兜底：let/const/window./JSON 冒号形');
   check(
-      page919.contains('_canRefreshIwara') &&
-          page919.contains('_refreshExpiredIwara') &&
-          page919.contains('api.iwara.tv/video/'),
-      'iwara view 过期（403）走 api → fileUrl → sources 换新 view 重试');
+      refresher919.contains('IwaraUrlResolver') &&
+          refresher919.contains('api.iwara.tv/video/') &&
+          page919.contains('MediaUrlRefresher.instance.refresh('),
+      'iwara view 过期（403）由通用取址器走 api → fileUrl → sources 换新 view 重试');
   check(
       probe919.contains('iwaraVideoIdFromUrl') &&
           probe919.contains('iwaraFileUrlFromVideoJson') &&
@@ -4791,6 +4801,342 @@ void main() {
           readme106.contains('v0.10.6') &&
           projectFile('docs/SPECS/v0.10.6-album-v2.md').existsSync(),
       'verify_v1006 / 移动目标选择器 / README / 0.10.6 规格就位');
+
+  stdout.writeln('=== 88. 0.10.7 播放 403 治理：换址 / 按 origin 身份 / 页面中继 ===');
+  final refresher107 = read('lib/services/media_url_refresh.dart');
+  final player107 = read('lib/ui/player_page.dart');
+  final proxy107 = read('lib/services/streaming_proxy.dart');
+  final session107 = read('lib/services/browser_session.dart');
+  final relay107 = read('lib/services/webview_relay.dart');
+  final sniffer107 = read('lib/services/sniffer_js.dart');
+  final store107 = read('lib/services/sniff_store.dart');
+  final source107 = read('lib/services/media_source.dart');
+  final policy107 = read('lib/services/header_policy.dart');
+  final rewrite107 = read('lib/services/playlist_rewriter.dart');
+  final readme107 = read('README.md');
+  check(
+      projectFile('tool/verify_media_refresh.dart').existsSync() &&
+          projectFile('test/media_refresh_proxy_test.dart').existsSync(),
+      '提供换址 / 身份 / 中继纯 Dart 回归与本地 HTTP 代理集成测试');
+  check(
+      refresher107.contains('class MediaUrlRefresher') &&
+          refresher107.contains('class FlashvarsUrlResolver') &&
+          refresher107.contains('class IwaraUrlResolver') &&
+          refresher107.contains('DateTime? signedUrlExpiry(') &&
+          refresher107.contains('class MediaUrlResolver'),
+      'P0：通用 MediaUrlRefresher（flashvars / iwara 迁入、可注册适配器、TTL 解析）');
+  check(
+      player107.contains('MediaUrlRefresher.instance.refresh(') &&
+          player107.contains('MediaRefreshReason.beforePlayback') &&
+          player107.contains('_refreshSourceThenRetry') &&
+          !player107.contains('_refreshExpiredIwara') &&
+          !player107.contains('_fetchFlashvarsFromReferer'),
+      'P0：播放页起播前 JIT 取址、403 先换址再回退；旧的两段站点专用代码已迁出');
+  check(
+      proxy107.contains('class _SessionRefresh') &&
+          proxy107.contains('_refreshSessionSource(') &&
+          proxy107.contains('Future<String?> _freshTargetFor(') &&
+          proxy107.contains('Future<String?> _resolveChain(') &&
+          proxy107.contains('rewritePlaylistUrisSlotted(') &&
+          proxy107.contains('refreshMinInterval') &&
+          proxy107.contains('maxRefreshFailureStreak') &&
+          proxy107.contains('signedUrlExpiry(source.uri)'),
+      'P2：代理内单飞换址、槽位链重解析、限速 / 失败闸门、TTL 预刷新');
+  check(
+      rewrite107.contains('class PlaylistRewriteResult') &&
+          rewrite107.contains('rewritePlaylistUrisSlotted(') &&
+          rewrite107.contains('mediaSequence + segOrdinal'),
+      'P2：m3u8 槽位改写（seg 按媒体序号、key / map / child 按出现顺序）');
+  check(
+      source107.contains('headersByOrigin') &&
+          source107.contains('Map<String, String> headersFor(Uri target)') &&
+          policy107.contains('String originKeyOf(Uri uri)') &&
+          policy107.contains('sanitizeByOrigin('),
+      'P1：MediaSource 按目标 origin 取身份，origin 规范键与清洗就位');
+  check(
+      sniffer107.contains('fanoutFrames') &&
+          sniffer107.contains('w.__ssSniffSource') &&
+          sniffer107.contains('var withOrigin = { Origin: pageOrigin };') &&
+          session107.contains('window.__ssSniffSource = ') &&
+          store107.contains('_capturedHeadersFor'),
+      'P1：同源 iframe 扇出注入取真实 Referer、跨域 fetch/XHR 补 Origin、重定向不再整批丢头');
+  check(
+      session107.contains("'RelayChannel'") &&
+          session107.contains('WebViewRelay(') &&
+          relay107.contains('class WebViewRelay') &&
+          relay107.contains('kWebViewRelayJs') &&
+          relay107.contains('__nerelictRelayAck') &&
+          proxy107.contains('_relayFetchers[sessionId]') &&
+          player107.contains('final relay = session?.relay') &&
+          player107.contains('relay.fetch(') &&
+          player107.contains('credentials: mode') &&
+          player107.contains('relayFetcher: relayFetcher'),
+      'P3：来源标签活 WebView 中继取流（RelayChannel、逐块 ACK、按会话注入代理、仅兜底一次）');
+  check(
+      readme107.contains('v0.10.7') &&
+          readme107.contains('MediaUrlRefresher') &&
+          projectFile('docs/SPECS/v0.10.7-media-refresh-and-identity.md')
+              .existsSync() &&
+          read('docs/SPECS/README.md').contains('| 0.10.7 |'),
+      'README 版本历史、0.10.7 规格与 SPECS 索引就位');
+
+  stdout.writeln('=== 89. 0.10.8 中继凭据自适应 / 手动重试 / 静音保活 ===');
+  final relay108 = read('lib/services/webview_relay.dart');
+  final player108 = read('lib/ui/player_page.dart');
+  final proxy108 = read('lib/services/streaming_proxy.dart');
+  final session108 = read('lib/services/browser_session.dart');
+  final error108 = read('lib/ui/player_error_view.dart');
+  final sniffer108 = read('lib/services/sniffer_js.dart');
+  final media108 = read('lib/models/sniffed_media.dart');
+  final readme108 = read('README.md');
+  check(
+      relay108.contains("addMode('same-origin')") &&
+          relay108.contains("addMode('omit')") &&
+          relay108.contains("addMode('include')") &&
+          relay108.contains('credentials: mode') &&
+          relay108.contains("tried.join('|')") &&
+          relay108.contains('lastDiagnostic'),
+      '中继 JS：原凭据模式优先，CORS / 401·403 逐个降级重试并记录尝试结果');
+  check(
+      player108.contains('credentials: mode') &&
+          player108.contains('_relayCredentials') &&
+          sniffer108.contains('credentials: this.withCredentials ? \'include\' : \'same-origin\'') &&
+          sniffer108.contains('init.credentials') &&
+          media108.contains('noteCredentialMode(') &&
+          media108.contains('credentialsByOriginFor('),
+      '嗅探记录 fetch / XHR 原凭据模式，按 origin 落到资源项并传给中继');
+  check(
+      player108.contains('_retryViaWebViewRelay(') &&
+          player108.contains('onRelayRetry: _relayRetryAction') &&
+          error108.contains('onRelayRetry') &&
+          error108.contains('用网页方式重试') &&
+          player108.contains("'native stacks failed, retry via webview relay'") &&
+          player108.contains('if (!_relayTried && _canUseWebViewRelay)'),
+      '播放页：403 / 超时 / 挑战失败均可自动试一次中继，错误卡可手动再试');
+  check(
+      player108.contains('_relayDiagnostic()') &&
+          player108.contains('中继：') &&
+          proxy108.contains('relay upstream') &&
+          proxy108.contains('relay unavailable') &&
+          relay108.contains('onDiagnostic') &&
+          session108.contains("logD('Relay', message)"),
+      '中继失败原因进日志与错误卡（host、状态码、失败说明）');
+  check(
+      player108.contains('await _setRelayKeepAlive(true)') &&
+          player108.contains('setRelayKeepAlive(false)') &&
+          session108.contains('Future<void> setRelayKeepAlive(bool on)') &&
+          session108.contains('relayKeepAliveInvokeJs(on)') &&
+          relay108.contains('kRelayKeepAliveJs') &&
+          relay108.contains('el.__ssRelayPrevMuted'),
+      '中继期间来源页媒体静音保活，失败 / 关播放器 / 手动重试时释放并还原静音');
+  check(
+      readme108.contains('v0.10.8') &&
+          readme108.contains('网页方式重试') &&
+          projectFile('docs/SPECS/v0.10.8-relay-credentials-and-retry.md')
+              .existsSync() &&
+          read('docs/SPECS/README.md').contains('| 0.10.8 |'),
+      'README 版本历史、0.10.8 规格与 SPECS 索引就位');
+
+  stdout.writeln('=== 90. 0.10.9 中继诊断补强：WebConsole / 空头重试 / host 冷却 ===');
+  final relay109 = read('lib/services/webview_relay.dart');
+  final session109 = read('lib/services/browser_session.dart');
+  final player109 = read('lib/ui/player_page.dart');
+  final console109 = read('lib/services/webview_console_log.dart');
+  final readme109 = read('README.md');
+  check(
+      session109.contains('setOnConsoleMessage(') &&
+          session109.contains("logD('WebConsole'") &&
+          session109.contains('consoleMessageForLog(') &&
+          console109.contains('connect-src') &&
+          console109.contains('_longTokenPattern') &&
+          console109.contains('<token>') &&
+          console109.contains('https?://'),
+      'WebView 控制台：error 级与 CORS / CSP / 混合内容关键词入日志，URL 与长 token 脱敏');
+  check(
+      relay109.contains('var attempts = [];') &&
+          relay109.contains("name: '+minimal'") &&
+          relay109.contains('hasExtraHeaders') &&
+          relay109.contains("'; origin=' + pageOrigin") &&
+          relay109.contains('window === window.top') &&
+          relay109.contains('tried.join(\'|\')'),
+      '中继 JS：凭据模式 × 全量头 / 空头组合逐个尝试，失败带 origin / top / tried');
+  check(
+      relay109.contains('hostCooldown') &&
+          relay109.contains('_unavailableHosts') &&
+          relay109.contains('clearUnavailableHosts()') &&
+          relay109.contains("中继请求 host=") &&
+          player109.contains('clearUnavailableHosts()'),
+      '中继按 host 冷却 30s；手动重试清冷却；启动日志只记 host 与头名');
+  check(
+      readme109.contains('v0.10.9') &&
+          readme109.contains('D/WebConsole') &&
+          readme109.contains('空头') &&
+          projectFile('docs/SPECS/v0.10.9-relay-diagnostics-and-cooldown.md')
+              .existsSync() &&
+          read('docs/SPECS/README.md').contains('| 0.10.9 |'),
+      'README 版本历史、0.10.9 规格与 SPECS 索引就位');
+
+  stdout.writeln('=== 91. 0.10.10 中继定因：逐轮 attempt / 头指纹 / 精确头优先 ===');
+  final relay110 = read('lib/services/webview_relay.dart');
+  final proxy110 = read('lib/services/streaming_proxy.dart');
+  final source110 = read('lib/services/media_source.dart');
+  final fingerprint110 = read('lib/services/log_fingerprint.dart');
+  final readme110 = read('README.md');
+  check(
+      fingerprint110.contains('String logFingerprint(String value)') &&
+          fingerprint110.contains('0x811c9dc5') &&
+          fingerprint110.contains('describeHeadersForLog(') &&
+          fingerprint110.contains('len=') &&
+          relay110.contains('describeHeadersForLog(headers)'),
+      '请求头指纹：自定义头输出长度 + FNV-1a，标准头只列名字，用于比较签名是否变化');
+  check(
+      relay110.contains('function reportAttempt(') &&
+          relay110.contains("k: 'attempt'") &&
+          relay110.contains("'HTTP ' + res.status + ' (next)'") &&
+          relay110.contains("'HTTP ' + res.status + ' (accepted)'") &&
+          relay110.contains('中继尝试 host='),
+      '中继每轮组合单独上报 attempt：HTTP 状态 / error 逐条可见，不被最后一轮掩盖');
+  check(
+      source110.indexOf('out.addAll(observed)') > 0 &&
+          source110.indexOf('out.addAll(observed)') <
+              source110.indexOf('out.addAll(customHeaders)') &&
+          proxy110.contains('byOrigin[primaryOrigin] =') &&
+          proxy110.contains('HeaderPolicy.merge(byOrigin[primaryOrigin], clean)') &&
+          proxy110.indexOf('byOrigin[entry.key] = Map<String, String>.of(entry.value)') <
+              proxy110.indexOf('HeaderPolicy.merge(byOrigin[primaryOrigin], clean)'),
+      '精确 URL 头优先于按 origin 聚合的最新头（MediaSource 与代理两处）');
+  check(
+      proxy110.contains('exact=\$exact') &&
+          proxy110.contains('aggregate=\$aggText') &&
+          proxy110.contains('merged=') &&
+          relay110.contains('中继尝试') &&
+          readme110.contains('v0.10.10') &&
+          readme110.contains('x-cdn-auth') &&
+          projectFile('docs/SPECS/v0.10.10-relay-attempts-and-exact-headers.md')
+              .existsSync() &&
+          read('docs/SPECS/README.md').contains('| 0.10.10 |'),
+      'README 版本历史、0.10.10 规格、SPECS 索引与精确 / 聚合 / 合并指纹日志就位');
+
+  stdout.writeln('=== 92. 0.10.11 文档开始嗅探：捕获 m3u8 自己的精确头 ===');
+  final earlyHooks111 = read('lib/services/webview_early_hooks.dart');
+  final tabs111 = read('lib/ui/browser_windows_page.dart');
+  final activity111 =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
+  final gradle111 = read('android/app/build.gradle.kts');
+  final sniffer111 = read('lib/services/sniffer_js.dart');
+  final session111 = read('lib/services/browser_session.dart');
+  final readme111 = read('README.md');
+  check(
+      earlyHooks111.contains("MethodChannel('com.nerelict/webview_hooks')") &&
+          earlyHooks111.contains("'installDocumentStart'") &&
+          earlyHooks111.contains('sniffer_js.dart') &&
+          tabs111.contains('WebViewEarlyHooks.install()') &&
+          tabs111.contains('addPostFrameCallback'),
+      'Dart：BrowserWindowView 首帧后调用 WebViewEarlyHooks，通过 com.nerelict/webview_hooks 注册嗅探脚本');
+  check(
+      activity111.contains('WebViewCompat.addDocumentStartJavaScript') &&
+          activity111.contains('WebViewFeature.DOCUMENT_START_SCRIPT') &&
+          activity111.contains('collectWebViews(') &&
+          activity111.contains('earlyHookedWebViews') &&
+          activity111.contains('WEBVIEW_HOOKS_CHANNEL') &&
+          gradle111.contains('androidx.webkit:webkit:1.15.0'),
+      '原生：decorView 递归找 WebView，document-start 注册嗅探脚本，WeakHashMap 去重；不支持时返回 supported=false');
+  check(
+      sniffer111.contains('function currentGen()') &&
+          !sniffer111.contains('var GEN = window.__ssGen') &&
+          sniffer111.contains('gen: currentGen()') &&
+          sniffer111.contains('w.__ssGen = currentGen()') &&
+          session111.contains('generation == 0 || generation == pageGeneration'),
+      '嗅探代次现读：早期 gen=0 记录与跨域 iframe 记录按当前页接收，Dart 注入后自动带新代次');
+  check(
+          readme111.contains('v0.10.11') &&
+          readme111.contains('addDocumentStartJavaScript') &&
+          readme111.contains('精确头') &&
+          projectFile('docs/SPECS/v0.10.11-document-start-sniffer.md').existsSync() &&
+          read('docs/SPECS/README.md').contains('| 0.10.11 |'),
+      'README 版本历史、0.10.11 规格与 SPECS 索引就位');
+
+  stdout.writeln('=== 93. 0.10.12 嗅探请求逐条诊断 ===');
+  final sniffLog112 = read('lib/services/sniff_request_log.dart');
+  final sniffer112 = read('lib/services/sniffer_js.dart');
+  final session112 = read('lib/services/browser_session.dart');
+  final player112 = read('lib/ui/player_page.dart');
+  final readme112 = read('README.md');
+  check(
+      sniffLog112.contains('String describeSniffRequestForLog(') &&
+          sniffLog112.contains('effHost=') &&
+          sniffLog112.contains('reqHost=') &&
+          sniffLog112.contains('pageHost=') &&
+          sniffLog112.contains('originHost=') &&
+          sniffLog112.contains(r'top=${top ? 1 : 0}') &&
+          sniffLog112.contains(r'early=${early ? 1 : 0}') &&
+          sniffLog112.contains('describeHeadersForLog(headers)'),
+      '嗅探请求摘要纯函数：from / kind / 目标与发起 host / page / frame origin / top / early / 重定向 / 头指纹');
+  check(
+      sniffer112.contains('var EARLY = false') &&
+          sniffer112.contains('var IS_TOP = false') &&
+          sniffer112.contains('var FRAME_ORIGIN') &&
+          sniffer112.contains("t: 'early'") &&
+          sniffer112.contains('top: IS_TOP') &&
+          sniffer112.contains('origin: FRAME_ORIGIN') &&
+          sniffer112.contains('early: EARLY') &&
+          session112.contains("type == 'early'") &&
+          session112.contains('early document-start script ran'),
+      '嗅探脚本回报 document-start 执行 frame；请求 payload 带 top / origin / early');
+  check(
+      session112.contains('_logRequestRecord(data);') &&
+          session112.contains('_sniffReqLogSeen') &&
+          session112.contains('_sniffReqLogSeen.length >= 80') &&
+          session112.contains("logD('Sniff', 'req \$line')") &&
+          player112.contains("'open host=") &&
+          player112.contains('origins=[\$originLines]'),
+      'BrowserSession 对清单 / 自定义头请求逐条写 Sniff req（去重、上限 80）；播放器开播记 exact / origin 表 / credentials 指纹');
+  check(
+      readme112.contains('v0.10.12') &&
+          readme112.contains('Sniff req') &&
+          readme112.contains('early document-start script ran') &&
+          projectFile('docs/SPECS/v0.10.12-sniff-request-diagnostics.md')
+              .existsSync() &&
+          read('docs/SPECS/README.md').contains('| 0.10.12 |'),
+      'README 版本历史、0.10.12 规格与 SPECS 索引就位');
+
+  stdout.writeln('=== 94. 0.10.13 候选选择：播放带精确鉴权头的清单变体 ===');
+  final media113 = read('lib/models/sniffed_media.dart');
+  final store113 = read('lib/services/sniff_store.dart');
+  final aggregator113 = read('lib/services/resource_aggregator.dart');
+  final page113 = read('lib/ui/browser_windows_page.dart');
+  final readme113 = read('README.md');
+  check(
+      media113.contains('class SniffPlaybackCandidate') &&
+          media113.contains('List<SniffPlaybackCandidate> playbackCandidates()') &&
+          media113.contains('SniffPlaybackCandidate pickPlaybackSource()') &&
+          media113.contains('void noteObservedUrl(') &&
+          media113.contains('bool headersHaveCustomAuth(') &&
+          media113.contains('debugCandidateSummary()'),
+      'SniffedMedia：逐 URL 来源 / 观测序，候选只配自己的精确头，自定义鉴权头优先、同级取最近');
+  check(
+      aggregator113.contains('item.noteObservedUrl(url, source)') &&
+          store113.contains('preferredPlaybackFor(') &&
+          store113.contains('preferredPlaybackForUrl(') &&
+          store113.contains('item.groupKey != reference.groupKey') &&
+          store113.contains('candidate.score > 0'),
+      '聚合记录来源；SniffStore 在同 groupKey 的 playlist 条目（含兄弟）里挑带精确头的候选');
+  check(
+      page113.contains('_pickPlaybackCandidate(') &&
+          page113.contains('store.preferredPlaybackFor(media)') &&
+          page113.contains('final candidate = picked?.candidate;') &&
+          page113.contains('final chosenUrl = candidate?.url ?? decision.url;') &&
+          page113.contains('headers: candidate.headers') &&
+          page113.contains('candidates=\${item.debugCandidateSummary()}'),
+      '面板播放 / 播放全部 / 自动接管 / 浮标均改用选中候选的 URL + 精确头，并输出 Sniff pick 日志');
+  check(
+      readme113.contains('v0.10.13') &&
+          readme113.contains('preferredPlaybackFor') &&
+          readme113.contains('exact=(无)') &&
+          projectFile('docs/SPECS/v0.10.13-playback-candidate-selection.md')
+              .existsSync() &&
+          read('docs/SPECS/README.md').contains('| 0.10.13 |'),
+      'README 版本历史、0.10.13 规格与 SPECS 索引就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

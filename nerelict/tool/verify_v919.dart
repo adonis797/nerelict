@@ -102,16 +102,22 @@ void main() {
     );
   }
 
-  stdout.writeln('=== 4. 源码层面：player_page 的 iwara 403 兜底接上了 ===');
+  stdout.writeln('=== 4. 源码层面：iwara 过期重取已迁入通用取址器 ===');
   final pp = read('lib/ui/player_page.dart');
-  check(pp.contains('_canRefreshIwara') && pp.contains('_refreshExpiredIwara'),
-      'player_page 有 iwara 过期重取');
-  check(pp.contains('isIwaraViewUrl') && pp.contains('iwaraVideoIdFromUrl'), '用 isIwaraViewUrl + iwaraVideoIdFromUrl 判定');
-  check(pp.contains('api.iwara.tv/video/'), '调 api.iwara.tv/video/<id>');
-  check(pp.contains('iwaraFileUrlFromVideoJson') && pp.contains('iwaraViewsFromSourcesJson') &&
-          pp.contains('pickIwaraViewFor'),
+  final refresher = read('lib/services/media_url_refresh.dart');
+  check(refresher.contains('class IwaraUrlResolver') &&
+          refresher.contains('canHandle(MediaSource source)'),
+      '通用取址器内置 iwara 配方（0.10.7 从播放页迁出）');
+  check(refresher.contains('_isIwaraViewUri') &&
+          refresher.contains('iwaraVideoIdFromUrl'),
+      '用 _isIwaraViewUri + iwaraVideoIdFromUrl 判定');
+  check(refresher.contains('api.iwara.tv/video/'), '调 api.iwara.tv/video/<id>');
+  check(refresher.contains('iwaraFileUrlFromVideoJson') &&
+          refresher.contains('iwaraViewsFromSourcesJson') &&
+          refresher.contains('pickIwaraViewFor'),
       '用 iwara 解析三件套');
-  check(pp.contains("logD('Player', 'iwara view refreshed, retry once')"), '日志到位');
+  check(pp.contains('MediaUrlRefresher.instance.refresh('),
+      'player_page 经 MediaUrlRefresher 走统一换址（不再写站点逻辑）');
 
   stdout.writeln('');
   if (failures.isEmpty) {
