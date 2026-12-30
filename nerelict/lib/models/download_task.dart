@@ -188,6 +188,16 @@ class DownloadTask {
   /// 会退化成匿名请求，直接 403。已经过 HeaderPolicy 白名单过滤。
   Map<String, String> requestHeaders = const <String, String>{};
 
+  /// 按目标 origin 观测到的请求头表（播放候选 `headersByOrigin`）。
+  /// 主清单同 origin 的请求用 `requestHeaders` 精确头优先，子清单 / 分片 /
+  /// 独立音轨落到其它 origin 时按目标 origin 取这里的观测头。
+  Map<String, Map<String, String>> headersByOrigin =
+      const <String, Map<String, String>>{};
+
+  /// 原请求凭据模式（按目标 origin）。下载器不受浏览器 CORS 限制，但保留
+  /// 这份身份以便与播放候选一致、供诊断 / 后续链路使用。
+  Map<String, String> credentialsByOrigin = const <String, String>{};
+
   /// 实际选中的码率（主播放列表时）
   String? variant;
 
@@ -301,6 +311,9 @@ class DownloadTask {
         'exported': exported,
         'referer': referer,
         if (requestHeaders.isNotEmpty) 'headers': requestHeaders,
+        if (headersByOrigin.isNotEmpty) 'headersByOrigin': headersByOrigin,
+        if (credentialsByOrigin.isNotEmpty)
+          'credentialsByOrigin': credentialsByOrigin,
         'variant': variant,
         'variantKey': variantKey,
         'subtitleNote': subtitleNote,
@@ -377,6 +390,41 @@ class DownloadTask {
       }
       // 磁盘上的内容可能是旧版本或被手工改过的，重新过一遍白名单
       task.requestHeaders = HeaderPolicy.sanitize(clean);
+    }
+    final savedByOrigin = raw['headersByOrigin'];
+    if (savedByOrigin is Map) {
+      final clean = <String, Map<String, String>>{};
+      for (final entry in savedByOrigin.entries) {
+        final origin = entry.key;
+        final value = entry.value;
+        if (origin is! String || value is! Map) continue;
+        final headers = <String, String>{};
+        for (final h in value.entries) {
+          if (h.key is String && h.value is String) {
+            headers[h.key as String] = h.value as String;
+          }
+        }
+        if (headers.isNotEmpty) clean[origin] = headers;
+      }
+      task.headersByOrigin = HeaderPolicy.sanitizeByOrigin(clean);
+    }
+    final savedCredentials = raw['credentialsByOrigin'];
+    if (savedCredentials is Map) {
+      final clean = <String, String>{};
+      for (final entry in savedCredentials.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is! String || value is! String) continue;
+        final origin = canonicalOriginKey(key);
+        if (origin.isEmpty) continue;
+        final mode = value.trim().toLowerCase();
+        if (mode == 'include' || mode == 'omit' || mode == 'same-origin') {
+          clean[origin] = mode;
+        }
+      }
+      if (clean.isNotEmpty) {
+        task.credentialsByOrigin = Map<String, String>.unmodifiable(clean);
+      }
     }
     task.variant = raw['variant'] is String ? raw['variant'] as String : null;
     task.variantKey =

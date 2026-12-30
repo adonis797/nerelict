@@ -14,6 +14,8 @@ import '../models/player_request.dart' show PlayerMode;
 import '../models/sniffed_media.dart';
 import '../services/click_sniff.dart';
 import '../services/download_notify.dart';
+import '../services/app_log.dart';
+import '../services/log_fingerprint.dart';
 import '../services/sniff_store.dart';
 import '../services/sniff_verdict.dart';
 
@@ -44,8 +46,33 @@ enum _SniffScope { regular, main, ads }
 /// 之前是自由拖动的 DraggableScrollableSheet，高度每次都不一样；
 /// 现在固定 82% 高度，头部的搜索与筛选常驻，列表只负责滚动。
 
-void downloadFromMedia(
-    BuildContext context, AppState state, SniffedMedia media) {
+/// 下载候选用与播放相同的选择器：优先带精确自定义鉴权头的同组清单候选。
+/// 日志只输出 URL 尾段 / 来源 / 头指纹，不写头值。
+({SniffedMedia item, SniffPlaybackCandidate candidate}) _pickDownloadCandidate(
+  SniffStore store,
+  SniffedMedia media,
+  String where,
+) {
+  final picked = store.preferredPlaybackFor(media);
+  final item = picked?.item ?? media;
+  final candidate = picked?.candidate ?? item.pickPlaybackSource();
+  logD(
+    'Download',
+    'pick[$where] host=${Uri.tryParse(candidate.url)?.host ?? ""} '
+        'tail=${candidate.tail} from=${candidate.source} '
+        'headers=${describeHeadersForLog(candidate.headers)} '
+        'origins=${item.headersByOriginFor(candidate.url).entries.map((e) => '${Uri.tryParse(e.key)?.host ?? e.key}:${describeHeadersForLog(e.value)}').join(' | ')} '
+        'candidates=${item.debugCandidateSummary()}'
+        '${identical(item, media) ? "" : " crossItem=1"}',
+  );
+  return (item: item, candidate: candidate);
+}
+
+void downloadFromMedia(BuildContext context, AppState state, SniffStore store,
+    SniffedMedia media) {
+  final pick = _pickDownloadCandidate(store, media, 'sheet');
+  final item = pick.item;
+  final candidate = pick.candidate;
   // 优先用网页标题命名，URL 尾段通常是一串编号
   final pageTitle = media.pageTitle.trim();
   final title = (pageTitle.isNotEmpty && !pageTitle.startsWith('http'))
@@ -57,11 +84,15 @@ void downloadFromMedia(
   unawaited(startDownloadWithChoice(
     context,
     state,
-    url: media.url,
+    url: candidate.url,
     title: title,
-    referer: media.pageUrl.isEmpty ? null : media.pageUrl,
+    referer: item.pageUrl.isNotEmpty
+        ? item.pageUrl
+        : (media.pageUrl.isEmpty ? null : media.pageUrl),
     segments: media.needsSegmentDownload ? media.segmentUrls : null,
-    headers: media.requestHeaders,
+    headers: candidate.headers,
+    headersByOrigin: item.headersByOriginFor(candidate.url),
+    credentialsByOrigin: item.credentialsByOriginFor(candidate.url),
     doneHint: media.needsSegmentDownload
         ? '已将 ${media.segmentCount} 个分片加入下载'
         : '已加入下载队列',
@@ -274,7 +305,8 @@ class SniffSheetState extends State<SniffSheet> {
       case SniffMediaAction.download:
         Navigator.of(this.context).pop();
         if (!widget.pageContext.mounted) return;
-        downloadFromMedia(widget.pageContext, widget.state, media);
+        downloadFromMedia(
+            widget.pageContext, widget.state, widget.store, media);
         break;
       case SniffMediaAction.copy:
         await _copyAddresses(<SniffedMedia>[media]);
@@ -331,16 +363,23 @@ class SniffSheetState extends State<SniffSheet> {
 
   void _downloadAll(List<SniffedMedia> items) {
     for (final m in items) {
+      final pick = _pickDownloadCandidate(widget.store, m, 'batch');
+      final item = pick.item;
+      final candidate = pick.candidate;
       final pageTitle = m.pageTitle.trim();
       final title = (pageTitle.isNotEmpty && !pageTitle.startsWith('http'))
           ? pageTitle
           : m.suggestedName;
       widget.state.startDownload(
-        url: m.url,
+        url: candidate.url,
         title: title,
-        referer: m.pageUrl.isEmpty ? null : m.pageUrl,
+        referer: item.pageUrl.isNotEmpty
+            ? item.pageUrl
+            : (m.pageUrl.isEmpty ? null : m.pageUrl),
         segments: m.needsSegmentDownload ? m.segmentUrls : null,
-        headers: m.requestHeaders,
+        headers: candidate.headers,
+        headersByOrigin: item.headersByOriginFor(candidate.url),
+        credentialsByOrigin: item.credentialsByOriginFor(candidate.url),
       );
     }
     Navigator.of(context).pop();
@@ -638,7 +677,7 @@ class SniffSheetState extends State<SniffSheet> {
               ),
               if (all.isNotEmpty) ...<Widget>[
                 IconButton(
-                      tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（同时重置点击捕获）',
+                  tooltip: _resniffing ? '正在重新嗅探' : '重新嗅探（同时重置点击捕获）',
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                   constraints:
@@ -1111,8 +1150,8 @@ class SniffSheetState extends State<SniffSheet> {
                       child: TextButton.icon(
                         onPressed: () {
                           Navigator.of(context).pop();
-                          downloadFromMedia(
-                              widget.pageContext, widget.state, m);
+                          downloadFromMedia(widget.pageContext, widget.state,
+                              widget.store, m);
                         },
                         icon: const Icon(Icons.download_outlined, size: 17),
                         label: const Text('下载'),

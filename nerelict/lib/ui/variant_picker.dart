@@ -19,6 +19,9 @@ Future<void> startDownloadWithChoice(
   String? referer,
   List<String>? segments,
   Map<String, String> headers = const <String, String>{},
+  Map<String, Map<String, String>> headersByOrigin =
+      const <String, Map<String, String>>{},
+  Map<String, String> credentialsByOrigin = const <String, String>{},
   String doneHint = '已加入下载队列',
 }) async {
   // 分片组已经把内容定死了，直链也没有码率可选，两者都不该弹选择
@@ -31,6 +34,8 @@ Future<void> startDownloadWithChoice(
       referer: referer,
       segments: segments,
       headers: headers,
+      headersByOrigin: headersByOrigin,
+      credentialsByOrigin: credentialsByOrigin,
     );
     state.showHint(
       preselected ? '已将 ${segments.length} 个分片加入下载' : doneHint,
@@ -38,8 +43,14 @@ Future<void> startDownloadWithChoice(
     return;
   }
 
-  final master =
-      await _probeWithLoading(context, state, url, referer, headers: headers);
+  final master = await _probeWithLoading(
+    context,
+    state,
+    url,
+    referer,
+    headers: headers,
+    headersByOrigin: headersByOrigin,
+  );
   if (!context.mounted) return;
 
   // 探测失败 / 只有一档：不打断流程，按原来的默认档位直接下
@@ -49,6 +60,8 @@ Future<void> startDownloadWithChoice(
       title: title,
       referer: referer,
       headers: headers,
+      headersByOrigin: headersByOrigin,
+      credentialsByOrigin: credentialsByOrigin,
     );
     state.showHint(doneHint);
     return;
@@ -64,6 +77,8 @@ Future<void> startDownloadWithChoice(
     variantKey: picked.key,
     variantLabel: picked.label,
     headers: headers,
+    headersByOrigin: headersByOrigin,
+    credentialsByOrigin: credentialsByOrigin,
   );
   state.showHint('已加入下载 · ${picked.label}');
 }
@@ -79,6 +94,8 @@ Future<HlsMasterPlaylist?> _probeWithLoading(
   String url,
   String? referer, {
   Map<String, String> headers = const <String, String>{},
+  Map<String, Map<String, String>> headersByOrigin =
+      const <String, Map<String, String>>{},
   Duration timeout = const Duration(seconds: 12),
   int minVisibleMs = 320,
 }) async {
@@ -128,7 +145,12 @@ Future<HlsMasterPlaylist?> _probeWithLoading(
   final started = DateTime.now();
   try {
     result = await state
-        .probeDownloadOptions(url, referer: referer, headers: headers)
+        .probeDownloadOptions(
+          url,
+          referer: referer,
+          headers: headers,
+          headersByOrigin: headersByOrigin,
+        )
         .timeout(timeout, onTimeout: () => null);
   } catch (_) {
     result = null;
@@ -216,8 +238,8 @@ class _VariantSheet extends StatelessWidget {
               shrinkWrap: true,
               padding: const EdgeInsets.symmetric(vertical: 6),
               itemCount: master.variants.length,
-              separatorBuilder: (_, __) =>
-                  Divider(height: 1, color: p.border, indent: 20, endIndent: 20),
+              separatorBuilder: (_, __) => Divider(
+                  height: 1, color: p.border, indent: 20, endIndent: 20),
               itemBuilder: (ctx, i) {
                 final v = master.variants[i];
                 final separateAudio = master.separateAudioFor(v);

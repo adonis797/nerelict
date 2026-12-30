@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.10.13+93'), 'pubspec 基础版本为 0.10.13 / code 93');
+  check(pubspec.contains('version: 0.11.0+94'), 'pubspec 基础版本为 0.11.0 / code 94');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.10.13'"), '设置页版本为 0.10.13');
+  check(settingsFile.contains("appVersion = '0.11.0'"), '设置页版本为 0.11.0');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.10.13', '当前展示版本为 0.10.13');
+  check(semver == '0.11.0', '当前展示版本为 0.11.0');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -685,7 +685,8 @@ void main() {
   check(downloaderText.contains('var chosen = master.pick(task.variantKey)'),
       '下载按用户选择的档位执行，不再硬取最高码率');
   check(
-      downloaderText.contains('task.variantNote = audio == null') &&
+      downloaderText.contains('task.variantNote =') &&
+          downloaderText.contains('audio == null') &&
           downloaderText.contains('会与画面合并成一个 MP4'),
       '音轨独立时留下可见说明，而不是静默降级或直接失败');
   check(downloaderText.contains('range: seg.hasRange'), '字节区间分片按 Range 请求');
@@ -1221,7 +1222,7 @@ void main() {
       hd38.contains('_fetchTextViaClient') &&
           hd38.contains('_fetchBytesViaClient'),
       '清单与分片都有“代理同款 HttpClient”兜底');
-  final altIdx = hd38.indexOf('_fetchTextViaClient(url, referer)');
+  final altIdx = hd38.indexOf('_fetchTextViaClient(url, referer, extra)');
   check(altIdx > 0, 'Dio 失败后才走兜底，不改变正常路径');
   check(activity37.contains('window.__nr'),
       'fetch 结果写到 window 上（evaluateJavascript 对 Promise 只回 {}）');
@@ -1239,7 +1240,7 @@ void main() {
   check(hd38.contains('nativeFetch') && hd38.contains('_fetchTextFallback'),
       '下载兜底优先走原生栈');
   final nativeIdx = hd38.indexOf('_tryNative(url, headers, null)');
-  final clientIdx = hd38.indexOf('_fetchTextViaClient(url, referer);');
+  final clientIdx = hd38.indexOf('_fetchTextViaClient(url, referer, extra);');
   check(nativeIdx > 0 && clientIdx > 0 && nativeIdx < clientIdx,
       '先原生、再 dart:io（顺序反了就还在用被拦的那条）');
   check(read('lib/state/app_state.dart').contains('NativeHttp.fetch'),
@@ -5137,6 +5138,55 @@ void main() {
               .existsSync() &&
           read('docs/SPECS/README.md').contains('| 0.10.13 |'),
       'README 版本历史、0.10.13 规格与 SPECS 索引就位');
+
+  stdout.writeln('=== 95. 0.11.0 批次 0：下载链路复用播放候选身份 ===');
+  final downloadTask115 = read('lib/models/download_task.dart');
+  final headerPolicy115 = read('lib/services/header_policy.dart');
+  final downloader115 = read('lib/services/hls_downloader.dart');
+  final sniffSheet115 = read('lib/ui/sniff_sheet.dart');
+  final picker115 = read('lib/ui/variant_picker.dart');
+  final app115 = read('lib/state/app_state.dart');
+  check(
+      downloadTask115.contains('Map<String, Map<String, String>> headersByOrigin =') &&
+          downloadTask115.contains('Map<String, String> credentialsByOrigin =') &&
+          downloadTask115.contains("'headersByOrigin': headersByOrigin") &&
+          downloadTask115.contains("'credentialsByOrigin': credentialsByOrigin") &&
+          downloadTask115.contains("raw['headersByOrigin']") &&
+          downloadTask115.contains("raw['credentialsByOrigin']"),
+      'DownloadTask 持久化 headersByOrigin / credentialsByOrigin（旧 JSON 缺字段默认空表）');
+  check(
+      headerPolicy115.contains('static Map<String, String> authHeadersFor(') &&
+          headerPolicy115.contains('headersByOrigin') &&
+          headerPolicy115.contains('canonicalOriginKey(primaryUrl)') &&
+          headerPolicy115.contains('cleanOrigins.isEmpty') &&
+          headerPolicy115.contains('sanitizeCredentialsByOrigin('),
+      'HeaderPolicy：同 origin 精确头优先，跨 origin 只用目标 origin 观测头，无 origin 表的旧任务保留原行为；凭据模式表归一');
+  check(
+      downloader115.contains('Map<String, String> _taskAuthHeaders(DownloadTask task, String url)') &&
+          downloader115.contains('HeaderPolicy.authHeadersFor(') &&
+          downloader115.contains('_taskAuthHeaders(task, task.url)') &&
+          downloader115.contains('_taskAuthHeaders(task, url)') &&
+          downloader115.contains('headersByOrigin: task.headersByOrigin') &&
+          downloader115.contains('headersByOrigin: headersByOrigin,') &&
+          downloader115.contains('_minimalHeaders(referer, extra)') &&
+          downloader115.contains('_fetchBytesViaClient(url, referer, range, extra)'),
+      'HlsDownloader：直链 / 清单 / 分片 / probeMaster 及原生与 dart:io 兜底都按目标 URL 解析精确头与 origin 表');
+  check(
+      sniffSheet115.contains('_pickDownloadCandidate(') &&
+          sniffSheet115.contains('store.preferredPlaybackFor(media)') &&
+          sniffSheet115.contains('headersByOrigin: item.headersByOriginFor(candidate.url)') &&
+          sniffSheet115.contains('credentialsByOrigin: item.credentialsByOriginFor(candidate.url)') &&
+          sniffSheet115.contains("_pickDownloadCandidate(widget.store, m, 'batch')") &&
+          picker115.contains('headersByOrigin: headersByOrigin') &&
+          picker115.contains('credentialsByOrigin: credentialsByOrigin') &&
+          app115.contains('..headersByOrigin = HeaderPolicy.sanitizeByOrigin') &&
+          app115.contains('..credentialsByOrigin ='),
+      '嗅探面板单个 / 批量 / 播放全部下载与清晰度探测统一传候选身份；AppState 入队持久化');
+  check(
+      projectFile('docs/SPECS/v0.11.0-motion-system.md').existsSync() &&
+          read('docs/SPECS/v0.11.0-motion-system.md').contains('主线 0：下载链路复用播放候选') &&
+          read('docs/SPECS/README.md').contains('| 0.11.0 |'),
+      '0.11.0 方向稿与 SPECS 索引就位（批次 0 已并入）');
 
   stdout.writeln();
   if (failures.isEmpty) {

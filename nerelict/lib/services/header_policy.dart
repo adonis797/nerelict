@@ -109,6 +109,53 @@ class HeaderPolicy {
     return sanitize(<String, String>{...base, ...incoming});
   }
 
+  /// 为下载 / 嗅探链路的一次目标请求解析页面鉴权头。
+  ///
+  /// - 目标与主地址同 origin：先放该 origin 的观测头，再用主地址自己那次
+  ///   请求的精确头覆盖（精确头优先）；
+  /// - 目标不同 origin：只用该目标 origin 观测到的头，绝不把主地址的精确
+  ///   头跨域带过去；
+  /// - 旧任务 / 手动调用没有 origin 表时保留原有行为：精确头对所有目标生效。
+  static Map<String, String> authHeadersFor({
+    required String targetUrl,
+    required String primaryUrl,
+    Map<String, String> exactHeaders = const <String, String>{},
+    Map<String, Map<String, String>> headersByOrigin =
+        const <String, Map<String, String>>{},
+  }) {
+    final targetOrigin = canonicalOriginKey(targetUrl);
+    if (targetOrigin.isEmpty) return const <String, String>{};
+    final cleanOrigins = sanitizeByOrigin(headersByOrigin);
+    if (cleanOrigins.isEmpty) return sanitize(exactHeaders);
+    final out = <String, String>{};
+    final observed = cleanOrigins[targetOrigin];
+    if (observed != null) out.addAll(observed);
+    if (targetOrigin == canonicalOriginKey(primaryUrl)) {
+      out.addAll(sanitize(exactHeaders));
+    }
+    return sanitize(out);
+  }
+
+  /// 归一“目标 origin → 原请求凭据模式”表，只保留合法的三种模式。
+  static Map<String, String> sanitizeCredentialsByOrigin(
+    Map<String, String>? raw,
+  ) {
+    if (raw == null || raw.isEmpty) return const <String, String>{};
+    final out = <String, String>{};
+    for (final entry in raw.entries) {
+      final origin = canonicalOriginKey(entry.key);
+      final mode = entry.value.trim().toLowerCase();
+      if (origin.isEmpty) continue;
+      if (mode != 'include' && mode != 'omit' && mode != 'same-origin') {
+        continue;
+      }
+      out[origin] = mode;
+    }
+    return out.isEmpty
+        ? const <String, String>{}
+        : Map<String, String>.unmodifiable(out);
+  }
+
   /// 归一一批“按目标 origin 记录的头”：键归一为规范 origin，值仍走白名单。
   static Map<String, Map<String, String>> sanitizeByOrigin(
     Map<String, Map<String, String>>? raw,

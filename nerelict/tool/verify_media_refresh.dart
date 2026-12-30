@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:nerelict/models/media_format_hint.dart';
+import 'package:nerelict/models/download_task.dart';
 import 'package:nerelict/models/sniffed_media.dart' as sniffed;
 import 'package:nerelict/services/header_policy.dart';
 import 'package:nerelict/services/log_fingerprint.dart';
@@ -904,6 +905,151 @@ Future<void> main() async {
             session.contains('_sniffReqLogSeen.length >= 80') &&
             player.contains('origins=[\$originLines]'),
         '早期脚本回报执行 frame；请求记录按媒体 / 自定义头去重写 Sniff 日志（上限 80）；播放器开播记精确头 / origin 表指纹');
+  }
+
+  stdout.writeln('=== 10. 下载链路取流身份（0.11.0 批次 0） ===');
+  {
+    const primary = 'https://cdn.example.net/v/index.m3u8?token=1';
+    const segUrl = 'https://seg.example.net/a.ts';
+    final headersByOrigin = <String, Map<String, String>>{
+      'https://cdn.example.net': <String, String>{
+        'Origin': 'https://www.example.com',
+        'X-Cdn-App': 'web',
+        'X-Cdn-Auth': 'sig-primary-origin',
+      },
+      'https://seg.example.net': <String, String>{
+        'Origin': 'https://www.example.com',
+        'X-Cdn-Auth': 'sig-seg',
+      },
+    };
+    final exact = <String, String>{
+      'Origin': 'https://www.example.com',
+      'X-Cdn-App': 'web',
+      'X-Cdn-Auth': 'sig-exact',
+    };
+    final primaryHeaders = HeaderPolicy.authHeadersFor(
+      targetUrl: primary,
+      primaryUrl: primary,
+      exactHeaders: exact,
+      headersByOrigin: headersByOrigin,
+    );
+    check(
+        primaryHeaders['X-Cdn-Auth'] == 'sig-exact' &&
+            primaryHeaders['X-Cdn-App'] == 'web',
+        '同 origin：目标请求用主地址精确头覆盖 origin 观测头');
+    final segHeaders = HeaderPolicy.authHeadersFor(
+      targetUrl: segUrl,
+      primaryUrl: primary,
+      exactHeaders: exact,
+      headersByOrigin: headersByOrigin,
+    );
+    check(
+        segHeaders['X-Cdn-Auth'] == 'sig-seg' &&
+            !segHeaders.containsKey('X-Cdn-App') &&
+            segHeaders['Origin'] == 'https://www.example.com',
+        '跨 origin 分片只用该 origin 自己的观测头，主地址精确头不跨域泄露');
+    final otherHeaders = HeaderPolicy.authHeadersFor(
+      targetUrl: 'https://other.example.net/a.ts',
+      primaryUrl: primary,
+      exactHeaders: exact,
+      headersByOrigin: headersByOrigin,
+    );
+    check(otherHeaders.isEmpty, '未观测 origin 不发送页面鉴权头');
+    final legacyHeaders = HeaderPolicy.authHeadersFor(
+      targetUrl: segUrl,
+      primaryUrl: primary,
+      exactHeaders: exact,
+      headersByOrigin: const <String, Map<String, String>>{},
+    );
+    check(
+        legacyHeaders['X-Cdn-Auth'] == 'sig-exact' &&
+            legacyHeaders['X-Cdn-App'] == 'web',
+        '旧任务 / 手动调用无 origin 表时保留原行为：精确头照旧对所有目标生效');
+
+    final creds = HeaderPolicy.sanitizeCredentialsByOrigin(<String, String>{
+      'https://cdn.example.net': 'same-origin',
+      'https://seg.example.net:443': 'INCLUDE',
+      'https://bad.example': 'bad-mode',
+      'not-a-url': 'include',
+    });
+    check(
+        creds.length == 2 &&
+            creds['https://cdn.example.net:443'] == 'same-origin' &&
+            creds['https://seg.example.net:443'] == 'include',
+        '凭据模式表归一 origin / 小写并丢弃非法模式');
+
+    final task = DownloadTask(id: 't1', url: primary, title: 'demo')
+      ..requestHeaders = HeaderPolicy.sanitize(exact)
+      ..headersByOrigin = HeaderPolicy.sanitizeByOrigin(headersByOrigin)
+      ..credentialsByOrigin = creds;
+    final raw = jsonDecode(jsonEncode(task.toJson())) as Map<String, dynamic>;
+    final restored = DownloadTask.fromJson(raw);
+    final cdnOrigin = canonicalOriginKey('https://cdn.example.net');
+    final segOrigin = canonicalOriginKey('https://seg.example.net');
+    check(
+        restored != null &&
+            restored.requestHeaders['X-Cdn-Auth'] == 'sig-exact' &&
+            restored.headersByOrigin[cdnOrigin]?['X-Cdn-Auth'] ==
+                'sig-primary-origin' &&
+            restored.headersByOrigin[segOrigin]?['X-Cdn-Auth'] == 'sig-seg' &&
+            restored.credentialsByOrigin[cdnOrigin] == 'same-origin',
+        'DownloadTask 持久化精确头 / origin 头表 / 凭据模式，恢复后身份不丢');
+    final legacy = DownloadTask.fromJson(<String, dynamic>{
+      'id': 'old',
+      'url': primary,
+      'title': 'old',
+      'status': 'paused',
+    });
+    check(
+        legacy != null &&
+            legacy.requestHeaders.isEmpty &&
+            legacy.headersByOrigin.isEmpty &&
+            legacy.credentialsByOrigin.isEmpty,
+        '旧任务 JSON 无新字段时向前兼容（默认空表）');
+
+    final sheet = read('lib/ui/sniff_sheet.dart');
+    final picker = read('lib/ui/variant_picker.dart');
+    final downloader = read('lib/services/hls_downloader.dart');
+    final app = read('lib/state/app_state.dart');
+    final taskFile = read('lib/models/download_task.dart');
+    check(
+        sheet.contains('_pickDownloadCandidate(') &&
+            sheet.contains('store.preferredPlaybackFor(media)') &&
+            sheet.contains(
+                'headersByOrigin: item.headersByOriginFor(candidate.url)') &&
+            sheet.contains(
+                'credentialsByOrigin: item.credentialsByOriginFor(candidate.url)') &&
+            sheet
+                .contains('_pickDownloadCandidate(widget.store, m, \'batch\')'),
+        '嗅探面板单个 / 批量下载都选中带精确头的候选并带 origin 头表 / 凭据模式');
+    check(
+        picker.contains('headersByOrigin: headersByOrigin') &&
+            picker.contains('credentialsByOrigin: credentialsByOrigin') &&
+            picker.contains('headersByOrigin: headersByOrigin,') &&
+            app.contains('..headersByOrigin = HeaderPolicy.sanitizeByOrigin') &&
+            app.contains('..credentialsByOrigin =') &&
+            app.contains('headersByOrigin: headersByOrigin,') &&
+            taskFile.contains("'headersByOrigin': headersByOrigin") &&
+            taskFile.contains("'credentialsByOrigin': credentialsByOrigin"),
+        '任务入队 / 清晰度探测 / 持久化均传递候选身份');
+    check(
+        downloader
+                .contains('_taskAuthHeaders(DownloadTask task, String url)') &&
+            downloader.contains('HeaderPolicy.authHeadersFor(') &&
+            downloader.contains('_taskAuthHeaders(task, task.url)') &&
+            downloader.contains('_taskAuthHeaders(task, url)') &&
+            RegExp(r'_taskAuthHeaders\(task, url\)')
+                    .allMatches(downloader)
+                    .length >=
+                4 &&
+            downloader.contains('headersByOrigin: task.headersByOrigin') &&
+            downloader.contains('headersByOrigin: headersByOrigin,') &&
+            downloader.contains('exactHeaders: headers,') &&
+            downloader.contains('_minimalHeaders(referer, extra)') &&
+            downloader.contains('_fetchTextViaClient(url, referer, extra)') &&
+            downloader
+                .contains('_fetchBytesViaClient(url, referer, range, extra)'),
+        'HlsDownloader 直链 / 清单 / 分片 / probeMaster / 原生与 dart:io 兜底都按目标 URL 带精确头 + origin 表');
   }
 
   stdout.writeln('');

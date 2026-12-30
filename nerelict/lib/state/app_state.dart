@@ -1131,6 +1131,9 @@ class AppState extends ChangeNotifier {
     String? variantKey,
     String? variantLabel,
     Map<String, String> headers = const <String, String>{},
+    Map<String, Map<String, String>> headersByOrigin =
+        const <String, Map<String, String>>{},
+    Map<String, String> credentialsByOrigin = const <String, String>{},
   }) {
     final task = DownloadTask(
       id: DownloadTask.newId(),
@@ -1141,7 +1144,10 @@ class AppState extends ChangeNotifier {
       ..segments = segments
       ..variantKey = variantKey
       ..variant = variantLabel
-      ..requestHeaders = HeaderPolicy.sanitize(headers);
+      ..requestHeaders = HeaderPolicy.sanitize(headers)
+      ..headersByOrigin = HeaderPolicy.sanitizeByOrigin(headersByOrigin)
+      ..credentialsByOrigin =
+          HeaderPolicy.sanitizeCredentialsByOrigin(credentialsByOrigin);
 
     _tasks.insert(0, task);
     logD('Download', 'enqueue ${task.id} ${task.url}');
@@ -1150,6 +1156,13 @@ class AppState extends ChangeNotifier {
     unawaited(DownloadNotify.instance.ensurePermission());
     if (task.requestHeaders.isNotEmpty) {
       logD('Download', 'pass ${task.requestHeaders.length} auth headers');
+    }
+    if (task.headersByOrigin.isNotEmpty) {
+      logD(
+        'Download',
+        'pass ${task.headersByOrigin.length} origin header sets '
+            '(primaryOrigin=${canonicalOriginKey(task.url)})',
+      );
     }
     notifyListeners();
     _persistNow();
@@ -1166,8 +1179,15 @@ class AppState extends ChangeNotifier {
     String url, {
     String? referer,
     Map<String, String> headers = const <String, String>{},
+    Map<String, Map<String, String>> headersByOrigin =
+        const <String, Map<String, String>>{},
   }) =>
-      _downloader.probeMaster(url, referer: referer, headers: headers);
+      _downloader.probeMaster(
+        url,
+        referer: referer,
+        headers: headers,
+        headersByOrigin: headersByOrigin,
+      );
 
   Future<void> _runTask(DownloadTask task, {bool resume = false}) async {
     try {
@@ -1279,6 +1299,7 @@ class AppState extends ChangeNotifier {
         title: task.title,
         referer: task.referer,
         headers: task.requestHeaders,
+        originHeaders: task.headersByOrigin,
         formatHint: looksProgressive ? MediaFormatHint.progressive : null,
       );
       if (!MediaUrlRefresher.instance.canRefresh(source)) return false;
@@ -1290,6 +1311,9 @@ class AppState extends ChangeNotifier {
       task.url = fresh.url;
       if (fresh.customHeaders.isNotEmpty) {
         task.requestHeaders = fresh.customHeaders;
+      }
+      if (fresh.headersByOrigin.isNotEmpty) {
+        task.headersByOrigin = fresh.headersByOrigin;
       }
       logD('Download', 'source refreshed (${reason.name}) task=${task.id}');
       _persistNow();

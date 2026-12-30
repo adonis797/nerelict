@@ -10,6 +10,7 @@ import 'package:pointycastle/export.dart';
 import '../models/download_task.dart';
 import 'browser_headers.dart';
 import 'download_diagnosis.dart';
+import 'header_policy.dart';
 import 'hls_parser.dart';
 import 'page_cookie_probe.dart';
 import 'web_probe_result.dart';
@@ -32,7 +33,7 @@ class HlsDownloader {
     this.invalidateCookie,
     this.captureProbe,
     this.nativeFetch,
-  })  : dio = dio ??
+  }) : dio = dio ??
             Dio(BaseOptions(
               connectTimeout: const Duration(seconds: 20),
               receiveTimeout: const Duration(seconds: 60),
@@ -227,7 +228,8 @@ class HlsDownloader {
   Future<int> _directoryBytes(Directory dir) async {
     var total = 0;
     try {
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      await for (final entity
+          in dir.list(recursive: true, followLinks: false)) {
         if (entity is! File) continue;
         try {
           total += await entity.length();
@@ -323,9 +325,8 @@ class HlsDownloader {
         final audio = master.preferredAudioFor(chosen);
         task.variant = chosen.label;
         task.variantKey = chosen.key;
-        task.variantNote = audio == null
-            ? null
-            : '音轨独立（${audio.label}），会与画面合并成一个 MP4';
+        task.variantNote =
+            audio == null ? null : '音轨独立（${audio.label}），会与画面合并成一个 MP4';
         task.audioName = audio?.label;
         final subs = master.subtitlesFor(chosen);
         task.subtitleNote = subs.isEmpty
@@ -390,18 +391,16 @@ class HlsDownloader {
       }
     } on CanceledException {
       if (task.detached) return;
-      task.status = task.pauseRequested
-          ? TaskStatus.paused
-          : TaskStatus.canceled;
+      task.status =
+          task.pauseRequested ? TaskStatus.paused : TaskStatus.canceled;
       tick();
     } catch (e) {
       if (task.detached) return;
       // 掐断在途请求时底层可能抛 DioException / SocketException，
       // 只要已经标记暂停或取消，就统一收敛到对应状态，不显示为失败。
       if (canceled()) {
-        task.status = task.pauseRequested
-            ? TaskStatus.paused
-            : TaskStatus.canceled;
+        task.status =
+            task.pauseRequested ? TaskStatus.paused : TaskStatus.canceled;
         tick();
         return;
       }
@@ -456,8 +455,11 @@ class HlsDownloader {
 
       Future<Response<ResponseBody>> start() async {
         // 每次重试都重算头：代取到通行证后要立刻生效
-        final directHeaders =
-            await _headersFor(task.url, task.referer, task.requestHeaders);
+        final directHeaders = await _headersFor(
+          task.url,
+          task.referer,
+          _taskAuthHeaders(task, task.url),
+        );
         if (offset > 0) directHeaders['Range'] = 'bytes=$offset-';
         // 源文件在暂停期间被替换时，服务端会忽略 Range 返回 200；
         // 现有逻辑随即从头重写，避免把新旧两个版本拼在一起。
@@ -506,8 +508,7 @@ class HlsDownloader {
           await meta.delete();
         }
       } catch (_) {}
-      final len = int.tryParse(
-          response.headers.value('content-length') ?? '');
+      final len = int.tryParse(response.headers.value('content-length') ?? '');
       final total = len == null ? null : offset + len;
 
       final sink = part.openWrite(
@@ -679,8 +680,7 @@ class HlsDownloader {
       task.doneSegments = progressOffset + done;
       // 音轨段的字节要累加，不能把视频段已经下到的量冲掉
       task.bytes = (isAudio ? task.bytes : 0) + written;
-      task.progress =
-          totalAll == 0 ? 0 : (progressOffset + done) / totalAll;
+      task.progress = totalAll == 0 ? 0 : (progressOffset + done) / totalAll;
       tick();
 
       // fMP4 的初始化分片：播放列表里可能有多段 #EXT-X-MAP（换编码 / 插播），
@@ -757,7 +757,8 @@ class HlsDownloader {
 
           done++;
           task.doneSegments = progressOffset + done;
-          task.progress = totalAll == 0 ? 0 : (progressOffset + done) / totalAll;
+          task.progress =
+              totalAll == 0 ? 0 : (progressOffset + done) / totalAll;
           task.bytes += data.length;
           tick();
         }
@@ -835,7 +836,8 @@ class HlsDownloader {
   /// URI 完全相同，不带区间会让所有段共用一个文件名，后写的段覆盖前面的。
   String _partName(HlsSegment seg) {
     final key = seg.key;
-    final range = seg.hasRange ? '${seg.rangeOffset ?? 0}+${seg.rangeLength}' : '';
+    final range =
+        seg.hasRange ? '${seg.rangeOffset ?? 0}+${seg.rangeLength}' : '';
     final identity = key == null
         ? '${seg.uri}|$range'
         : '${seg.uri}|$range|${key.method}|${key.uri ?? ''}|'
@@ -847,7 +849,8 @@ class HlsDownloader {
 
   /// 分片对应的 init 文件名：同一 URI 的不同字节区间是两份 init
   String _initFileName(HlsSegment seg) => seg.hasMapRange
-      ? _hashName('init', '${seg.mapUri}#${seg.mapRangeOffset}+${seg.mapRangeLength}', 'mp4')
+      ? _hashName('init',
+          '${seg.mapUri}#${seg.mapRangeOffset}+${seg.mapRangeLength}', 'mp4')
       : _initName(seg.mapUri!);
 
   String _hashName(String prefix, String identity, String ext) {
@@ -946,6 +949,16 @@ class HlsDownloader {
     return headers;
   }
 
+  /// 一次下载请求应带的页面鉴权头：目标与主地址同 origin 时主地址精确头
+  /// 优先（其次该 origin 的观测头）；不同 origin 只用该 origin 的观测头。
+  Map<String, String> _taskAuthHeaders(DownloadTask task, String url) =>
+      HeaderPolicy.authHeadersFor(
+        targetUrl: url,
+        primaryUrl: task.url,
+        exactHeaders: task.requestHeaders,
+        headersByOrigin: task.headersByOrigin,
+      );
+
   /// 头名字列表（小写、排序、不含值）：给错误提示用，不泄露内容。
   String _headerNamesOf(Map<String, dynamic> headers) {
     final names = headers.keys.map((e) => e.toLowerCase()).toList()..sort();
@@ -985,61 +998,73 @@ class HlsDownloader {
   ) async {
     _lastRequestUrl = url;
     try {
-    final res = await _withRetry<Response<String>>(
-      () async {
-        // 每轮重试都重新算头：代取到通行证后，重试必须带上新的 Cookie，
-        // 否则三次重试发的还是第一次那份头，代取等于白做
-        final headers = await _headersFor(url, referer, task.requestHeaders);
-        return _guarded<Response<String>>(
-          requestTimeout,
-          (token) => dio.get<String>(
+      final res = await _withRetry<Response<String>>(
+        () async {
+          // 每轮重试都重新算头：代取到通行证后，重试必须带上新的 Cookie，
+          // 否则三次重试发的还是第一次那份头，代取等于白做
+          final headers = await _headersFor(
             url,
-            cancelToken: token,
-            options: Options(
-              responseType: ResponseType.plain,
-              headers: headers,
+            referer,
+            _taskAuthHeaders(task, url),
+          );
+          return _guarded<Response<String>>(
+            requestTimeout,
+            (token) => dio.get<String>(
+              url,
+              cancelToken: token,
+              options: Options(
+                responseType: ResponseType.plain,
+                headers: headers,
+              ),
             ),
-          ),
-          taskId: task.id,
-        );
-      },
-      shouldStop: canceled,
-      onFail: (e) => _onRequestRejected(e, url),
-    );
-    final body = res.data ?? '';
-    if (!body.trimLeft().startsWith('#EXTM3U')) {
-      throw Exception('返回内容不是有效的 m3u8');
-    }
-    // Dio 的 realUri 只是最后一跳的原始 Location，多跳相对地址必须逐跳解析。
-    final uri = _resolveRedirectChain(
-      Uri.parse(url),
-      res.redirects.map((hop) => hop.location),
-    );
-    return (body: body, uri: uri);
+            taskId: task.id,
+          );
+        },
+        shouldStop: canceled,
+        onFail: (e) => _onRequestRejected(e, url),
+      );
+      final body = res.data ?? '';
+      if (!body.trimLeft().startsWith('#EXTM3U')) {
+        throw Exception('返回内容不是有效的 m3u8');
+      }
+      // Dio 的 realUri 只是最后一跳的原始 Location，多跳相对地址必须逐跳解析。
+      final uri = _resolveRedirectChain(
+        Uri.parse(url),
+        res.redirects.map((hop) => hop.location),
+      );
+      return (body: body, uri: uri);
     } catch (_) {
       // Dio 走不通时，换**播放代理同款**的 dart:io `HttpClient` 再取一次。
       //
       // 依据：同一个地址、同样只剩 UA + Referer 的头，播放代理（`StreamingProxy`
       // 用的就是 HttpClient）能取到，Dio 却一直 403。差异只可能在客户端本身
       // （连接复用、头处理）。这里直接复用“已经跑通”的那套实现，不再调整头。
-      final alt = await _fetchTextFallback(url, referer);
+      final alt = await _fetchTextFallback(
+        url,
+        referer,
+        _taskAuthHeaders(task, url),
+      );
       if (alt != null) return alt;
       rethrow;
     }
   }
 
   /// 最小请求头：只有 UA 与 Referer，与播放器直连时发的一致。
-  Map<String, String> _minimalHeaders(String? referer) => <String, String>{
+  Map<String, String> _minimalHeaders(
+    String? referer, [
+    Map<String, String>? extra,
+  ]) =>
+      <String, String>{
         'User-Agent': UserAgent.current,
         if (referer != null && referer.isNotEmpty) 'Referer': referer,
+        if (extra != null) ...extra,
       };
 
   /// 兜底取文本：先走 Android 原生栈，再退回 dart:io。
   Future<({String body, Uri uri})?> _fetchTextFallback(
-    String url,
-    String? referer,
-  ) async {
-    final headers = _minimalHeaders(referer);
+      String url, String? referer,
+      [Map<String, String>? extra]) async {
+    final headers = _minimalHeaders(referer, extra);
     final native = await _tryNative(url, headers, null);
     if (native != null) {
       if (native.status < 200 || native.status >= 300) return null;
@@ -1047,7 +1072,7 @@ class HlsDownloader {
       if (!body.trimLeft().startsWith('#EXTM3U')) return null;
       return (body: body, uri: Uri.parse(native.url));
     }
-    return _fetchTextViaClient(url, referer);
+    return _fetchTextViaClient(url, referer, extra);
   }
 
   Future<({int status, Uint8List bytes, String url})?> _tryNative(
@@ -1069,9 +1094,8 @@ class HlsDownloader {
   /// 刻意只设 `User-Agent` / `Referer`：跟代理的 `_applyHeaders` 保持一致，
   /// 不加 Cookie、不加浏览器特征头、不加任何 Dio 的默认头。
   Future<({String body, Uri uri})?> _fetchTextViaClient(
-    String url,
-    String? referer,
-  ) async {
+      String url, String? referer,
+      [Map<String, String>? extra]) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
     try {
@@ -1079,6 +1103,11 @@ class HlsDownloader {
       req.headers.set('User-Agent', UserAgent.current);
       if (referer != null && referer.isNotEmpty) {
         req.headers.set('Referer', referer);
+      }
+      if (extra != null) {
+        extra.forEach((name, value) {
+          req.headers.set(name, value);
+        });
       }
       final res = await req.close().timeout(const Duration(seconds: 30));
       if (res.statusCode < 200 || res.statusCode >= 300) return null;
@@ -1110,45 +1139,54 @@ class HlsDownloader {
   }) async {
     _lastRequestUrl = url;
     try {
-    final res = await _withRetry(
-      () async {
-        final headers = await _headersFor(url, referer, task.requestHeaders);
-        if (range != null) {
-          headers['Range'] =
-              'bytes=${range.offset}-${range.offset + range.length - 1}';
-        }
-        return _guarded(
-          requestTimeout,
-          (token) => dio.get<List<int>>(
+      final res = await _withRetry(
+        () async {
+          final headers = await _headersFor(
             url,
-            cancelToken: token,
-            options: Options(
-              responseType: ResponseType.bytes,
-              headers: headers,
+            referer,
+            _taskAuthHeaders(task, url),
+          );
+          if (range != null) {
+            headers['Range'] =
+                'bytes=${range.offset}-${range.offset + range.length - 1}';
+          }
+          return _guarded(
+            requestTimeout,
+            (token) => dio.get<List<int>>(
+              url,
+              cancelToken: token,
+              options: Options(
+                responseType: ResponseType.bytes,
+                headers: headers,
+              ),
             ),
-          ),
-          taskId: task.id,
-        );
-      },
-      shouldStop: canceled,
-      onFail: (e) => _onRequestRejected(e, url),
-    );
-    final data = res.data;
-    if (data == null || data.isEmpty) {
-      throw Exception('空响应：${Uri.parse(url).pathSegments.lastOrNull ?? url}');
-    }
-    final bytes = data is Uint8List ? data : Uint8List.fromList(data);
-    // 服务端忽略 Range 返回整个文件时，取错区间会静默产出坏分片，
-    // 这里直接报错而不是把整段当成本段写下去。
-    if (range != null && bytes.length != range.length) {
-      final status = res.statusCode;
-      throw Exception(
-          '字节区间不符（期望 ${range.length}，收到 ${bytes.length}，状态 $status）');
-    }
-    return bytes;
+            taskId: task.id,
+          );
+        },
+        shouldStop: canceled,
+        onFail: (e) => _onRequestRejected(e, url),
+      );
+      final data = res.data;
+      if (data == null || data.isEmpty) {
+        throw Exception('空响应：${Uri.parse(url).pathSegments.lastOrNull ?? url}');
+      }
+      final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+      // 服务端忽略 Range 返回整个文件时，取错区间会静默产出坏分片，
+      // 这里直接报错而不是把整段当成本段写下去。
+      if (range != null && bytes.length != range.length) {
+        final status = res.statusCode;
+        throw Exception(
+            '字节区间不符（期望 ${range.length}，收到 ${bytes.length}，状态 $status）');
+      }
+      return bytes;
     } catch (_) {
       // 分片同理：清单能过、分片却 403 时也走代理同款客户端
-      final alt = await _fetchBytesFallback(url, referer, range);
+      final alt = await _fetchBytesFallback(
+        url,
+        referer,
+        range,
+        _taskAuthHeaders(task, url),
+      );
       if (alt != null) return alt;
       rethrow;
     }
@@ -1156,11 +1194,9 @@ class HlsDownloader {
 
   /// 兜底取字节：先走 Android 原生栈，再退回 dart:io。
   Future<Uint8List?> _fetchBytesFallback(
-    String url,
-    String? referer,
-    ({int offset, int length})? range,
-  ) async {
-    final headers = _minimalHeaders(referer);
+      String url, String? referer, ({int offset, int length})? range,
+      [Map<String, String>? extra]) async {
+    final headers = _minimalHeaders(referer, extra);
     final rangeHeader = range == null
         ? null
         : 'bytes=${range.offset}-${range.offset + range.length - 1}';
@@ -1171,15 +1207,13 @@ class HlsDownloader {
       if (range != null && native.bytes.length != range.length) return null;
       return native.bytes;
     }
-    return _fetchBytesViaClient(url, referer, range);
+    return _fetchBytesViaClient(url, referer, range, extra);
   }
 
   /// 用播放代理同款客户端取字节（含 Range）。
   Future<Uint8List?> _fetchBytesViaClient(
-    String url,
-    String? referer,
-    ({int offset, int length})? range,
-  ) async {
+      String url, String? referer, ({int offset, int length})? range,
+      [Map<String, String>? extra]) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 20);
     try {
@@ -1187,6 +1221,11 @@ class HlsDownloader {
       req.headers.set('User-Agent', UserAgent.current);
       if (referer != null && referer.isNotEmpty) {
         req.headers.set('Referer', referer);
+      }
+      if (extra != null) {
+        extra.forEach((name, value) {
+          req.headers.set(name, value);
+        });
       }
       if (range != null) {
         req.headers.set(HttpHeaders.rangeHeader,
@@ -1216,9 +1255,17 @@ class HlsDownloader {
     String url, {
     String? referer,
     Map<String, String> headers = const <String, String>{},
+    Map<String, Map<String, String>> headersByOrigin =
+        const <String, Map<String, String>>{},
   }) async {
     try {
-      final requestHeaders = await _headersFor(url, referer, headers);
+      final authHeaders = HeaderPolicy.authHeadersFor(
+        targetUrl: url,
+        primaryUrl: url,
+        exactHeaders: headers,
+        headersByOrigin: headersByOrigin,
+      );
+      final requestHeaders = await _headersFor(url, referer, authHeaders);
       final res = await dio
           .get<String>(
             url,
@@ -1331,7 +1378,8 @@ class HlsDownloader {
       return;
     }
     // 已经是精简头还被拒：这才轮到“缺凭证”的假设，去 WebView 代取一次
-    final missingClearance = _lastCookiePresent && (_lastClearanceSent == false);
+    final missingClearance =
+        _lastCookiePresent && (_lastClearanceSent == false);
     final noCookieAtAll = !_lastCookiePresent;
     if ((missingClearance || noCookieAtAll) && captureProbe != null) {
       if (!_clearanceOverrides.containsKey(host)) _captureTarget = url;
@@ -1343,8 +1391,7 @@ class HlsDownloader {
     // 不再依赖当前工作目录或项目位置，注入方式保持原有接口不变。
     final injected = await resolveOutputDir?.call();
     final dir = injected ??
-        await defaultOutputDirectory(
-            configured: readEnvPath(kDownloadDirEnv));
+        await defaultOutputDirectory(configured: readEnvPath(kDownloadDirEnv));
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -1467,10 +1514,10 @@ class HlsDownloader {
               // master 播放列表常是站点的入口页，规则比实际 media 播放列表更严。
               // 但换源只能绕过“入口页更严”这一层，Cookie 缺失这条仍在——
               // 所以措辞不能写成“换那条就能过”。
-              final isMaster = _lastRequestUrl.toLowerCase().contains('playlist');
-              final alt = isMaster
-                  ? '换 video.m3u8 只能绕过入口页更严的规则，Cookie 这条仍然存在；'
-                  : '';
+              final isMaster =
+                  _lastRequestUrl.toLowerCase().contains('playlist');
+              final alt =
+                  isMaster ? '换 video.m3u8 只能绕过入口页更严的规则，Cookie 这条仍然存在；' : '';
               return '被站点的 Cloudflare 人机验证拦下$at（${diag.cookieLabel}）。'
                   '$alt${diag.hint}';
             }
