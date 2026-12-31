@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/reduce_motion.dart';
 import '../models/theme_mode.dart';
 import '../services/file_browser.dart';
 import '../services/streaming_proxy.dart';
@@ -42,6 +43,9 @@ extension SearchEngineX on SearchEngine {
 class SettingsState extends ChangeNotifier {
   static const _kLightTheme = 'light_theme'; // 旧版本布尔开关，仅用于迁移
   static const _kThemeMode = 'theme_mode';
+
+  /// 0.11.1：减少动效三态（跟随系统 / 始终减少 / 关闭）
+  static const _kReduceMotion = 'reduce_motion';
   static const _kAutoTakeover = 'auto_takeover';
   static const _kClickCapture = 'click_capture';
   static const _kMp4Conversion = 'mp4_conversion';
@@ -79,6 +83,7 @@ class SettingsState extends ChangeNotifier {
   static const kDownloadDirName = 'download_dir_name';
 
   AppThemeMode _themeMode = AppThemeMode.dark;
+  ReduceMotionMode _reduceMotion = ReduceMotionMode.system;
   bool _autoTakeover = true;
 
   /// 点击捕获：识别“点开才加载”的浮层播放器（默认开启）
@@ -135,6 +140,9 @@ class SettingsState extends ChangeNotifier {
   bool _ready = false;
 
   AppThemeMode get themeMode => _themeMode;
+
+  /// 减少动效三态设置，默认跟随系统。
+  ReduceMotionMode get reduceMotion => _reduceMotion;
 
   /// 兼容旧调用：只有浅色主题才算“浅色”
   bool get lightTheme => _themeMode == AppThemeMode.light;
@@ -205,6 +213,8 @@ class SettingsState extends ChangeNotifier {
         prefs.getString(_kThemeMode),
         legacyLight: prefs.getBool(_kLightTheme) ?? false,
       );
+      _reduceMotion =
+          ReduceMotionModeX.fromStorage(prefs.getString(_kReduceMotion));
       _autoTakeover = prefs.getBool(_kAutoTakeover) ?? true;
       _clickCapture = prefs.getBool(_kClickCapture) ?? true;
       _mp4Conversion = prefs.getBool(_kMp4Conversion) ?? true;
@@ -291,6 +301,17 @@ class SettingsState extends ChangeNotifier {
 
   Future<void> setLightTheme(bool value) =>
       setThemeMode(value ? AppThemeMode.light : AppThemeMode.dark);
+
+  /// 切换减少动效三态，选中即生效并持久化。
+  Future<void> setReduceMotion(ReduceMotionMode mode) async {
+    if (_reduceMotion == mode) return;
+    _reduceMotion = mode;
+    notifyListeners();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kReduceMotion, mode.storageValue);
+    } catch (_) {}
+  }
 
   Future<void> setAutoTakeover(bool value) async {
     if (_autoTakeover == value) return;

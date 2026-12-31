@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.11.0+94'), 'pubspec 基础版本为 0.11.0 / code 94');
+  check(pubspec.contains('version: 0.11.1+95'), 'pubspec 基础版本为 0.11.1 / code 95');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.11.0'"), '设置页版本为 0.11.0');
+  check(settingsFile.contains("appVersion = '0.11.1'"), '设置页版本为 0.11.1');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 86;
+  const int publishedVersionCode = 94;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.11.0', '当前展示版本为 0.11.0');
+  check(semver == '0.11.1', '当前展示版本为 0.11.1');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -5187,6 +5187,121 @@ void main() {
           read('docs/SPECS/v0.11.0-motion-system.md').contains('主线 0：下载链路复用播放候选') &&
           read('docs/SPECS/README.md').contains('| 0.11.0 |'),
       '0.11.0 方向稿与 SPECS 索引就位（批次 0 已并入）');
+
+  stdout.writeln('=== 96. 0.11.1 Motion 基础层：令牌、减少动效三态与全局转场入口 ===');
+  final reduceMotionModel = read('lib/models/reduce_motion.dart');
+  final motionTokens = read('lib/ui/motion/motion_tokens.dart');
+  final motionScope = read('lib/ui/motion/motion_scope.dart');
+  final motionWidgets = read('lib/ui/motion/motion_widgets.dart');
+  final motionRoute = read('lib/ui/motion/motion_route.dart');
+  final motionBarrel = read('lib/ui/motion/motion.dart');
+  final settingsState111 = read('lib/state/settings_state.dart');
+  final main111 = read('lib/main.dart');
+  final theme111 = read('lib/ui/app_theme.dart');
+  final settingsTab111 = read('lib/ui/settings_tab.dart');
+  check(
+      reduceMotionModel.contains('enum ReduceMotionMode { system, always, off }') &&
+          reduceMotionModel.contains("'跟随系统'") &&
+          reduceMotionModel.contains("'始终减少'") &&
+          reduceMotionModel.contains('bool resolveReduceMotion(') &&
+          reduceMotionModel.contains('MediaQuery') == false,
+      '减少动效三态模型与环境无关（纯枚举 + 解析函数）');
+  check(
+      motionTokens.contains('enum MotionLevel { micro, component, scene }') &&
+          motionTokens.contains('static const Duration micro') &&
+          motionTokens.contains('static const Duration component') &&
+          motionTokens.contains('static const Duration scene') &&
+          motionTokens.contains('static const Duration press') &&
+          motionTokens.contains('static const Duration progress') &&
+          motionTokens.contains('static const Duration reduced = Duration.zero') &&
+          motionTokens.contains('staggerStep') &&
+          motionTokens.contains('pressScale = 0.97') &&
+          motionTokens.contains('Cubic(0.2, 0, 0, 1)') &&
+          motionTokens.contains('Cubic(0.4, 0, 1, 1)') &&
+          motionTokens.contains('static Duration forLevel(MotionLevel level)'),
+      'MotionTokens：统一时长 / 曲线 / 位移 / 错峰令牌，按层级取时长');
+  check(
+      motionScope.contains('class MotionScope extends InheritedWidget') &&
+          motionScope.contains('static bool resolve(BuildContext context') &&
+          motionScope.contains('static bool reduceOf(BuildContext context)') &&
+          motionScope.contains('static Duration duration(BuildContext context, MotionLevel level)') &&
+          motionScope.contains('static Duration staggerDelay(BuildContext context, int index)') &&
+          motionScope.contains('MediaQuery.maybeDisableAnimationsOf(context)') &&
+          motionScope.contains('updateShouldNotify(MotionScope oldWidget)'),
+      'MotionScope：唯一入口，合成设置三态与系统 disableAnimations，无 Scope 回退系统开关');
+  check(
+      motionWidgets.contains('class MotionPressable') &&
+          motionWidgets.contains('class StaggeredAppear') &&
+          motionWidgets.contains('class SmoothProgressBuilder') &&
+          motionWidgets.contains('class AnimatedValueText') &&
+          motionWidgets.contains('AnimatedScale') &&
+          motionWidgets.contains('Transform.translate') &&
+          motionWidgets.contains('TweenAnimationBuilder<double>') &&
+          motionWidgets.contains('AnimatedSwitcher') &&
+          motionWidgets.contains('if (MotionScope.reduceOf(context)) return widget.child;'),
+      '通用组件：按压反馈 / 首次错峰入场 / 进度平滑追值 / 文案交叉淡入，减少动效时不包动画层');
+  check(
+      motionRoute.contains('class MotionPageRoute<T> extends PageRouteBuilder<T>') &&
+          motionRoute.contains('class MotionPageTransitionsBuilder extends PageTransitionsBuilder') &&
+          motionRoute.contains('kMotionPageTransitionsTheme') &&
+          motionRoute.contains('MotionTokens.routeEnter') &&
+          motionRoute.contains('MotionTokens.routeExit') &&
+          motionRoute.contains('if (reduce) return child;') &&
+          motionBarrel.contains("export 'motion_route.dart';") &&
+          motionBarrel.contains("export 'motion_widgets.dart';"),
+      '路由转场：统一进入 / 退出时长与三平台转场，减少动效时直接返回页面');
+  check(
+      settingsState111.contains("static const _kReduceMotion = 'reduce_motion'") &&
+          settingsState111.contains('ReduceMotionMode _reduceMotion = ReduceMotionMode.system') &&
+          settingsState111.contains('ReduceMotionMode get reduceMotion => _reduceMotion') &&
+          settingsState111.contains('ReduceMotionModeX.fromStorage(prefs.getString(_kReduceMotion))') &&
+          settingsState111.contains('Future<void> setReduceMotion(ReduceMotionMode mode)') &&
+          settingsState111.contains('prefs.setString(_kReduceMotion, mode.storageValue)'),
+      '设置层：reduceMotion 三态默认跟随系统，修改即时通知并持久化');
+  check(
+      settingsTab111.contains("title: '减少动效'") &&
+          settingsTab111.contains("title: '动效'") &&
+          settingsTab111.contains('_motionPage') &&
+          settingsTab111.contains('class _ReduceMotionOption') &&
+          settingsTab111.contains('settings.setReduceMotion(ReduceMotionMode.values[i])') &&
+          settingsTab111.contains('MotionPageRoute<void>') &&
+          settingsTab111.contains('reduceMotion: MotionScope.reduceOf(context)') &&
+          settingsTab111.contains('MotionPressable(') &&
+          settingsTab111.contains('appVersion = \'0.11.1\''),
+      '设置页：动效分类入口、减少动效三态页、二级页路由与分类按压接入');
+  final homeSearch111 = read('lib/ui/widgets/home_search_box.dart');
+  check(
+      homeSearch111.contains('TapRegion(') &&
+          homeSearch111.contains('onTapOutside: (_) => _dismissFocus()') &&
+          homeSearch111.contains('void _dismissFocus()') &&
+          homeSearch111.contains('if (_focus.hasFocus) _focus.unfocus();') &&
+          homeSearch111.contains('constraints: const BoxConstraints(maxWidth: 560)'),
+      '首页搜索框：TapRegion 只包搜索框，点框外撤销焦点（收键盘、去光标、收下拉）');
+  check(
+      projectFile('test/home_search_focus_test.dart').existsSync() &&
+          read('test/home_search_focus_test.dart').contains('HomeSearchBox') &&
+          read('test/home_search_focus_test.dart')
+              .contains('tester.testTextInput.isVisible') &&
+          read('test/home_search_focus_test.dart')
+              .contains('outsideBtn'),
+      '首页搜索框框外收起有 widget 回归（框外空白 / 框外按钮 / 框内保持焦点）');
+  check(
+      main111.contains("import 'ui/motion/motion.dart';") &&
+          main111.contains('MotionScope(') &&
+          main111.contains('MotionScope.resolve(context, s.reduceMotion)') &&
+          main111.contains('Selector<AppState, Object?>(') &&
+          theme111.contains("import 'motion/motion_route.dart';") &&
+          theme111.contains('pageTransitionsTheme: kMotionPageTransitionsTheme'),
+      '根层：MotionScope 在 Navigator 之上；主题挂统一 PageTransitionsTheme；播放层 Selector 不变');
+  check(
+      projectFile('test/motion_test.dart').existsSync() &&
+          read('test/motion_test.dart').contains('resolveReduceMotion') &&
+          read('test/motion_test.dart').contains('MotionPressable') &&
+          read('test/motion_test.dart').contains('StaggeredAppear') &&
+          read('test/motion_test.dart').contains('SmoothProgressBuilder') &&
+          read('test/motion_test.dart').contains('MotionPageRoute') &&
+          read('docs/SPECS/v0.11.1-motion-foundation.md').contains('减少动效'),
+      '0.11.1 规格与 motion 回归脚本就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

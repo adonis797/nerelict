@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/reduce_motion.dart';
 import '../models/theme_mode.dart';
 import '../services/app_log.dart';
 import '../services/player_core.dart' show kPlaybackSpeeds;
@@ -12,6 +13,7 @@ import '../services/streaming_proxy.dart';
 import '../state/app_state.dart';
 import '../state/settings_state.dart';
 import 'app_theme.dart';
+import 'motion/motion.dart';
 import 'update_sheet.dart';
 import 'widgets/app_menu.dart';
 
@@ -22,7 +24,7 @@ import 'widgets/app_menu.dart';
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
 
-  static const String appVersion = '0.11.0';
+  static const String appVersion = '0.11.1';
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
@@ -45,7 +47,8 @@ class _SettingsTabState extends State<SettingsTab> {
     String? focus,
   }) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      MotionPageRoute<void>(
+        reduceMotion: MotionScope.reduceOf(context),
         builder: (_) => _SettingsPage(
           title: title,
           focusTitle: focus,
@@ -74,6 +77,14 @@ class _SettingsTabState extends State<SettingsTab> {
           keywords: const <String>['主题', '深色', '浅色', '赛博', '暗色', '亮色'],
           value: s.themeMode.label,
           page: _themePage,
+        ),
+        _SettingsEntry(
+          title: '减少动效',
+          category: '动效',
+          icon: Icons.animation,
+          keywords: const <String>['动效', '动画', '过渡', '减少', '系统', '立即切换'],
+          value: s.reduceMotion.label,
+          page: _motionPage,
         ),
         _SettingsEntry(
           title: '屏幕常亮',
@@ -266,7 +277,7 @@ class _SettingsTabState extends State<SettingsTab> {
           else ...<Widget>[
             _SectionTitle('常规', color: p.textFaint),
             _SettingCard(
-              titles: const <String>['搜索引擎', '外观主题', '屏幕常亮'],
+              titles: const <String>['搜索引擎', '外观主题', '减少动效', '屏幕常亮'],
               children: <Widget>[
                 _CategoryTile(
                   icon: Icons.manage_search,
@@ -282,6 +293,14 @@ class _SettingsTabState extends State<SettingsTab> {
                   value: settings.themeMode.label,
                   p: p,
                   onTap: () => _open(context, '外观主题', _themePage),
+                ),
+                Divider(height: 1, color: p.border),
+                _CategoryTile(
+                  icon: Icons.animation,
+                  title: '动效',
+                  value: settings.reduceMotion.label,
+                  p: p,
+                  onTap: () => _open(context, '动效', _motionPage),
                 ),
                 Divider(height: 1, color: p.border),
                 _CategoryTile(
@@ -596,6 +615,36 @@ List<Widget> _themePage(
             selected: settings.themeMode == AppThemeMode.values[i],
             p: p,
             onTap: () => settings.setThemeMode(AppThemeMode.values[i]),
+          ),
+        ],
+      ],
+    ),
+  ];
+}
+
+List<Widget> _motionPage(
+  BuildContext context,
+  AppPalette p,
+  SettingsState settings,
+) {
+  return <Widget>[
+    _SettingCard(
+      titles: const <String>['减少动效'],
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 2),
+          child: Text(
+            '控制页面转场、按压反馈与进度平滑；减少动效时全部立即切换',
+            style: TextStyle(fontSize: 11.5, color: p.textFaint),
+          ),
+        ),
+        for (var i = 0; i < ReduceMotionMode.values.length; i++) ...<Widget>[
+          if (i > 0) Divider(height: 1, color: p.border),
+          _ReduceMotionOption(
+            mode: ReduceMotionMode.values[i],
+            selected: settings.reduceMotion == ReduceMotionMode.values[i],
+            p: p,
+            onTap: () => settings.setReduceMotion(ReduceMotionMode.values[i]),
           ),
         ],
       ],
@@ -1187,19 +1236,21 @@ class _CategoryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.fromLTRB(14, 2, 10, 2),
-      leading: Icon(icon, size: 20, color: p.accent),
-      title: Text(title, style: TextStyle(fontSize: 13.5, color: p.text)),
-      subtitle: Text(
-        value,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(fontSize: 10.8, color: p.textFaint),
+    return MotionPressable(
+      child: ListTile(
+        dense: true,
+        contentPadding: const EdgeInsets.fromLTRB(14, 2, 10, 2),
+        leading: Icon(icon, size: 20, color: p.accent),
+        title: Text(title, style: TextStyle(fontSize: 13.5, color: p.text)),
+        subtitle: Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 10.8, color: p.textFaint),
+        ),
+        trailing: Icon(Icons.chevron_right, size: 18, color: p.textDisabled),
+        onTap: onTap,
       ),
-      trailing: Icon(Icons.chevron_right, size: 18, color: p.textDisabled),
-      onTap: onTap,
     );
   }
 }
@@ -1463,6 +1514,58 @@ class _ThemeOption extends StatelessWidget {
           ? Icon(Icons.check_circle, size: 19, color: p.accent)
           : Icon(Icons.circle_outlined, size: 18, color: p.textDisabled),
       onTap: onTap,
+    );
+  }
+}
+
+/// 减少动效三态选项（跟随系统 / 始终减少 / 关闭）。
+class _ReduceMotionOption extends StatelessWidget {
+  const _ReduceMotionOption({
+    required this.mode,
+    required this.selected,
+    required this.p,
+    required this.onTap,
+  });
+
+  final ReduceMotionMode mode;
+  final bool selected;
+  final AppPalette p;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MotionPressable(
+      child: ListTile(
+        dense: true,
+        contentPadding: const EdgeInsets.fromLTRB(14, 2, 10, 2),
+        leading: Icon(
+          switch (mode) {
+            ReduceMotionMode.system => Icons.brightness_auto_outlined,
+            ReduceMotionMode.always => Icons.motion_photos_off_outlined,
+            ReduceMotionMode.off => Icons.motion_photos_on_outlined,
+          },
+          size: 20,
+          color: selected ? p.accent : p.textFaint,
+        ),
+        title: Text(
+          mode.label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? p.accent : p.text,
+          ),
+        ),
+        subtitle: Text(
+          mode.description,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 10.5, color: p.textFaint),
+        ),
+        trailing: selected
+            ? Icon(Icons.check_circle, size: 19, color: p.accent)
+            : Icon(Icons.circle_outlined, size: 18, color: p.textDisabled),
+        onTap: onTap,
+      ),
     );
   }
 }

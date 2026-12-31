@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../models/theme_mode.dart';
+import 'motion/motion_route.dart';
 
 /// 主色，深/浅两套主题共用
 const kAccent = Color(0xFF4C8DFF);
@@ -244,6 +245,7 @@ ThemeData buildAppTheme(AppThemeMode mode) {
     colorScheme: scheme,
     scaffoldBackgroundColor: p.bg,
     extensions: <ThemeExtension<dynamic>>[p],
+    pageTransitionsTheme: kMotionPageTransitionsTheme,
     appBarTheme: AppBarTheme(
       backgroundColor: p.bg,
       foregroundColor: p.text,

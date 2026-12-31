@@ -141,26 +141,38 @@ class _HomeSearchBoxState extends State<HomeSearchBox> {
 
     // 输入框 + 可能的联想下拉：两者在同一个定宽列里，
     // 下拉浮在下面而不是插进首页的三段节奏（插进去会把“继续上次”推走）。
+    //
+    // 0.11.1：点搜索框之外的任何地方都撤销焦点——键盘收起、光标消失，
+    // 联动候选下拉一并收起。TapRegion 只包住真正的搜索框（含下拉），
+    // 首页空白、卡片、顶部按钮都算“框外”；框内的提交 / 候选仍走各自逻辑。
     return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildBox(p, engine),
-            if (_showSuggestions && _suggestions.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 8),
-              _SuggestionList(
-                palette: p,
-                items: _suggestions,
-                onPick: _pick,
-              ),
+      child: TapRegion(
+        onTapOutside: (_) => _dismissFocus(),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _buildBox(p, engine),
+              if (_showSuggestions && _suggestions.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                _SuggestionList(
+                  palette: p,
+                  items: _suggestions,
+                  onPick: _pick,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
+  }
+
+  /// 点搜索框之外：撤销焦点（键盘随之收起、光标消失、联想下拉收起）。
+  void _dismissFocus() {
+    if (_focus.hasFocus) _focus.unfocus();
   }
 
   /// 输入框本体（与 0.7.0 的样式一致，未改动）。

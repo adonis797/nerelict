@@ -21,6 +21,7 @@ import 'ui/app_theme.dart';
 import 'ui/browser_windows_page.dart';
 import 'ui/cyber_backdrop.dart';
 import 'ui/download_tasks_page.dart';
+import 'ui/motion/motion.dart';
 import 'ui/player_page.dart';
 
 Future<void> main() async {
@@ -108,17 +109,22 @@ class M8BrowserApp extends StatelessWidget {
             // 而这一层只关心“哪个视频、什么形态、有没有提示、小窗在哪”。
             // 若整层跟着进度重建，播放面板与浮层每 120ms 就要重新 build + layout 一次，
             // 与网页滚动争同一帧预算。
-            builder: (context, child) => Selector<AppState, Object?>(
-              selector: (_, s) => (
-                s.player,
-                s.playerMode,
-                s.pipActive,
-                s.hint,
-                s.playerOffset,
-              ),
-              builder: (context, _, __) => _PlayerLayer(
-                state: context.read<AppState>(),
-                navigator: child ?? const SizedBox.shrink(),
+            // 0.11.1：MotionScope 放在 Navigator 之上，所有路由与浮层都能读到
+            // 同一个“是否减少动效”结果（设置三态 + 系统 disableAnimations）。
+            builder: (context, child) => MotionScope(
+              reduce: MotionScope.resolve(context, s.reduceMotion),
+              child: Selector<AppState, Object?>(
+                selector: (_, s) => (
+                  s.player,
+                  s.playerMode,
+                  s.pipActive,
+                  s.hint,
+                  s.playerOffset,
+                ),
+                builder: (context, _, __) => _PlayerLayer(
+                  state: context.read<AppState>(),
+                  navigator: child ?? const SizedBox.shrink(),
+                ),
               ),
             ),
             // 0.9.0：让小窗知道“底部面板开着”——播放器层在 Navigator 之上，
