@@ -24,6 +24,10 @@ class MotionScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<MotionScope>()?.reduce ??
       (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
 
+  /// 不注册依赖的即时读取（`didUpdateWidget` 等非 build 场景用）。
+  static bool reduceNow(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<MotionScope>()?.reduce ?? false;
+
   /// 按层级取时长；减少动效时返回 [Duration.zero]。
   static Duration duration(BuildContext context, MotionLevel level) =>
       reduceOf(context) ? Duration.zero : MotionTokens.forLevel(level);

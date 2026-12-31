@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.11.1+95'), 'pubspec 基础版本为 0.11.1 / code 95');
+  check(pubspec.contains('version: 0.11.2+96'), 'pubspec 基础版本为 0.11.2 / code 96');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.11.1'"), '设置页版本为 0.11.1');
+  check(settingsFile.contains("appVersion = '0.11.2'"), '设置页版本为 0.11.2');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 94;
+  const int publishedVersionCode = 95;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.11.1', '当前展示版本为 0.11.1');
+  check(semver == '0.11.2', '当前展示版本为 0.11.2');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -2098,7 +2098,7 @@ void main() {
   check(
       files070.contains('class FilesTab') &&
           browser070.contains(
-              "MaterialPageRoute<void>(builder: (_) => const FilesTab())"),
+              "motionPageRoute<void>(context, (_) => const FilesTab())"),
       '文件页是 push 出来的路由');
   // 0.8.0：设置仍在右上角 ⋮ 里（底栏删除后它也是首页“常用功能”的一格）
   check(
@@ -2450,8 +2450,8 @@ void main() {
       '首页有常用功能与常用站点两段');
   check(home074.contains('Text(\'常用功能\'') && home074.contains('Text(\'常用站点\''),
       '两段各有标题');
-  final actionsIdx = home074.indexOf('actions,');
-  final shortcutsIdx = home074.indexOf('shortcuts,');
+  final actionsIdx = home074.indexOf('child: actions');
+  final shortcutsIdx = home074.indexOf('child: shortcuts');
   check(actionsIdx > 0 && shortcutsIdx > actionsIdx, '功能段在站点段之前（手段先于目标）');
   check(home074.contains('final sites = favorites.quickAccessItems'),
       '常用站点读收藏里的 quickAccess，不再写死');
@@ -3485,8 +3485,8 @@ void main() {
       tabs090
           .contains('TextSelection(baseOffset: 0, extentOffset: text.length)'),
       '聚焦地址栏自动全选（不再把新地址拼在原地址后面）');
-  check(tabs090.contains('_urlFocus.hasFocus ? p.accent : p.border'),
-      '聚焦态描边换成强调色');
+  check(tabs090.contains('editing ? p.accent : p.border'),
+      '聚焦态描边换成强调色（editing = 聚焦或编辑态）');
   check(
       tabs090.contains('if (!isErrorPage) {') &&
           tabs090.contains('_recordHistory(url, title);'),
@@ -5266,8 +5266,7 @@ void main() {
           settingsTab111.contains('settings.setReduceMotion(ReduceMotionMode.values[i])') &&
           settingsTab111.contains('MotionPageRoute<void>') &&
           settingsTab111.contains('reduceMotion: MotionScope.reduceOf(context)') &&
-          settingsTab111.contains('MotionPressable(') &&
-          settingsTab111.contains('appVersion = \'0.11.1\''),
+          settingsTab111.contains('MotionPressable('),
       '设置页：动效分类入口、减少动效三态页、二级页路由与分类按压接入');
   final homeSearch111 = read('lib/ui/widgets/home_search_box.dart');
   check(
@@ -5302,6 +5301,64 @@ void main() {
           read('test/motion_test.dart').contains('MotionPageRoute') &&
           read('docs/SPECS/v0.11.1-motion-foundation.md').contains('减少动效'),
       '0.11.1 规格与 motion 回归脚本就位');
+
+  stdout.writeln('=== 97. 0.11.2 导航与首页动效：首页错峰 / 标签过渡 / 统一路由 / 地址栏展开 ===');
+  final homeView112 = read('lib/ui/browser_home_view.dart');
+  final windowsPage112 = read('lib/ui/browser_windows_page.dart');
+  final motionWidgets112 = read('lib/ui/motion/motion_widgets.dart');
+  final motionRoute112 = read('lib/ui/motion/motion_route.dart');
+  final filesTab112 = read('lib/ui/files_tab.dart');
+  final category112 = read('lib/ui/file_category_page.dart');
+  final mainApp112 = read('lib/main.dart');
+  check(
+      motionWidgets112.contains('class MotionTabSwitcher') &&
+          motionWidgets112.contains('didUpdateWidget') &&
+          motionWidgets112.contains('MotionTokens.tabShiftX') &&
+          motionWidgets112.contains('if (MotionScope.reduceOf(context)) return widget.child;') &&
+          motionWidgets112.contains('MotionScope.reduceNow(context)'),
+      'MotionTabSwitcher：标签切换淡入 + 方向位移，减少动效直接返回子树');
+  check(
+      homeView112.contains("import 'motion/motion.dart';") &&
+          'StaggeredAppear('.allMatches(homeView112).length >= 8 &&
+          homeView112.contains('StaggeredAppear(index: 0, child: actions)') &&
+          homeView112.contains('StaggeredAppear(index: 1, child: shortcuts)') &&
+          homeView112.contains('StaggeredAppear(index: 2, child: continueCard)') &&
+          homeView112.contains('child: HomeContent(onOpen: widget.onOpen)'),
+      '首页三段首次入场接入 StaggeredAppear（窄屏 / 宽屏两套布局）');
+  check(
+      windowsPage112.contains('MotionTabSwitcher(') &&
+          windowsPage112.contains('child: IndexedStack(index: stackIndex, children: children),') &&
+          windowsPage112.contains('height: editing ? 42 : 38,') &&
+          windowsPage112.contains('const Duration(milliseconds: 150)') &&
+          windowsPage112.contains('if (reduce) return child;') &&
+          windowsPage112.contains('transitionDuration: reduce ? Duration.zero : MotionTokens.component'),
+      '标签切换外层 MotionTabSwitcher（不重建 IndexedStack 子树）；切换器路由与地址栏聚焦展开接入减少动效');
+  check(
+      motionRoute112.contains('MotionPageRoute<T> motionPageRoute<T>(') &&
+          windowsPage112.contains('motionPageRoute<void>(context, (_) => const FilesTab())') &&
+          windowsPage112.contains('motionPageRoute<void>(context, (_) => const HistoryPage())') &&
+          windowsPage112.contains('motionPageRoute<void>(context, (_) => const SettingsTab())') &&
+          windowsPage112.contains('motionPageRoute<void>(context, (_) => const DownloadTasksPage())') &&
+          !windowsPage112.contains('MaterialPageRoute<void>') &&
+          filesTab112.contains('motionPageRoute<void>(context, (_) => const DownloadTasksPage())') &&
+          filesTab112.contains('motionPageRoute<void>(context, (_) => const TrashPage())') &&
+          filesTab112.contains('(_) => ImageViewerPage(') &&
+          filesTab112.contains('(_) => FileCategoryPage(') &&
+          filesTab112.contains('(_) => StorageOverviewPage(') &&
+          category112.contains('motionPageRoute<void>(') &&
+          !filesTab112.contains('MaterialPageRoute') &&
+          !category112.contains('MaterialPageRoute') &&
+          !homeView112.contains('MaterialPageRoute') &&
+          mainApp112.contains(
+              'motionPageRoute<void>(context, (_) => const DownloadTasksPage())') &&
+          !mainApp112.contains('MaterialPageRoute'),
+      '页内路由统一走 motionPageRoute：文件 / 下载 / 设置 / 收藏 / 历史 / 分类页 / 看图 / 概览 / 回收站 / 下载通知入口');
+  check(
+      projectFile('test/navigation_motion_test.dart').existsSync() &&
+          read('test/navigation_motion_test.dart').contains('MotionTabSwitcher') &&
+          read('test/navigation_motion_test.dart').contains('motionPageRoute') &&
+          read('docs/SPECS/v0.11.2-navigation-motion.md').contains('MotionTabSwitcher'),
+      '0.11.2 规格与导航动效回归脚本就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

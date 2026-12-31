@@ -637,7 +637,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _openDownloadsFromNotice() async {
     if (!mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const DownloadTasksPage()),
+      motionPageRoute<void>(context, (_) => const DownloadTasksPage()),
     );
   }
 

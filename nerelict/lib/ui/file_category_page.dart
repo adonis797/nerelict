@@ -15,6 +15,7 @@ import '../services/video_category_store.dart';
 import '../services/video_thumbnail_service.dart';
 import '../state/app_state.dart';
 import 'app_theme.dart';
+import 'motion/motion.dart';
 import 'image_viewer_page.dart';
 import 'photo_move_sheet.dart';
 
@@ -1439,8 +1440,9 @@ class _ImageGalleryViewState extends State<_ImageGalleryView> {
 
   void _open(List<LocalFile> visible, int index) {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ImageViewerPage(
+      motionPageRoute<void>(
+        context,
+        (_) => ImageViewerPage(
           files: visible,
           initialIndex: index,
         ),

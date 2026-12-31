@@ -55,6 +55,19 @@ class MotionPageRoute<T> extends PageRouteBuilder<T> {
         );
 }
 
+/// 以当前 [MotionScope] 解析的“减少动效”标记创建页内路由。
+MotionPageRoute<T> motionPageRoute<T>(
+  BuildContext context,
+  WidgetBuilder builder, {
+  RouteSettings? settings,
+}) {
+  return MotionPageRoute<T>(
+    builder: builder,
+    settings: settings,
+    reduceMotion: MotionScope.reduceOf(context),
+  );
+}
+
 /// 给 `ThemeData.pageTransitionsTheme` 用的转场：所有 `MaterialPageRoute`
 /// 自动走同一套节奏；减少动效时直接返回页面。
 class MotionPageTransitionsBuilder extends PageTransitionsBuilder {

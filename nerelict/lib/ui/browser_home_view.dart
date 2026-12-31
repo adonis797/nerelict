@@ -23,6 +23,7 @@ import '../state/history_state.dart';
 import '../state/web_favorites_state.dart';
 import 'app_theme.dart';
 import 'history_page.dart';
+import 'motion/motion.dart';
 import 'site_icon.dart';
 import 'web_favorites_page.dart';
 import 'widgets/home_search_box.dart';
@@ -151,9 +152,10 @@ class _BrowserHomeViewState extends State<BrowserHomeView> {
                         children: <Widget>[
                           HomeSearchBox(onSubmit: widget.onOpen),
                           const SizedBox(height: kHomeGap),
-                          actions,
+                          // 0.11.2：三段首次出现错峰淡入 + 上移 6px，只播一次。
+                          StaggeredAppear(index: 0, child: actions),
                           const SizedBox(height: kHomeGap),
-                          shortcuts,
+                          StaggeredAppear(index: 1, child: shortcuts),
                         ],
                       ),
                     ),
@@ -164,10 +166,12 @@ class _BrowserHomeViewState extends State<BrowserHomeView> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           if (last != null) ...<Widget>[
-                            continueCard,
+                            StaggeredAppear(index: 2, child: continueCard),
                             const SizedBox(height: kHomeGap),
                           ],
-                          HomeContent(onOpen: widget.onOpen),
+                          StaggeredAppear(
+                              index: 3,
+                              child: HomeContent(onOpen: widget.onOpen)),
                         ],
                       ),
                     ),
@@ -189,14 +193,16 @@ class _BrowserHomeViewState extends State<BrowserHomeView> {
                   HomeSearchBox(onSubmit: widget.onOpen),
                   if (last != null && !short) ...<Widget>[
                     const SizedBox(height: kHomeGap),
-                    continueCard,
+                    StaggeredAppear(index: 0, child: continueCard),
                   ],
                   const SizedBox(height: kHomeGap),
-                  actions,
+                  // 0.11.2：三段首次出现错峰淡入 + 上移 6px，只播一次。
+                  StaggeredAppear(index: 1, child: actions),
                   const SizedBox(height: kHomeGap),
-                  shortcuts,
+                  StaggeredAppear(index: 2, child: shortcuts),
                   const SizedBox(height: kHomeGap),
-                  HomeContent(onOpen: widget.onOpen),
+                  StaggeredAppear(
+                      index: 3, child: HomeContent(onOpen: widget.onOpen)),
                 ],
               ),
             ),
@@ -548,7 +554,7 @@ class _HomeContentState extends State<HomeContent> {
 
   Future<void> _openPage(Widget page) async {
     final url = await Navigator.of(context).push<String>(
-      MaterialPageRoute<String>(builder: (_) => page),
+      motionPageRoute<String>(context, (_) => page),
     );
     if (url != null && mounted) widget.onOpen(url);
   }

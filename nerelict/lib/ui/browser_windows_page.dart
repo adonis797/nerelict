@@ -68,6 +68,7 @@ import '../state/windows_state.dart';
 import 'app_theme.dart';
 import 'browser_home_view.dart';
 import 'download_tasks_page.dart';
+import 'motion/motion.dart';
 import 'files_tab.dart';
 import 'neon_progress_bar.dart';
 import 'site_icon.dart';
@@ -828,7 +829,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   Future<void> _openDownloadTasks() async {
     if (!mounted) return;
     await _pushCovered<void>(
-      MaterialPageRoute<void>(builder: (_) => const DownloadTasksPage()),
+      motionPageRoute<void>(context, (_) => const DownloadTasksPage()),
     );
   }
 
@@ -856,7 +857,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   Future<void> _openSettings() async {
     if (!mounted) return;
     await _pushCovered<void>(
-      MaterialPageRoute<void>(builder: (_) => const SettingsTab()),
+      motionPageRoute<void>(context, (_) => const SettingsTab()),
     );
   }
 
@@ -884,7 +885,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   Future<void> _openBookmarks() async {
     if (!mounted) return;
     await _pushCovered<void>(
-      MaterialPageRoute<void>(builder: (_) => const WebFavoritesPage()),
+      motionPageRoute<void>(context, (_) => const WebFavoritesPage()),
     );
     if (mounted) setState(() {});
   }
@@ -893,7 +894,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
     if (!mounted) return;
     context.read<AppState>().enterSubPage();
     await _pushCovered<void>(
-      MaterialPageRoute<void>(builder: (_) => const FilesTab()),
+      motionPageRoute<void>(context, (_) => const FilesTab()),
     );
   }
 
@@ -1099,7 +1100,12 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
                   if (children.isEmpty)
                     _EmptyWindowsView(onNew: _newWindow)
                   else
-                    IndexedStack(index: stackIndex, children: children),
+                    // 0.11.2：只在外层做淡入 + 方向位移，WebView 仍由 IndexedStack
+                    // 保活，切标签不重建、不卸载。
+                    MotionTabSwitcher(
+                      index: stackIndex,
+                      child: IndexedStack(index: stackIndex, children: children),
+                    ),
                   // 首页盖在 WebView 上而不是替换它：切换窗口时不必重建页面，
                   // 空白窗口的 WebView 也就停在 about:blank 上等着被导航
                   if (showHome)
@@ -1350,15 +1356,21 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
             ),
           ),
           Expanded(
-            child: Container(
-              height: 38,
+            // 0.11.2：聚焦时描边换强调色 + 高度 38→42 轻微展开（150ms）；
+            // 减少动效时立即切换。
+            child: AnimatedContainer(
+              duration: MotionScope.reduceOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 150),
+              curve: MotionTokens.enterCurve,
+              height: editing ? 42 : 38,
               decoration: BoxDecoration(
                 color: p.surfaceAlt,
                 borderRadius: BorderRadius.circular(19),
                 // 聚焦时描边换成强调色，配合“自动全选”告诉用户“可以直接覆盖输入”
                 border: Border.all(
-                  color: _urlFocus.hasFocus ? p.accent : p.border,
-                  width: _urlFocus.hasFocus ? 1.4 : 1,
+                  color: editing ? p.accent : p.border,
+                  width: editing ? 1.4 : 1,
                 ),
               ),
               padding: const EdgeInsets.only(left: 12, right: 2),
@@ -1553,7 +1565,7 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   Future<void> _openHistory() async {
     if (!mounted) return;
     await _pushCovered<void>(
-      MaterialPageRoute<void>(builder: (_) => const HistoryPage()),
+      motionPageRoute<void>(context, (_) => const HistoryPage()),
     );
     if (mounted) setState(() {});
   }
@@ -1851,10 +1863,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
   /// 所以进出切换器不 reload，滚动 / 表单 / 播放进度都留着。
   /// 用 `opaque: true` 的话，转场期间下层不会被绘制，动画会露出黑底。
   Route<void> _gridRoute() {
+    final reduce = MotionScope.reduceOf(context);
     return PageRouteBuilder<void>(
       opaque: false,
-      transitionDuration: const Duration(milliseconds: 220),
-      reverseTransitionDuration: const Duration(milliseconds: 180),
+      transitionDuration: reduce ? Duration.zero : MotionTokens.component,
+      reverseTransitionDuration: reduce ? Duration.zero : MotionTokens.micro,
       pageBuilder: (context, animation, secondaryAnimation) =>
           ListenableBuilder(
         // 路由的 builder 只跑一次，数据靠这个合并监听刷新
@@ -1862,10 +1875,11 @@ class _BrowserWindowsViewState extends State<_BrowserWindowsView>
         builder: (context, _) => _buildGrid(),
       ),
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
+        if (reduce) return child;
         final curved = CurvedAnimation(
           parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
+          curve: MotionTokens.enterCurve,
+          reverseCurve: MotionTokens.exitCurve,
         );
         return FadeTransition(
           opacity: curved,

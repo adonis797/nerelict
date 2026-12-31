@@ -23,6 +23,7 @@ import '../services/storage_scanner.dart';
 import '../state/app_state.dart';
 import '../state/settings_state.dart';
 import 'app_theme.dart';
+import 'motion/motion.dart';
 import 'dir_shortcuts_sheet.dart';
 import 'download_tasks_page.dart';
 import 'file_category_page.dart';
@@ -416,7 +417,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
 
   Future<void> _openDownloads() async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const DownloadTasksPage()),
+      motionPageRoute<void>(context, (_) => const DownloadTasksPage()),
     );
     if (!mounted) return;
     await _app.refreshLocalFiles();
@@ -484,8 +485,9 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
     );
     Navigator.of(context)
         .push(
-          MaterialPageRoute<void>(
-            builder: (_) => FileCategoryPage(
+          motionPageRoute<void>(
+            context,
+            (_) => FileCategoryPage(
               kind: kind,
               root: _rootPath,
               scopeDir: _scopeDir,
@@ -519,8 +521,9 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
       at = 0;
     }
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ImageViewerPage(
+      motionPageRoute<void>(
+        context,
+        (_) => ImageViewerPage(
           files: images,
           initialIndex: at,
         ),
@@ -654,8 +657,9 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
   /// 存储概览：整页只读 `FileIndex` 的常驻结果，不再另起扫描。
   void _openOverview() {
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => StorageOverviewPage(
+      motionPageRoute<void>(
+        context,
+        (_) => StorageOverviewPage(
           onOpenFile: _openFile,
           onFilter: (kind) {
             setState(() {
@@ -1708,7 +1712,7 @@ class _FilesTabState extends State<FilesTab> with WidgetsBindingObserver {
                 break;
               case 'trash':
                 Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const TrashPage()),
+                  motionPageRoute<void>(context, (_) => const TrashPage()),
                 ).then((_) {
                   if (!mounted) return;
                   setState(() {});

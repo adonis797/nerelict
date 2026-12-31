@@ -196,6 +196,88 @@ class SmoothProgressBuilder extends StatelessWidget {
   }
 }
 
+/// 标签切换：活动标签变化时让整层（通常包住 `IndexedStack`）淡入并从切换
+/// 方向一侧 12~16px 滑入。子树（WebView / 播放器）不重建、不卸载，只动外层
+/// `Opacity` / `Transform`；减少动效时直接返回子树。
+class MotionTabSwitcher extends StatefulWidget {
+  const MotionTabSwitcher({
+    super.key,
+    required this.index,
+    required this.child,
+    this.duration = MotionTokens.component,
+  });
+
+  /// 当前活动标签在 `IndexedStack` 里的下标，用于判断切换方向。
+  final int index;
+  final Widget child;
+  final Duration duration;
+
+  @override
+  State<MotionTabSwitcher> createState() => _MotionTabSwitcherState();
+}
+
+class _MotionTabSwitcherState extends State<MotionTabSwitcher>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  double _direction = 1.0;
+  int? _lastIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+      value: 1.0,
+    );
+    _lastIndex = widget.index;
+  }
+
+  @override
+  void didUpdateWidget(covariant MotionTabSwitcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.index == _lastIndex) return;
+    final forward = widget.index > (_lastIndex ?? widget.index);
+    _lastIndex = widget.index;
+    if (MotionScope.reduceNow(context)) {
+      _controller.value = 1.0;
+      return;
+    }
+    _direction = forward ? 1.0 : -1.0;
+    _controller.duration = widget.duration;
+    _controller.forward(from: 0.0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MotionScope.reduceOf(context)) return widget.child;
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, child) {
+        final t =
+            MotionTokens.enterCurve.transform(_controller.value).clamp(0.0, 1.0);
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(
+              _direction * MotionTokens.tabShiftX * (1 - t),
+              0,
+            ),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// 状态文案交叉淡入（如「等待 → 下载 → 合并 → 完成」）；减少动效时直接换字。
 class AnimatedValueText extends StatelessWidget {
   const AnimatedValueText(
