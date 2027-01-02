@@ -542,6 +542,13 @@ class HlsDownloader {
         throw Exception('下载不完整（已收 $received / $total 字节）');
       }
 
+      // 0.11.3：直链被服务器以 200 返回清单 / 网页文本时不能当视频交付，
+      // 否则会产出一个只有几十 KB 的“视频”并报完成。
+      final textKind = await _nonMediaPayload(part);
+      if (textKind != null) {
+        throw Exception('服务器返回的是 $textKind，不是视频文件');
+      }
+
       final out = _uniqueFile(outDir, task.title, ext);
       try {
         await part.rename(out.path);
@@ -801,6 +808,13 @@ class HlsDownloader {
         await sink.close();
       }
 
+      // 0.11.3：分片整体拼出来是文本（嵌套子清单 / 错误页）时不能报完成。
+      final bogus = await _nonMediaPayload(out);
+      if (bogus != null) {
+        await _deleteQuietly(out.path);
+        throw Exception('下载到的内容不是视频（$bogus）：可能清单指向了子清单，或分片返回了错误页');
+      }
+
       final size = await out.length();
       if (isAudio) {
         // 音轨只是分轨产物：任务还没完成，等调用方把两段都拿到再收尾
@@ -863,6 +877,28 @@ class HlsDownloader {
     name.write('.');
     name.write(ext);
     return name.toString();
+  }
+
+  /// 读产物开头几十字节，判断它是不是明显的文本载荷（m3u8 清单 / 网页 / JSON）。
+  ///
+  /// 返回文案（如“m3u8 清单”）表示不是媒体数据；返回 null 表示看不出问题。
+  /// 真正的 TS / MP4 / WebM 首字节不可能是这些文本标记，因此不会误伤。
+  Future<String?> _nonMediaPayload(File file) async {
+    try {
+      final head =
+          await file.openRead(0, 64).expand((chunk) => chunk).toList();
+      if (head.isEmpty) return null;
+      var text = utf8.decode(head, allowMalformed: true);
+      if (text.startsWith('\uFEFF')) text = text.substring(1);
+      text = text.trimLeft();
+      if (text.length < 2) return null;
+      if (text.toUpperCase().startsWith('#EXTM3U')) return 'm3u8 清单';
+      if (text.startsWith('<')) return '网页 / XML 文本';
+      if (text.startsWith('{') || text.startsWith('[')) return 'JSON 文本';
+      return null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 删除文件但不抛异常：用在失败路径的清理上，清理本身不该盖掉原始错误。
@@ -1576,8 +1612,10 @@ extension _FirstOrNull<T> on List<T> {
 
 // 0.9.19：`…_1080p.mp4/?v-acctoken=…` 的 `.mp4` 后面多一个 `/`（rule34video 的直链形态），
 // 老的正则 `(?:[?#]|$)` 不认 `/` 结尾 → isDirectMediaUrl 判 false → 误弹选流面板。
+// 0.11.3：`/` 只认路径末尾的那一个。`.mp4/` 后面还有别的路径段时不是直链：
+// `…/xxx.mp4/index.m3u8` 是 HLS 清单，曾被当成直链把 m3u8 文本存成 .mp4 报“完成”。
 final RegExp _directMediaPattern =
-    RegExp(r'\.(mp4|m4v|mov|webm|mkv)(?:[?#/]|$)', caseSensitive: false);
+    RegExp(r'\.(mp4|m4v|mov|webm|mkv)(?:[?#]|/?$)', caseSensitive: false);
 
 /// iwara 的视频直链：`https://<cdn>.iwara.tv/view?hash=…&filename=…_360.mp4&…`
 /// （路径是 `/view`，扩展名只在 query 的 filename 里；0.9.17）。
@@ -1587,8 +1625,19 @@ bool isIwaraViewUrl(Uri uri) {
   return isIwara && uri.path == '/view';
 }
 
-bool isDirectMediaUrl(Uri uri) =>
-    _directMediaPattern.hasMatch(uri.path) || isIwaraViewUrl(uri);
+/// 路径是不是以 HLS / DASH 清单结尾（忽略大小写，末尾多余的 `/` 不算）。
+bool isManifestUrl(Uri uri) {
+  final path = uri.path.toLowerCase().replaceFirst(RegExp(r'/+$'), '');
+  return path.endsWith('.m3u8') ||
+      path.endsWith('.m3u') ||
+      path.endsWith('.mpd');
+}
+
+bool isDirectMediaUrl(Uri uri) {
+  // 清单优先：路径里带 `.mp4/` 目录段（`…/xxx.mp4/index.m3u8`）仍然是在播 m3u8。
+  if (isManifestUrl(uri)) return false;
+  return _directMediaPattern.hasMatch(uri.path) || isIwaraViewUrl(uri);
+}
 
 String directMediaExtension(Uri uri) {
   final m = _directMediaPattern.firstMatch(uri.path);

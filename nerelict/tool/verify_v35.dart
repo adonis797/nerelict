@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.11.2+96'), 'pubspec 基础版本为 0.11.2 / code 96');
+  check(pubspec.contains('version: 0.11.3+97'), 'pubspec 基础版本为 0.11.3 / code 97');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.11.2'"), '设置页版本为 0.11.2');
+  check(settingsFile.contains("appVersion = '0.11.3'"), '设置页版本为 0.11.3');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 95;
+  const int publishedVersionCode = 96;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.11.2', '当前展示版本为 0.11.2');
+  check(semver == '0.11.3', '当前展示版本为 0.11.3');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -4410,8 +4410,9 @@ void main() {
   final refresher919 = read('lib/services/media_url_refresh.dart');
   final readme919 = read('README.md');
   check(
-      dl919.contains(r'(?:[?#/]|$)'),
-      '_directMediaPattern 认 / 结尾（.mp4/ 直链）');
+      dl919.contains(r'\.(mp4|m4v|mov|webm|mkv)(?:[?#]|/?$)') &&
+          dl919.contains('if (isManifestUrl(uri)) return false;'),
+      '_directMediaPattern 只认末尾的 /（.mp4/ 直链），清单路径优先排除（0.11.3 修正）');
   check(
       probe919.contains('FLASHVARS_HEAD') &&
           probe919.contains('"flashvars"\\s*:\\s*\\{'),
@@ -5359,6 +5360,29 @@ void main() {
           read('test/navigation_motion_test.dart').contains('motionPageRoute') &&
           read('docs/SPECS/v0.11.2-navigation-motion.md').contains('MotionTabSwitcher'),
       '0.11.2 规格与导航动效回归脚本就位');
+
+  stdout.writeln('=== 98. 0.11.3 清单地址误判直链（.mp4/index.m3u8）修复 ===');
+  final dl0113 = read('lib/services/hls_downloader.dart');
+  final readme0113 = read('README.md');
+  check(
+      dl0113.contains('bool isManifestUrl(Uri uri)') &&
+          dl0113.contains('if (isManifestUrl(uri)) return false;') &&
+          dl0113.contains(
+              r"RegExp(r'\.(mp4|m4v|mov|webm|mkv)(?:[?#]|/?$)', caseSensitive: false)"),
+      '带 .mp4/ 目录段的 .m3u8 不再被当成直链；.mp4/ 末尾斜杠直链保留');
+  check(
+      dl0113.contains('Future<String?> _nonMediaPayload(File file)') &&
+          dl0113.contains(r'服务器返回的是 $textKind，不是视频文件') &&
+          dl0113.contains('下载到的内容不是视频'),
+      '直链与合并产物接入文本载荷护栏：清单 / 网页 / JSON 报失败而不是完成');
+  check(
+      projectFile('tool/verify_v0113.dart').existsSync() &&
+          read('tool/verify_v0113.dart').contains('isManifestUrl') &&
+          read('tool/verify_v0113.dart').contains('.mp4/index.m3u8') &&
+          projectFile('docs/SPECS/v0.11.3-manifest-url-guard.md').existsSync() &&
+          read('docs/SPECS/v0.11.3-manifest-url-guard.md').contains('isManifestUrl') &&
+          readme0113.contains('v0.11.3'),
+      '0.11.3 规格、README 与清单地址回归脚本就位');
 
   stdout.writeln();
   if (failures.isEmpty) {
