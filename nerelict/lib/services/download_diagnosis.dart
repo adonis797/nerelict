@@ -74,6 +74,9 @@ bool looksHttpOnlyOnly({
 /// - [crossHost]：被拒的地址与当前页面是否不同域。分片常挂在独立 CDN 域名上，
 ///   此时“页面可见 Cookie”量的是页面那个域，对分片域没有参考价值，
 ///   必须单独成一种情况，否则会把“跨域”误判成“HttpOnly”。
+/// - [nativeTried]：是否已经改用原生栈（HttpURLConnection，与播放器同一层 TLS）
+///   重试过。0.12.1 起直链下载在 dio 被拒后会走这条回退；试过就必须说出来，
+///   否则用户只会看到一句“读取通道拿不到”的推断。
 AuthFailureReport describeAuthFailure({
   required bool cookieSent,
   required int cookieCount,
@@ -84,6 +87,7 @@ AuthFailureReport describeAuthFailure({
   bool captureGotCookie = false,
   String captureNote = '',
   bool minimalTried = false,
+  bool nativeTried = false,
   /// 这次实际发出去的头名字（不含值）。用来证明“精简模式”到底精简了什么。
   String headerNames = '',
   bool crossHost = false,
@@ -120,10 +124,13 @@ AuthFailureReport describeAuthFailure({
     }
     return AuthFailureReport(
       label,
-      minimalTried
-          ? '已改用与播放器相同的精简请求头（仅 UA + Referer）重试仍被拒：'
+      nativeTried
+          ? '已改用原生栈（与播放器同一层 TLS）带 Cookie 重试仍被拒：'
               '多半是签名已过期，或该地址不接受下载请求'
-          : '仍被拒，多半是来源页校验或链接签名已过期',
+          : minimalTried
+              ? '已改用与播放器相同的精简请求头（仅 UA + Referer）重试仍被拒：'
+                  '多半是签名已过期，或该地址不接受下载请求'
+              : '仍被拒，多半是来源页校验或链接签名已过期',
     );
   }
 
@@ -131,6 +138,9 @@ AuthFailureReport describeAuthFailure({
     // 跨域是最容易被误读的一种：一味说“要按该域单独取凭证”，会让用户以为
     // 还没试过。这里把“试过什么”逐项摊开，下一步做什么才不重复。
     final tried = <String>[];
+    if (nativeTried) {
+      tried.add('已改用原生栈（与播放器同一层 TLS）重试仍被拒');
+    }
     if (minimalTried) {
       final where = headerNames.isEmpty ? '' : '（实际只发了 $headerNames）';
       tried.add('已改用与播放器相同的最小请求头$where重试');
@@ -151,6 +161,46 @@ AuthFailureReport describeAuthFailure({
       'Cookie 未取到（该域 0 项，且与当前页面不同域）',
       '$head；${tried.join('，')}。该域自己有一道验证，只能在该域上过一次再下',
     );
+  }
+
+  // 0.12.1：没带 Cookie 不等于“读不到 Cookie”。可能是下载器自己切到了精简请求头
+  // （按设计不发 Cookie）、已经改用原生栈重试过，也可能已经用 WebView 上下文代取过。
+  // 事实（试过什么、结果如何）优先于推断；只有这些都没发生时，才沿用
+  // “可能是 HttpOnly”的旧提示。
+  final attempts = <String>[];
+  if (nativeTried) {
+    attempts.add('已改用原生栈（HttpURLConnection，与播放器同一层 TLS）重试仍被拒');
+  }
+  if (minimalTried) {
+    final where = headerNames.isEmpty ? '' : '（实际只发了 $headerNames）';
+    attempts.add('已改用与播放器相同的精简请求头$where，该轮按设计不带 Cookie');
+  }
+  if (captureTried) {
+    attempts.add(captureGotCookie
+        ? 'WebView 上下文已取到 Cookie'
+        : 'WebView 上下文代取没拿到 Cookie${captureNote.isEmpty ? '' : '：$captureNote'}');
+  }
+  if (attempts.isNotEmpty) {
+    final pageNote = pageCookieLength == null
+        ? '页面 Cookie 读数不可用'
+        : '页面有 $pageCookieLength 个字符的可见 Cookie';
+    final label = minimalTried
+        ? '最后一次请求未带 Cookie（精简请求头模式；该域读取 0 项）'
+        : 'Cookie 未取到（该域 0 项）';
+    final String advice;
+    if (nativeTried) {
+      // 换栈、换头组合都试过了：剩下的是地址本身（签名 / 下载限制）或真正缺的凭证
+      advice = captureTried && !captureGotCookie
+          ? '需要的凭证（可能是 HttpOnly）没拿到：先在页面内完成验证 / 播放十几秒再重试；链接签名过期也可能'
+          : '换栈与换头组合都试过了：更像链接签名已过期、该地址只允许页面内播放，或需要的凭证是 HttpOnly';
+    } else if (captureTried) {
+      advice = captureGotCookie
+          ? '带着代取的 Cookie 仍被拒：更像签名已过期，或该地址不接受下载请求'
+          : '真正需要的凭证（可能是 HttpOnly）没拿到：先在页面内完成验证 / 播放十几秒再重试；链接过期也可能';
+    } else {
+      advice = '这轮是按设计没带 Cookie，不是“读不到”；若完整请求头那轮也被拒，更像签名过期或服务端按客户端栈拒绝';
+    }
+    return AuthFailureReport(label, '$pageNote；${attempts.join('；')}。$advice');
   }
 
   final page = pageCookieLength;

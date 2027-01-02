@@ -23,6 +23,21 @@ class CanceledException implements Exception {
   String toString() => '已取消';
 }
 
+/// 原生栈流式 GET（0.12.1）：与 `NativeHttp.fetchStream` 同签名，主机回归可注入假实现。
+typedef NativeStreamFetcher = Future<
+    ({
+      int status,
+      String url,
+      Map<String, String> headers,
+      Stream<List<int>> body,
+    })?> Function(
+  String url,
+  Map<String, String> headers, {
+  String method,
+  String? range,
+  Duration timeout,
+});
+
 class HlsDownloader {
   HlsDownloader({
     Dio? dio,
@@ -33,6 +48,7 @@ class HlsDownloader {
     this.invalidateCookie,
     this.captureProbe,
     this.nativeFetch,
+    this.nativeStreamFetch,
   }) : dio = dio ??
             Dio(BaseOptions(
               connectTimeout: const Duration(seconds: 20),
@@ -132,6 +148,12 @@ class HlsDownloader {
   /// 已经降级过头的 host：提示里要说明“这招试过了”。
   final Set<String> _minimalTriedHosts = <String>{};
 
+  /// 已经改用原生栈（HttpURLConnection，与播放器同一层 TLS）重试过的 host。
+  ///
+  /// 0.12.1：直链下载在 dio 被拒后会走这条回退；提示里必须如实说明“换栈也试过了”，
+  /// 否则用户只会看到“读取通道拿不到 Cookie”这种推断。与精简头一样只在本次运行内有效。
+  final Set<String> _nativeStackTriedHosts = <String>{};
+
   /// 用 Android 自带 HTTP 栈取字节（与 ExoPlayer 同一条链路）。
   ///
   /// 有些站点按 TLS / HTTP 栈识别客户端：同样的头，ExoPlayer 能过、`dart:io` 被拒。
@@ -141,6 +163,12 @@ class HlsDownloader {
     Map<String, String> headers,
     String? range,
   )? nativeFetch;
+
+  /// 原生栈流式回源（HttpURLConnection，与 ExoPlayer / 播放代理同层 TLS）。
+  ///
+  /// 0.12.1：直链下载在 dio 403 后改用它再试一次；不整段进内存，边收边写 `.part`，
+  /// 支持 Range 续传。没注入（主机脚本 / 旧原生层）时直接跳过。
+  final NativeStreamFetcher? nativeStreamFetch;
 
   /// 代取失败的说明（按 host 存）：直接进错误提示。
   ///
@@ -265,6 +293,14 @@ class HlsDownloader {
         (isCanceled?.call() ?? false);
 
     try {
+      // 0.12.1：精简头 / 代取策略只在同一次运行内生效；换一次运行（含 403 后刷新地址重试）
+      // 重新从完整请求头开始，避免一次 403 让该 host 在整个进程生命周期里都不带 Cookie。
+      final runHost = Uri.tryParse(task.url)?.host.toLowerCase() ?? '';
+      if (runHost.isNotEmpty) {
+        _minimalHosts.remove(runHost);
+        _minimalTriedHosts.remove(runHost);
+        _nativeStackTriedHosts.remove(runHost);
+      }
       task.status = TaskStatus.parsing;
       task.error = null;
       task.speedBps = 0;
@@ -480,6 +516,92 @@ class HlsDownloader {
         );
       }
 
+      // 0.12.1：原生栈流式回退（HttpURLConnection，与播放器/代理同层 TLS）。
+      // 头与播放代理一致：UA + Referer + 页面精确鉴权头 + Cookie（+ Range）；
+      // 成功写盘并置 done 返回 true；原生不可用 / 非 2xx / 连接前失败返回 false，
+      // 由调用方保留原错误路径（正常不让这里抛出的错误盖掉第一手 403 诊断）。
+      Future<bool> tryNativeStack() async {
+        final fetch = nativeStreamFetch;
+        if (fetch == null) return false;
+        _nativeStackTriedHosts.add(host);
+        final extra = _taskAuthHeaders(task, task.url);
+        final headers = _minimalHeaders(task.referer, extra);
+        String? cookie = _clearanceOverrides[host];
+        if (cookie == null) {
+          try {
+            cookie = await resolveCookie?.call(task.url);
+          } catch (_) {}
+        }
+        if (cookie != null && cookie.trim().isNotEmpty) {
+          headers['Cookie'] = cookie.trim();
+        }
+        if (offset > 0) headers['Range'] = 'bytes=$offset-';
+        final res = await fetch(
+          task.url,
+          headers,
+          method: 'GET',
+          range: offset > 0 ? 'bytes=$offset-' : null,
+          timeout: requestTimeout,
+        );
+        if (res == null) return false;
+        final accepted =
+            res.status == 200 || (res.status == 206 && offset > 0);
+        if (!accepted) {
+          // 取消正文，原生侧随之中断连接；交回原来的错误路径
+          try {
+            await res.body.listen((_) {}).cancel();
+          } catch (_) {}
+          return false;
+        }
+        if (offset > 0 && res.status != 206) {
+          offset = 0;
+          task.bytes = 0;
+        }
+        final len = int.tryParse(_headerValue(res.headers, 'content-length') ?? '');
+        final total = len == null ? null : offset + len;
+        final sink = part.openWrite(
+            mode: offset > 0 ? FileMode.writeOnlyAppend : FileMode.write);
+        var received = offset;
+        try {
+          await sink.addStream(res.body
+              .takeWhile((_) => !canceled())
+              .map<List<int>>((chunk) {
+            received += chunk.length;
+            task.bytes = received;
+            task.progress = (total != null && total > 0)
+                ? (received / total).clamp(0.0, 1.0)
+                : 0;
+            tick();
+            return chunk;
+          }));
+          await sink.flush();
+        } finally {
+          await sink.close();
+        }
+        if (canceled()) throw const CanceledException();
+        if (total != null && received != total) {
+          throw Exception('下载不完整（已收 $received / $total 字节）');
+        }
+        final textKind = await _nonMediaPayload(part);
+        if (textKind != null) {
+          throw Exception('服务器返回的是 $textKind，不是视频文件');
+        }
+        final out = _uniqueFile(outDir, task.title, ext);
+        try {
+          await part.rename(out.path);
+        } catch (_) {
+          await part.copy(out.path);
+        }
+        task.bytes = await out.length();
+        if (task.bytes == 0) throw Exception('下载内容为空');
+        task.doneSegments = 1;
+        task.filePath = out.path;
+        task.progress = 1;
+        task.status = TaskStatus.done;
+        tick();
+        return true;
+      }
+
       Response<ResponseBody> response;
       try {
         response = await start();
@@ -488,8 +610,17 @@ class HlsDownloader {
         // 这里先按 403 诊断走一遍代取，真补到凭证才重试，否则原样抛出。
         if (e is DioException) _onRequestRejected(e, task.url);
         await _captureBeforeRetry();
-        if (host.isEmpty || !_clearanceOverrides.containsKey(host)) rethrow;
-        response = await start();
+        if (host.isEmpty || !_clearanceOverrides.containsKey(host)) {
+          if (await tryNativeStack()) return;
+          rethrow;
+        }
+        try {
+          response = await start();
+        } catch (e2) {
+          if (e2 is DioException) _onRequestRejected(e2, task.url);
+          if (await tryNativeStack()) return;
+          rethrow;
+        }
       }
 
       // 服务端不支持 Range 或校验值不匹配时会返回 200，此时从头重写，
@@ -1096,6 +1227,15 @@ class HlsDownloader {
         if (extra != null) ...extra,
       };
 
+  /// 大小写不敏感地取响应头（原生 HttpURLConnection 的响应头名不保证小写）。
+  String? _headerValue(Map<String, String> headers, String name) {
+    final lower = name.toLowerCase();
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == lower) return entry.value;
+    }
+    return null;
+  }
+
   /// 兜底取文本：先走 Android 原生栈，再退回 dart:io。
   Future<({String body, Uri uri})?> _fetchTextFallback(
       String url, String? referer,
@@ -1540,6 +1680,7 @@ class HlsDownloader {
               captureTried: _captureTriedHosts.contains(host.toLowerCase()),
               captureNote: _captureNotes[host.toLowerCase()] ?? '',
               minimalTried: _minimalTriedHosts.contains(host.toLowerCase()),
+              nativeTried: _nativeStackTriedHosts.contains(host.toLowerCase()),
               headerNames: _lastHeaderNames,
               captureGotCookie:
                   _captureGotCookieHosts.contains(host.toLowerCase()),

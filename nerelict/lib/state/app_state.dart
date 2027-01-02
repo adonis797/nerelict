@@ -71,6 +71,8 @@ class AppState extends ChangeNotifier {
       // dart:io 被拒。下载兜底改走 Android 自带栈，与播放同一条链路。
       nativeFetch: (url, headers, range) =>
           NativeHttp.fetch(url, headers, range: range),
+      // 0.12.1：直链下载被 dio 拒后改走原生栈流式回退（与播放代理同一套 HttpURLConnection）
+      nativeStreamFetch: NativeHttp.fetchStream,
     );
     // 切后台 / 被系统回收前再落盘一次，尽量不丢最后几秒的进度
     _lifecycle = AppLifecycleListener(

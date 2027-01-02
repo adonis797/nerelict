@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.12.0+98'), 'pubspec 基础版本为 0.12.0 / code 98');
+  check(pubspec.contains('version: 0.12.1+99'), 'pubspec 基础版本为 0.12.1 / code 99');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.12.0'"), '设置页版本为 0.12.0');
+  check(settingsFile.contains("appVersion = '0.12.1'"), '设置页版本为 0.12.1');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 97;
+  const int publishedVersionCode = 98;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.12.0', '当前展示版本为 0.12.0');
+  check(semver == '0.12.1', '当前展示版本为 0.12.1');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -5436,6 +5436,35 @@ void main() {
           spec0120.contains('NativePlayerCore') &&
           read('README.md').contains('v0.12.0'),
       '0.12.0 规格与 README 同步第一步进度');
+
+  stdout.writeln('=== 100. 0.12.1 直链下载 403 收口：原生栈回退 / 诊断事实化 / 精简头重置 ===');
+  final dl0121 = read('lib/services/hls_downloader.dart');
+  final diag0121 = read('lib/services/download_diagnosis.dart');
+  final app0121 = read('lib/state/app_state.dart');
+  check(
+      dl0121.contains('typedef NativeStreamFetcher') &&
+          dl0121.contains('Future<bool> tryNativeStack()') &&
+          dl0121.contains('nativeStreamFetch') &&
+          dl0121.contains('_minimalHosts.remove(runHost)') &&
+          dl0121.contains('_nativeStackTriedHosts') &&
+          dl0121.contains(
+              'res.status == 200 || (res.status == 206 && offset > 0)'),
+      '直链下载：dio 失败后原生栈流式回退（200 / 续传 206），精简头与换栈记录随运行重置');
+  check(app0121.contains('nativeStreamFetch: NativeHttp.fetchStream'),
+      'AppState 注入原生流式回退');
+  check(
+      diag0121.contains('该轮按设计不带 Cookie') &&
+          diag0121.contains('WebView 上下文代取没拿到 Cookie') &&
+          diag0121.contains('bool nativeTried = false') &&
+          diag0121.contains('已改用原生栈') &&
+          diag0121.contains('最后一次请求未带 Cookie（精简请求头模式；该域读取 0 项）'),
+      '403 诊断先讲事实（换原生栈 / 精简头 / 代取结果），不再一律推断 HttpOnly');
+  check(
+      projectFile('tool/verify_v0121.dart').existsSync() &&
+          read('tool/verify_v0121.dart').contains('tryNativeStack') &&
+          projectFile('docs/SPECS/v0.12.1-direct-download-auth.md').existsSync() &&
+          read('README.md').contains('v0.12.1'),
+      '0.12.1 规格、README 与直链 403 回归脚本就位');
 
   stdout.writeln();
   if (failures.isEmpty) {

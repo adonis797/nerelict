@@ -24,7 +24,7 @@ import 'widgets/app_menu.dart';
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
 
-  static const String appVersion = '0.12.0';
+  static const String appVersion = '0.12.1';
 
   @override
   State<SettingsTab> createState() => _SettingsTabState();
