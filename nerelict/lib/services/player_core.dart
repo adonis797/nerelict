@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import 'media_source.dart';
@@ -267,6 +269,348 @@ class VideoPlayerCore implements PlayerCore {
 
   @override
   Future<void> dispose() => _controller.dispose();
+}
+
+/// 0.12.0 原生播放内核：对应原生 `NativePlayerEngine`（媒体3 / ExoPlayer）。
+///
+/// 与 `video_player` 的关系：App 不再用 video_player 的播放器实例；这里是
+/// `PlayerCore` 的正式实现。画面走原生 `SurfaceProducer` 注册的 Flutter 纹理
+/// （`Texture(textureId:)`），播放、状态与悬浮窗都在同一个 ExoPlayer 实例上。
+class NativePlayerCore implements PlayerCore {
+  NativePlayerCore._() : _value = ValueNotifier<VideoPlayerValue>(VideoPlayerValue.uninitialized());
+
+  static const MethodChannel _channel = MethodChannel('com.nerelict/native_player');
+  static NativePlayerCore? _active;
+
+  final ValueNotifier<VideoPlayerValue> _value;
+  final Completer<void> _firstReady = Completer<void>();
+  @override
+  final PlayerCapabilities capabilities = const PlayerCapabilities(
+    speed: true,
+    volume: true,
+    seek: true,
+    // 原生内核第一版尚未接轨道选择 / 外挂字幕；菜单会显示为空而不是报错
+    videoTracks: false,
+    audioTracks: false,
+    captions: false,
+    looping: true,
+  );
+
+  int _textureId = 0;
+  int? _session;
+  String? _initError;
+  bool _disposed = false;
+  int _bufferedMs = 0;
+
+  int get _bufferedPositionMs => _bufferedMs;
+
+  /// 建立会话：等待原生 ExoPlayer 首次 READY（错误 / 30 秒超时都会抛出）。
+  static Future<NativePlayerCore> create({
+    required MediaSource source,
+    String? playbackUrl,
+    Map<String, String>? extraHeaders,
+    double initialSpeed = 1.0,
+    Duration? resumeAt,
+  }) async {
+    final String target;
+    if (playbackUrl != null && playbackUrl.isNotEmpty) {
+      target = playbackUrl;
+    } else if (source.local) {
+      target = Uri.file(source.raw).toString();
+    } else {
+      target = source.url;
+    }
+    if (Uri.tryParse(target) == null) {
+      throw StateError('播放地址无效');
+    }
+    final headers = <String, String>{
+      ...source.headers,
+      ...?extraHeaders,
+    };
+    final core = NativePlayerCore._();
+    _active = core;
+    _channel.setMethodCallHandler(core._onCall);
+    try {
+      final raw = await _channel.invokeMethod<Object?>('open', <String, dynamic>{
+        'url': target,
+        'headers': headers,
+        'kind': source.kind.name,
+        'startPositionMs': resumeAt?.inMilliseconds ?? 0,
+        'speed': initialSpeed,
+        'playing': true,
+      });
+      final map = Map<String, dynamic>.from(raw! as Map);
+      core._textureId = (map['textureId'] as num?)?.toInt() ?? 0;
+      final openedSession = (map['session'] as num?)?.toInt();
+      core._session ??= openedSession;
+      await core._firstReady.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => throw TimeoutException('播放器初始化超时'),
+      );
+      if (core._initError != null) {
+        throw Exception(core._initError);
+      }
+      return core;
+    } catch (e) {
+      await core._cleanup();
+      rethrow;
+    }
+  }
+
+  Future<dynamic> _onCall(MethodCall call) async {
+    if (call.method != 'state') return null;
+    final map = Map<String, dynamic>.from(call.arguments as Map);
+    _applyState(map);
+    return null;
+  }
+
+  void _applyState(Map<String, dynamic> m) {
+    if (_disposed) return;
+    final s = (m['session'] as num?)?.toInt() ?? 0;
+    if (_session != null && s != _session) return;
+    _session ??= s;
+    final ready = m['ready'] == true;
+    final ended = m['ended'] == true;
+    final error = m['error'] as String?;
+    final durationMs = (m['durationMs'] as num?)?.toInt() ?? 0;
+    final width = (m['videoWidth'] as num?)?.toDouble() ?? 0;
+    final height = (m['videoHeight'] as num?)?.toDouble() ?? 0;
+    _bufferedMs = (m['bufferedMs'] as num?)?.toInt() ?? 0;
+    final next = VideoPlayerValue(
+      duration: Duration(milliseconds: durationMs),
+      size: Size(width, height),
+      position: Duration(milliseconds: (m['positionMs'] as num?)?.toInt() ?? 0),
+      isInitialized: ready,
+      isPlaying: m['playing'] == true,
+      isLooping: m['looping'] == true,
+      isBuffering: m['buffering'] == true && !ended,
+      volume: (m['volume'] as num?)?.toDouble() ?? 1.0,
+      playbackSpeed: (m['speed'] as num?)?.toDouble() ?? 1.0,
+      rotationCorrection: 0,
+      errorDescription: error,
+      isCompleted: ended,
+    );
+    if (error != null && !_firstReady.isCompleted) {
+      _initError = error;
+    }
+    if (!_firstReady.isCompleted &&
+        (ready || (error != null && error.isNotEmpty))) {
+      _firstReady.complete();
+    }
+    final cur = _value.value;
+    final same = cur.duration == next.duration &&
+        cur.position == next.position &&
+        cur.size == next.size &&
+        cur.isInitialized == next.isInitialized &&
+        cur.isPlaying == next.isPlaying &&
+        cur.isLooping == next.isLooping &&
+        cur.isBuffering == next.isBuffering &&
+        cur.volume == next.volume &&
+        cur.playbackSpeed == next.playbackSpeed &&
+        cur.errorDescription == next.errorDescription &&
+        cur.isCompleted == next.isCompleted;
+    if (!same) _value.value = next;
+  }
+
+  Future<void> _call(String method, [Map<String, dynamic>? args]) async {
+    if (_disposed && method != 'release') return;
+    try {
+      await _channel.invokeMethod<void>(method, <String, dynamic>{
+        if (_session != null) 'session': _session,
+        ...?args,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _cleanup() async {
+    if (_disposed) return;
+    _disposed = true;
+    try {
+      await _channel.invokeMethod<void>('release', <String, dynamic>{
+        if (_session != null) 'session': _session,
+      });
+    } catch (_) {}
+    if (identical(_active, this)) {
+      _active = null;
+      try {
+        _channel.setMethodCallHandler(null);
+      } catch (_) {}
+    }
+  }
+
+  @override
+  ValueListenable<VideoPlayerValue> get values => _value;
+
+  @override
+  Widget videoWidget() => Texture(
+        textureId: _textureId,
+        filterQuality: FilterQuality.low,
+      );
+
+  @override
+  Widget progressWidget({bool allowScrubbing = true}) => _NativeProgressBar(
+        core: this,
+        allowScrubbing: allowScrubbing,
+      );
+
+  @override
+  bool get ready => _value.value.isInitialized;
+
+  @override
+  String? get error => _value.value.errorDescription;
+
+  @override
+  bool get isPlaying => _value.value.isPlaying;
+
+  @override
+  Duration get position => _value.value.position;
+
+  @override
+  Duration get duration => _value.value.duration;
+
+  @override
+  double get aspectRatio {
+    final ar = _value.value.aspectRatio;
+    return ar > 0 && ar.isFinite ? ar : 16 / 9;
+  }
+
+  @override
+  Future<void> play() => _call('play');
+
+  @override
+  Future<void> pause() => _call('pause');
+
+  @override
+  Future<void> seekTo(Duration position) {
+    final total = _value.value.duration;
+    var target = position;
+    if (target < Duration.zero) target = Duration.zero;
+    if (total > Duration.zero && target > total) target = total;
+    if (target == _value.value.position) return Future<void>.value();
+    return _call('seekTo', <String, dynamic>{'positionMs': target.inMilliseconds});
+  }
+
+  @override
+  Future<void> setSpeed(double speed) =>
+      _call('setSpeed', <String, dynamic>{'speed': speed.clamp(0.25, 4.0)});
+
+  @override
+  Future<void> setVolume(double volume) =>
+      _call('setVolume', <String, dynamic>{'volume': volume.clamp(0.0, 1.0)});
+
+  @override
+  Future<void> setLooping(bool value) =>
+      _call('setLooping', <String, dynamic>{'looping': value});
+
+  @override
+  Future<List<VideoTrack>> videoTracks() async => const <VideoTrack>[];
+
+  @override
+  Future<void> selectVideoTrack(VideoTrack? track) async {}
+
+  @override
+  Future<List<VideoAudioTrack>> audioTracks() async => const <VideoAudioTrack>[];
+
+  @override
+  Future<void> selectAudioTrack(String id) async {}
+
+  @override
+  Future<void> setSubtitle(String content, String name) async {}
+
+  @override
+  Future<void> clearSubtitle() async {}
+
+  @override
+  Future<void> dispose() => _cleanup();
+}
+
+/// 原生内核的进度条：数据来自 `NativePlayerCore.values`，外观沿用原来的三色条。
+class _NativeProgressBar extends StatelessWidget {
+  const _NativeProgressBar({required this.core, required this.allowScrubbing});
+
+  final NativePlayerCore core;
+  final bool allowScrubbing;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: core.values,
+      builder: (context, v, _) {
+        final total = v.duration.inMilliseconds;
+        final pos = total > 0
+            ? (v.position.inMilliseconds / total).clamp(0.0, 1.0).toDouble()
+            : 0.0;
+        final buf = total > 0
+            ? (core._bufferedPositionMs / total).clamp(0.0, 1.0).toDouble()
+            : 0.0;
+        final bar = SizedBox(
+          height: 18,
+          child: Stack(
+            alignment: Alignment.centerLeft,
+            children: <Widget>[
+              Container(
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              FractionallySizedBox(
+                widthFactor: buf,
+                child: Container(
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white38,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              FractionallySizedBox(
+                widthFactor: pos,
+                child: Container(
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF4C8DFF),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              if (allowScrubbing)
+                Align(
+                  alignment: Alignment(pos * 2 - 1, 0),
+                  child: Container(
+                    width: 12,
+                    height: 12,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF4C8DFF),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+        if (!allowScrubbing || total <= 0) return bar;
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            void seekAt(double dx) {
+              final width = constraints.maxWidth;
+              if (width <= 0) return;
+              final ratio = (dx / width).clamp(0.0, 1.0);
+              core.seekTo(Duration(milliseconds: (total * ratio).round()));
+            }
+
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => seekAt(d.localPosition.dx),
+              onHorizontalDragUpdate: (d) => seekAt(d.localPosition.dx),
+              child: bar,
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 /// 播放器内可选的倍速档位。

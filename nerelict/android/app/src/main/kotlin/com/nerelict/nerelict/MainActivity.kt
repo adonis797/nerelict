@@ -100,6 +100,7 @@ class MainActivity : FlutterActivity() {
     private var pendingDirResult: MethodChannel.Result? = null
     private var pendingApkResult: MethodChannel.Result? = null
     private var playerPlatform: PlayerPlatform? = null
+    private var nativePlayerEngine: NativePlayerEngine? = null
     private var downloadNotifier: DownloadNotifier? = null
     private var notifyChannel: MethodChannel? = null
     private val nativeHttpStreams = ConcurrentHashMap<Int, NativeHttpStreamJob>()
@@ -1153,12 +1154,18 @@ class MainActivity : FlutterActivity() {
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PLAYER_CHANNEL)
         val platform = PlayerPlatform(this, channel)
         playerPlatform = platform
+        // 0.12.0：原生播放内核（唯一的 ExoPlayer），悬浮窗与 Flutter 播放页共用
+        val engine = NativePlayerEngine(this, flutterEngine)
+        nativePlayerEngine = engine
+        platform.attachNativeEngine(engine)
         channel.setMethodCallHandler { call, result -> platform.handle(call, result) }
     }
 
     override fun onDestroy() {
         playerPlatform?.dispose()
         playerPlatform = null
+        nativePlayerEngine?.dispose()
+        nativePlayerEngine = null
         super.onDestroy()
     }
 

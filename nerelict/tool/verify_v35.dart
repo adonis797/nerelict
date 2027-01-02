@@ -219,7 +219,7 @@ void main() {
 
   stdout.writeln('=== 9. 版本号与二级设置 ===');
   final pubspec = read('pubspec.yaml');
-  check(pubspec.contains('version: 0.11.3+97'), 'pubspec 基础版本为 0.11.3 / code 97');
+  check(pubspec.contains('version: 0.12.0+98'), 'pubspec 基础版本为 0.12.0 / code 98');
   final gradle = read('android/app/build.gradle.kts');
   check(gradle.contains('versionName = flutter.versionName'),
       '展示版本统一取 pubspec 三段版本');
@@ -254,7 +254,7 @@ void main() {
   }
   check(historyDescending, '版本历史按从新到旧排列');
   final settingsFile = read('lib/ui/settings_tab.dart');
-  check(settingsFile.contains("appVersion = '0.11.3'"), '设置页版本为 0.11.3');
+  check(settingsFile.contains("appVersion = '0.12.0'"), '设置页版本为 0.12.0');
   check(read('README.md').contains('v0.4.4'), 'README 版本号已同步');
   check(settingsFile.contains('_CategoryTile'), '设置改为分类入口');
   check(settingsFile.contains('_SettingsPage'), '存在二级设置页');
@@ -546,7 +546,7 @@ void main() {
 
   stdout.writeln('=== 23. 发版护栏、品牌命名与 0.4.1 资源 ===');
   // 已正式发布的最高 versionCode；每次 Release 后上调，防止忘记 +1 或复用旧码
-  const int publishedVersionCode = 96;
+  const int publishedVersionCode = 97;
   final pubspecText = read('pubspec.yaml');
   final settingsText = read('lib/ui/settings_tab.dart');
   final gradleText = read('android/app/build.gradle.kts');
@@ -557,7 +557,7 @@ void main() {
       .firstMatch(pubspecText);
   final semver = versionLine?.group(1) ?? '';
   final currentCode = int.tryParse(versionLine?.group(2) ?? '') ?? 0;
-  check(semver == '0.11.3', '当前展示版本为 0.11.3');
+  check(semver == '0.12.0', '当前展示版本为 0.12.0');
   check(currentCode > publishedVersionCode,
       'versionCode $currentCode 严格大于已发布最高值 $publishedVersionCode');
   check(
@@ -1876,9 +1876,14 @@ void main() {
   check(exitText.contains('await platform.floatingState()'), '回前台先取小窗进度');
   check(exitText.indexOf('_waitLocalBuffer') < exitText.indexOf('core.play()'),
       '先等本机缓冲再起播');
+  // 0.12.0 起 _exitFloating 顶部多了原生内核共享实例的即时收窗分支（不 seek / 不静音），
+  // 旧的“先静音起播再收窗”顺序只约束另一内核（非共享）走的那段。
+  final legacyExitAt = exitText.indexOf('if (state != null) {');
+  final legacyExit = legacyExitAt < 0 ? '' : exitText.substring(legacyExitAt);
   check(
-      exitText.indexOf('setVolume(0)') < exitText.indexOf('core.play()') &&
-          exitText.indexOf('core.play()') < exitText.indexOf('hideFloating()'),
+      legacyExit.indexOf('setVolume(0)') < legacyExit.indexOf('core.play()') &&
+          legacyExit.indexOf('core.play()') <
+              legacyExit.indexOf('hideFloating()'),
       '先静音起播、再收窗（不叠音也不会黑一下）');
   check(exitText.indexOf('hideFloating()') < exitText.lastIndexOf('setVolume('),
       '收窗之后才恢复本机音量');
@@ -5383,6 +5388,54 @@ void main() {
           read('docs/SPECS/v0.11.3-manifest-url-guard.md').contains('isManifestUrl') &&
           readme0113.contains('v0.11.3'),
       '0.11.3 规格、README 与清单地址回归脚本就位');
+
+  stdout.writeln('=== 99. 0.12.0 原生播放内核 + 共享实例悬浮窗（第一步） ===');
+  final engine0120 =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/NativePlayerEngine.kt');
+  final floating0120 =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/FloatingPlayer.kt');
+  final platform0120 =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/PlayerPlatform.kt');
+  final activity0120 =
+      read('android/app/src/main/kotlin/com/nerelict/nerelict/MainActivity.kt');
+  final core0120 = read('lib/services/player_core.dart');
+  final page0120 = read('lib/ui/player_page.dart');
+  final spec0120 = read('docs/SPECS/v0.12.0-native-player.md');
+  check(
+      engine0120.contains('class NativePlayerEngine') &&
+          engine0120.contains('createSurfaceProducer()') &&
+          engine0120.contains('ExoPlayer.Builder') &&
+          engine0120.contains('setVideoSurface(surface)') &&
+          engine0120.contains('channel.invokeMethod("state"'),
+      'NativePlayerEngine：进程内唯一 ExoPlayer + SurfaceProducer 纹理 + 状态回报');
+  check(
+      core0120.contains('class NativePlayerCore implements PlayerCore') &&
+          core0120.contains("MethodChannel('com.nerelict/native_player')") &&
+          core0120.contains('Texture(') &&
+          page0120.contains('await NativePlayerCore.create(') &&
+          !page0120.contains('VideoPlayerCore.create('),
+      'Flutter 播放页改用 NativePlayerCore，不再创建 video_player 控制器');
+  check(
+      floating0120.contains('fun showShared(') &&
+          floating0120.contains('onSharedDetached') &&
+          floating0120.contains('buildSharedPlayer(') &&
+          floating0120.contains('p?.clearVideoSurface()') &&
+          platform0120.contains('engine.beginOverlay()') &&
+          platform0120.contains('fp.showShared(') &&
+          platform0120.contains('attachNativeEngine(') &&
+          activity0120.contains('NativePlayerEngine(this, flutterEngine)'),
+      '悬浮窗共享模式：接管同一个 ExoPlayer（不新建、不停止），收窗把画面挂回 Flutter 纹理');
+  check(
+      page0120.contains('floating shared @') &&
+          page0120.contains('if (core is NativePlayerCore)') &&
+          page0120.contains('await platform.hideFloating();'),
+      '共享实例交接：切后台不暂停不 seek，回前台只收窗（进度与声音连续）');
+  check(
+      spec0120.contains('## 7. 实施进度') &&
+          spec0120.contains('showShared') &&
+          spec0120.contains('NativePlayerCore') &&
+          read('README.md').contains('v0.12.0'),
+      '0.12.0 规格与 README 同步第一步进度');
 
   stdout.writeln();
   if (failures.isEmpty) {

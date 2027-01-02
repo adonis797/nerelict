@@ -295,6 +295,14 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
       await _exitFloating();
       return;
     }
+    if (core is NativePlayerCore) {
+      // 0.12.0 共享实例：悬浮窗挂的是同一个 ExoPlayer，声音与进度从未中断。
+      // 不暂停、不 seek，只让窗口淡入即可。
+      await platform.alignFloating(core.position.inMilliseconds);
+      logD('Player', 'floating shared @${core.position.inSeconds}s');
+      _saveMemory();
+      return;
+    }
     if (state == FloatingShowState.timeout) {
       // 窗口已经在播了，只是首帧还没到（弱网）。这时必须让本机让位：
       // 宁可短暂断音，也不能等首帧到齐后两路同时出声。
@@ -322,6 +330,15 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
     final state = core == null ? null : await platform.floatingState();
     if (core == null || _disposed) {
       _floating = false;
+      return;
+    }
+    if (core is NativePlayerCore) {
+      // 0.12.0 共享实例：收起悬浮窗，引擎把同一个 ExoPlayer 的画面挂回 Flutter 纹理；
+      // 不 seek、不暂停、不动音量，进度与声音连续。
+      await platform.hideFloating();
+      _floating = false;
+      if (!_disposed) _saveMemory();
+      if (mounted) _showControls();
       return;
     }
     if (state != null) {
@@ -498,7 +515,7 @@ class _PlayerPanelState extends State<PlayerPanel> with WidgetsBindingObserver {
         }
       }
 
-      final core = await VideoPlayerCore.create(
+      final core = await NativePlayerCore.create(
         source: _source,
         playbackUrl: playbackUrl,
         initialSpeed: _speed,

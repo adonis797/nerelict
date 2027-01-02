@@ -73,6 +73,13 @@ class FloatingPlayer(
     private var progressFill: View? = null
     private var params: WindowManager.LayoutParams? = null
     private var player: ExoPlayer? = null
+    /**
+     * 0.12.0 共享模式：播放器是 NativePlayerEngine 持有的同一个实例，
+     * 这里只负责窗口与渲染输出（TextureView），不创建、不停止、不释放它。
+     */
+    private var sharedMode = false
+    private var sharedListener: Player.Listener? = null
+    private var onSharedDetached: (() -> Unit)? = null
     private var ticker: Runnable? = null
     private var fadeRunnable: Runnable? = null
 
@@ -149,6 +156,15 @@ class FloatingPlayer(
      */
     fun align(positionMs: Long): Boolean {
         val p = player ?: return false
+        if (sharedMode) {
+            // 同一个播放器从未停过：不需要对齐进度，也不动音量，只要把窗口淡入即可
+            return try {
+                fadeTo(1f, FADE_MS)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
         return try {
             if (abs(p.currentPosition - positionMs) > ALIGN_TOLERANCE_MS) {
                 p.seekTo(positionMs.coerceAtLeast(0L))
@@ -157,6 +173,33 @@ class FloatingPlayer(
             fadeTo(1f, FADE_MS)
             true
         } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 0.12.0：接管已经由原生内核持有的 ExoPlayer，把它挂到悬浮窗的 TextureView 上。
+     *
+     * 与 [show] 的独立实例路径不同：不 prepare、不 seek、不动音量/速度/播放状态——
+     * 声音与进度在切后台期间从未中断。窗口先以 alpha=0 加进来，Dart 侧紧跟着调
+     * [align] 淡入；收窗时 [teardown] 通过 [onSharedDetached] 通知内核把画面挂回
+     * Flutter 纹理。
+     */
+    fun showShared(exo: ExoPlayer, aspect: Float, onDetached: () -> Unit): Boolean {
+        if (showing) return true
+        if (!Settings.canDrawOverlays(appContext)) return false
+        if (root != null) teardown()
+        return try {
+            firstFrameShown = false
+            sharedMode = true
+            onSharedDetached = onDetached
+            buildViews(aspect)
+            buildSharedPlayer(exo)
+            showing = true
+            startTicker()
+            true
+        } catch (_: Exception) {
+            teardown()
             false
         }
     }
@@ -212,6 +255,14 @@ class FloatingPlayer(
         } else {
             lastPlaying
         }
+        if (sharedMode) {
+            // 共享模式：收窗不等于停播。立刻摘窗并把输出还给内核（由它重新挂 Flutter 纹理），
+            // 不走淡出——淡出期间前台纹理没有画面，反而会多一下黑屏。
+            showing = false
+            stopTicker()
+            teardown()
+            return pos to playing
+        }
         // 淡出期间不能继续出声：先摘掉音量，避免与本机刚起播的声音叠在一起
         try {
             p?.volume = 0f
@@ -241,11 +292,29 @@ class FloatingPlayer(
         stopTicker()
         fadeRunnable?.let { handler.removeCallbacks(it) }
         fadeRunnable = null
-        try {
-            player?.clearVideoSurface()
-            player?.stop()
-            player?.release()
-        } catch (_: Exception) {
+        val wasShared = sharedMode
+        val p = player
+        if (wasShared) {
+            // 只解绑本窗口的渲染输出，播放器仍归 NativePlayerEngine 所有
+            sharedListener?.let {
+                try {
+                    p?.removeListener(it)
+                } catch (_: Exception) {
+                }
+            }
+            sharedListener = null
+            try {
+                p?.clearVideoSurface()
+            } catch (_: Exception) {
+            }
+            sharedMode = false
+        } else {
+            try {
+                p?.clearVideoSurface()
+                p?.stop()
+                p?.release()
+            } catch (_: Exception) {
+            }
         }
         player = null
         root?.let {
@@ -263,6 +332,11 @@ class FloatingPlayer(
         params = null
         showing = false
         firstFrameShown = false
+        if (wasShared) {
+            val cb = onSharedDetached
+            onSharedDetached = null
+            cb?.invoke()
+        }
     }
 
     /**
@@ -748,6 +822,51 @@ class FloatingPlayer(
         video?.let { exo.setVideoTextureView(it) }
         exo.prepare()
         player = exo
+    }
+
+    /**
+     * 共享播放器：复用内核那一个 ExoPlayer，只把视频输出切到本窗口的 TextureView。
+     * 列表器只负责刷新本窗口的按钮 / 进度与错误回报；首帧不需要再等（内核早就在播）。
+     */
+    private fun buildSharedPlayer(exo: ExoPlayer) {
+        player = exo
+        video?.let { exo.setVideoTextureView(it) }
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                refreshButton()
+                refreshProgress()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                lastPlaying = isPlaying
+                refreshButton()
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.height <= 0 || videoSize.width <= 0) return
+                var width = videoSize.width.toFloat()
+                var height = videoSize.height.toFloat()
+                if (videoSize.unappliedRotationDegrees == 90 ||
+                    videoSize.unappliedRotationDegrees == 270
+                ) {
+                    val swap = width
+                    width = height
+                    height = swap
+                }
+                val ratio = width * videoSize.pixelWidthHeightRatio / height
+                if (ratio.isFinite() && ratio > 0f) stage?.videoAspect = ratio
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                handler.post { onFailed() }
+            }
+        }
+        sharedListener = listener
+        exo.addListener(listener)
+        // 挂上来时播放器通常已经在播；先按当前状态刷一次按钮与进度，
+        // 否则要等到下一次状态变化才从默认的“播放”图标翻成“暂停”
+        refreshButton()
+        refreshProgress()
     }
 
     private fun startTicker() {

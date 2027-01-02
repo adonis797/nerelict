@@ -86,8 +86,28 @@ class PlayerPlatform(
      */
     private var floating: FloatingPlayer? = null
 
+    /**
+     * 0.12.0：原生播放内核。存在活的播放会话时，悬浮窗复用同一个 ExoPlayer
+     * （`showShared`），不再另建第二个解码器，也不存在“先接后放”的交接窗口。
+     */
+    private var nativeEngine: NativePlayerEngine? = null
+
     private val floatingActive: Boolean
         get() = floating?.showing == true
+
+    /** 由 MainActivity 在两者都建好后挂接。 */
+    fun attachNativeEngine(engine: NativePlayerEngine) {
+        nativeEngine = engine
+        engine.onBeforeRelease = { dismissFloatingForRelease() }
+    }
+
+    /** 内核即将释放：先摘掉可能还在的悬浮窗，别让窗口引用已释放的 ExoPlayer。 */
+    fun dismissFloatingForRelease() {
+        try {
+            if (floating?.showing == true) floating?.hide(0)
+        } catch (_: Exception) {
+        }
+    }
 
     private var lastTitle = "Nerelict 播放器"
     private var lastPlaying = false
@@ -389,32 +409,24 @@ class PlayerPlatform(
         val kind = call.argument<String>("kind")
         call.argument<String>("title")?.let { if (it.isNotBlank()) lastTitle = it }
 
-        val fp = floating ?: FloatingPlayer(
-            context = activity.applicationContext,
-            onClose = {
-                // × 关窗：悬浮窗自己已经隐藏，这里只把会话结束的信号交回 Dart
-                emitFloating("floatingClosed")
-            },
-            onBackToApp = {
-                main.post { FloatingPlayer.bringToFront(activity.applicationContext) }
-            },
-            onTick = { pos, duration, isPlaying ->
-                if (isPlaying != lastPlaying) {
-                    lastPositionMs = pos
-                    lastDurationMs = duration
-                    lastPlaying = isPlaying
-                    publishState(notify = true)
-                } else {
-                    lastPositionMs = pos
-                    if (duration > 0) lastDurationMs = duration
-                    publishState(notify = false)
-                }
-            },
-            onFailed = {
-                // 悬浮窗播不了：交回 Flutter 侧按“本机先起、再收窗”收尾
-                emitFloating("floatingFailed")
-            },
-        ).also { floating = it }
+        val engine = nativeEngine
+        if (engine != null && engine.hasActivePlayer()) {
+            // 0.12.0 共享实例：同一个 ExoPlayer 改挂悬浮窗 TextureView，声音与进度不中断
+            val fp = ensureFloating()
+            engine.beginOverlay()
+            val ok = fp.showShared(engine.activePlayer()!!, aspect) {
+                engine.endOverlay()
+            }
+            if (!ok) {
+                engine.endOverlay()
+                result.success("failed")
+            } else {
+                result.success("ready")
+            }
+            return
+        }
+
+        val fp = ensureFloating()
 
         var answered = false
         var timeout: Runnable? = null
@@ -449,6 +461,35 @@ class PlayerPlatform(
         // 让 Dart 按超时处理（暂停本机），否则两路声音迟早会撞上
         timeout?.let { main.postDelayed(it, READY_TIMEOUT_MS) }
     }
+
+    /** 悬浮窗对象只建一次，之后复用（独立实例路径与共享实例路径都走它）。 */
+    private fun ensureFloating(): FloatingPlayer =
+        floating ?: FloatingPlayer(
+            context = activity.applicationContext,
+            onClose = {
+                // × 关窗：悬浮窗自己已经隐藏，这里只把会话结束的信号交回 Dart
+                emitFloating("floatingClosed")
+            },
+            onBackToApp = {
+                main.post { FloatingPlayer.bringToFront(activity.applicationContext) }
+            },
+            onTick = { pos, duration, isPlaying ->
+                if (isPlaying != lastPlaying) {
+                    lastPositionMs = pos
+                    lastDurationMs = duration
+                    lastPlaying = isPlaying
+                    publishState(notify = true)
+                } else {
+                    lastPositionMs = pos
+                    if (duration > 0) lastDurationMs = duration
+                    publishState(notify = false)
+                }
+            },
+            onFailed = {
+                // 悬浮窗播不了：交回 Flutter 侧按“本机先起、再收窗”收尾
+                emitFloating("floatingFailed")
+            },
+        ).also { floating = it }
 
     private fun publishState(notify: Boolean = true) {
         val session = mediaSession ?: return
